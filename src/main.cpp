@@ -44,6 +44,27 @@ recomp::GameConfig Config() {
   // OpenGL: the game's own OpenGL renderer instead of Direct3D 8.
   g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Misc", "seenintromovie", 1});
   g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key, "Gfx OpenGL", 1});
+  if (const char* rw = std::getenv("REFROZEN_RES_W"); rw && *rw) {
+    int w = std::atoi(rw);
+    if (w >= 320 && w <= 4096) {
+      g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Video", "reswidth",
+                                   static_cast<uint32_t>(w)});
+    }
+  }
+  if (const char* rh = std::getenv("REFROZEN_RES_H"); rh && *rh) {
+    int h = std::atoi(rh);
+    if (h >= 240 && h <= 4096) {
+      g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Video", "resheight",
+                                   static_cast<uint32_t>(h)});
+    }
+  }
+  if (const char* bpp = std::getenv("REFROZEN_RES_BPP"); bpp && *bpp) {
+    int b = std::atoi(bpp);
+    if (b == 16 || b == 32) {
+      g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Video", "resbpp",
+                                   static_cast<uint32_t>(b)});
+    }
+  }
   g.lifted_dlls = {
       {"msvcr80.dll"},  // imported by war3.exe, game.dll, Storm.dll
       {"Storm.dll"},    // imported by war3.exe and game.dll (by ordinal)
