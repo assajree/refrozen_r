@@ -27,6 +27,7 @@ Upstream rules remain in [`AGENTS.md`](./AGENTS.md). Verified hardware, OS, game
    * Avoid `ETXTBSY` by uploading as `<file>.new`, `chmod 755`, then `mv -f <file>.new <file>`.
 6. **NTFS Search Hygiene**: Never run unbounded `find` over `/mnt/d/r36h/` (slow traversal over `target/`/`build/`). Always scope to targeted subdirectories.
 7. **TUI Standards**: Future config tools (`dialog` on `/dev/tty1` + `gptokeyb`, zero `fb0_mirror`) must follow the rules documented in `R36H_KNOWLEDGE.md` §4 (dynamic A/B mapping, orphan `gptokeyb` cleanup, `--menu --default-item`, never `--radiolist`).
+8. **Changelog & Versioning**: Update root `CHANGELOG.md` (plain player-friendly English, Keep a Changelog style) under `## [Unreleased]` at each completed milestone, and cut releases with `r36h-vX.Y.Z` Git tags (starting from `0.1.0`) to avoid colliding with upstream tags (`v0.3.0-alpha.1`).
 
 ## 3. R36H Hardware & Gamepad Invariants
 * **Device**: R36H (`HL-R36H-V20`) / R36S — **RK3326** (Quad Cortex-A35 @ 1.3 GHz, `aarch64`), **Mali-G31 MP2** (**OpenGL ES 3.2 `v1.r13p0`**, **no Vulkan!**), **1 GB DDR3L RAM**, **`640×480`** 4:3 IPS display.
