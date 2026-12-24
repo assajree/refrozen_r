@@ -8,6 +8,7 @@ Upstream rules remain in [`AGENTS.md`](./AGENTS.md). Verified hardware, OS, game
 
 ## 1. Upstream Git & Proprietary File Hygiene
 * Keep R36H docs/configs cleanly separated from upstream (`AGENTS_R36H.md`, `R36H_KNOWLEDGE.md`, future `docker/`, `ports/`).
+* **Check Existing Upstream Files Before Writing**: Before replacing a root file (e.g., `CHANGELOG.md`), check whether upstream already has one and preserve its entries rather than overwriting.
 * **Never commit** game binaries, MPQs, lifted C++ code, or generated artifacts (`/game`, `/generated`, `/tools`, `*.exe`, `*.dll`, `*.mpq`, `*.w3m`, `*.w3x`, `build/`).
 * **Read-Only Source Game Data**: `/mnt/d/Game/Warcraft III` (Patch 1.26a) must **never** be modified, moved, or overwritten. Mount read-only (`:ro`) in Docker.
 

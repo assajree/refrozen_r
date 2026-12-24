@@ -104,3 +104,28 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
 * **ARMv8.0-A LSE Verification:** `-mcpu=cortex-a35` emits 3 runtime-dispatched outline atomic helpers (`__aarch64_cas4/cas8/swp4_acq_rel`) guarded by `cbz w16` — always inspect `-B1 -A1` context lines before flagging `casal`/`swpal`/`ldaddal` as unsafe.
 * **`msvcr80.dll` Reuse:** `/mnt/d/Game/Need for Speed ProStreet/msvcr80.dll` differs in SHA-1 (`26cde11e...`) only due to its trailing Authenticode signature (`0x99000`, 5,384 B); all 7/7 checked VAs (`_inp`/`_inpw`/`_inpd`/`_outp`/`_outpw`/`_outpd`, `startup` `0x7813AC0A`) match byte-for-byte.
 * **Host Disk Hygiene:** Keep build trees (`build/r36h-arm64`) on `/mnt/d` (`172 GB` free), and **never** move Docker `data-root` (`/var/lib/docker`) directly onto NTFS `/mnt/d`.
+
+---
+
+## 8. Verified M2–M3 Mali-G31 GLES 3.2, Clocks & Runtime Findings (2026-12-24)
+
+* **Mali-G31 `v1.r13p0` GLES 3.2 Caps (Verified Live):**
+  * `max_vs_ssbo=0` (**cannot use SSBO in vertex shader** — use VAO `GL_ARRAY_BUFFER` attributes; 14 slots fit within GLES 3.2's guaranteed `>= 16`).
+  * `clip_ext=0` (no `GL_EXT_clip_cull_distance` — use `o_clip[8]` varying + fragment `discard` fallback).
+  * `s3tc=0 dxt1=0` (no hardware BC1/BC2/BC3 — use software DXT1/3/5 decoder).
+  * `aniso=0` (gate `GL_TEXTURE_MAX_ANISOTROPY_EXT` behind extension check).
+  * `max_tex=8192`.
+* **GLSL ES 3.20 Precision Syntax:** `mediump vec4(...)` / `mediump float(...)` constructor syntax fails to compile on Mali-G31 `r13p0`; declare `precision mediump float;` and use plain `vec4(...)` / `float(...)`.
+* **TBDR Streaming & Early-Z Wins:**
+  * Per-draw `glBufferSubData` / `glBufferData` stalled Mali-G31 (`~15 ms/draw`, `2,021 ms` for 135 draws). Switching to ring-buffered UBOs/VBOs with `GL_MAP_UNSYNCHRONIZED_BIT` dropped draw submission **~56×** (`2,021 → 36 ms`).
+  * Splitting out a `discard`-free 1-stage fragment shader (`fast1_opaque_prog_`) preserves Mali-G31 Early-Z / Forward Pixel Kill (`swap` dropped `198 ms → 47 ms` at `640×480`, `29–37 ms` at max clocks).
+  * `REFROZEN_GLES_TEX16=1` (`GL_RGBA4`/`GL_RGB5_A1`/`GL_RGB565`) reduced peak menu `VmRSS` by ~13 MB (`299 → 286 MB` @ `800×600`, `273.5 MB` @ `640×480`).
+* **R36H Default vs. Performance Clocks (`playos.local`):**
+  * Default: `cpu=conservative (1.296 GHz)`, `dmc=dmc_ondemand (528/786 MHz)`, `ff400000.gpu=simple_ondemand (400/520 MHz)`.
+  * Locked `performance` (`1.296 GHz / 786 MHz / 520 MHz`): menu FPS rose `5.7–6.7 → 6.9–8.2 FPS` (`draw 34.6 → 26.0 ms`, `swap 45.6 → 37.2 ms`).
+  * Note: `perf` is not installed on `playos.local`.
+* **`reFrozen` Runtime Details:**
+  * CLI uses `--game <install dir>` (not positional argument).
+  * On `exfat` (`/roms`), create a `tmpfs` symlink view (`/tmp/refrozen-game`) with lowercase symlinks (`war3.exe`, `game.dll`, `War3xLocal.mpq`) + `msvcr80.dll` so `/roms/ports/openwarcraft3/gamedata/` stays untouched.
+  * `DisplayModeSizes()` in `user32_window.cpp` clamps minimum desktop size to `1024×768` unless guarded by `#ifdef RECOMP_GFX_GLES_ONLY`, which otherwise forces WC3 into `800×600` instead of native `640×480`.
+  * Current remaining bottleneck at `640×480` max clocks (`gap=138.6 ms`): **CPU (`game.dll` + `librecomp_opengl.so`) `~74.7 ms` (54%)**, GPU `swap` `37.2 ms` (27%), GLES `draw` `26.7 ms` (19%).
