@@ -52,5 +52,38 @@ export REFROZEN_RES_BPP="32"
 export REFROZEN_GAMEPAD="1"
 export REFROZEN_SWAP_AB="$SWAP_AB"
 
+# Lock CPU/DMC/GPU governors to performance for the session and always restore on exit.
+CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
+DMC_GOV_PATH="/sys/class/devfreq/dmc/governor"
+GPU_GOV_PATH="/sys/class/devfreq/ff400000.gpu/governor"
+
+ORIG_CPU_GOV=$(cat "$CPU_GOV_PATH" 2>/dev/null || echo "")
+ORIG_DMC_GOV=$(cat "$DMC_GOV_PATH" 2>/dev/null || echo "")
+ORIG_GPU_GOV=$(cat "$GPU_GOV_PATH" 2>/dev/null || echo "")
+
+set_gov() {
+    [ -n "$2" ] && [ -e "$1" ] || return 0
+    if [ -w "$1" ]; then
+        printf '%s\n' "$2" > "$1" 2>/dev/null || true
+    else
+        sudo -n sh -c "printf '%s\n' '$2' > '$1'" 2>/dev/null || true
+    fi
+}
+
+cleanup_gov() {
+    set_gov "$CPU_GOV_PATH" "$ORIG_CPU_GOV"
+    set_gov "$DMC_GOV_PATH" "$ORIG_DMC_GOV"
+    set_gov "$GPU_GOV_PATH" "$ORIG_GPU_GOV"
+}
+trap cleanup_gov EXIT INT TERM HUP
+
+if [ "${REFROZEN_NO_PERF_GOV:-0}" != "1" ]; then
+    set_gov "$CPU_GOV_PATH" "performance"
+    set_gov "$DMC_GOV_PATH" "performance"
+    set_gov "$GPU_GOV_PATH" "performance"
+fi
+
 cd "$PORT_DIR"
-exec ./refrozen --game "$GAME_VIEW"
+./refrozen --game "$GAME_VIEW"
+RC=$?
+exit $RC
