@@ -12,14 +12,18 @@ Versioning for this R36H port starts at `0.1.0` and uses `r36h-vX.Y.Z` Git tags 
 - Full OpenGL ES 3.20 (`#version 320 es`) fixed-function rendering backend (`gles_device.cpp`) with hardware VAO vertex attributes (no vertex-stage SSBO required on Mali-G31 `v1.r13p0`), software DXT1/DXT3/DXT5 decoding fallback, and varying-based clip-plane fallback.
 - Optional `REFROZEN_GLES_TEX16=1` mode to repack textures to 16-bit formats (`GL_RGBA4`, `GL_RGB5_A1`, `GL_RGB565`), reducing peak menu RAM to ~274 MB on 1 GB DDR3L handhelds.
 - Built-in SDL3 Gamepad -> Virtual Mouse/Keyboard bridge (`GO-Super Gamepad` `484b:1100`): Left Stick cursor, Right Stick camera pan, `B`/`A` left/right click (respecting `playfe.cfg` `swap_ab`), `X` Enter, `Y` Esc, D-Pad arrows, `L1`/`R1` Shift/Ctrl, `L2`/`R2` `A`/`S`, `L3` `F1`, and `Select + Start` clean exit (`rightstick`/`b15` intentionally unbound due to the R36H `Vol+` hardware quirk).
-- Ready-to-run `playfe` launcher script (`ports/Refrozen.sh`) that exports full `SDL_GAMECONTROLLERCONFIG`, enables `640x480` native output and 16-bit textures, reads `swap_ab` from `playfe.cfg`, and creates a case-sensitive `/tmp/refrozen-game` view without modifying the original game data folder.
+- Ready-to-run `playfe` launcher script (`ports/Refrozen.sh`) that exports full `SDL_GAMECONTROLLERCONFIG`, enables `640x480` native output and 16-bit textures, reads `swap_ab` from `playfe.cfg`, locks CPU/DMC/GPU `performance` governors during play with an exit trap to restore defaults, and creates a case-sensitive `/tmp/refrozen-game` view without modifying the original game data folder.
+- Optional `REFROZEN_RENDER_SCALE` (e.g. `0.75` for `480x360` internal FBO upscaled to `640x480` on `Present()`) and `REFROZEN_GL_PROFILE=1` per-frame OpenGL CPU profiler.
 
 ### Improved
 - Accelerated Mali-G31 draw submission ~56x (`2,021 ms -> 36 ms` for ~140 draws) using ring-buffered UBOs/VBOs with `GL_MAP_UNSYNCHRONIZED_BIT` and fragment-uniform deduplication.
 - Added `mediump` (`fp16`) 1-stage fast-path shaders (`fast1_prog_` and `fast1_opaque_prog_` without `discard` to preserve Early-Z / Forward Pixel Kill) and lazy front-buffer sync, cutting GPU frame time ~4.2x (`198 ms -> 47 ms`).
 - Reported the device's native `640x480` resolution on GLES-only builds (instead of inflating the desktop floor to `1024x768`) and added optional `REFROZEN_RES_W`/`REFROZEN_RES_H`/`REFROZEN_RES_BPP` overrides. Combined optimizations lifted main-menu speed ~15.5x (`0.44 -> 5.5-6.8 FPS`, `err=0x0`).
+- Optimized `librecomp_opengl` (`Context`) with a capability bitmask (replacing `std::set`), granular dirty flags for state/lighting/clip/matrices/textures, O(1) direct texture table lookup, and a fused single-pass vertex gather for the common Warcraft III format (`gl_cpu` `7.0 ms -> 5.9 ms`).
+- Added consecutive triangle-list draw-call batching, vertex-shader UBO deduplication, state-change deduplication, and specialized no-fog/no-specular `fast1` shaders in `gles_device.cpp` (`draw` `27.8 ms -> 23.4 ms`, steady main menu `7.0-7.6 FPS` at native `640x480`, `7.6-8.0 FPS` at `REFROZEN_RENDER_SCALE=0.75`).
 
 ### Fixed
+- Fixed per-frame `ERROR: Could not queue pageflip: -22` spam on SDL3 KMSDRM (RK3326 kernel 4.4) by keeping swap interval at `1` on KMSDRM instead of requesting unsupported async pageflips.
 - Fixed `SIGSEGV` at `0x8` during draw submission from the initial M1 GLES skeleton returning null pointers from `MapDraw()`.
 - Fixed shader compilation failure on Mali-G31 `v1.r13p0` caused by vertex-stage SSBO usage (`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS == 0`).
 
