@@ -1,0 +1,313 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fc709d5..2a405e8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -79,7 +79,9 @@ target_compile_options(softfloat PRIVATE -O2)
+ # ----------------------------------------------------------------------
+ 
+ # Lifter (build-time tool): x86-32 machine code -> C++.
+-add_subdirectory(tools/lifter)
++if(NOT CMAKE_CROSSCOMPILING)
++  add_subdirectory(tools/lifter)
++endif()
+ 
+ # Runtime core and the Win32 HLE. HLE handlers register themselves from
+ # static initialisers, which run when their library is loaded.
+@@ -180,13 +182,32 @@ add_library(recomp_hlsl SHARED
+   src/runtime/hlsl/bytecode.cpp)
+ target_include_directories(recomp_hlsl PUBLIC src)
+ target_compile_features(recomp_hlsl PUBLIC cxx_std_20)
+-add_subdirectory(tools/hlslc)
++if(NOT CMAKE_CROSSCOMPILING)
++  add_subdirectory(tools/hlslc)
++endif()
++
++option(RECOMP_GFX_GLES_ONLY "Build only OpenGL ES 3.2 gfx backend (no Vulkan/glslang)" OFF)
+ 
+ # gfx::Device and its backends; no HLE in it, shared by the graphics API
+ # modules below. Backends:
+-# - SDL_GPU (gfx/gpu_device.cpp): always; Vulkan, or Metal on macOS;
++# - SDL_GPU (gfx/gpu_device.cpp): Vulkan, or Metal on macOS (unless RECOMP_GFX_GLES_ONLY);
++# - OpenGL ES 3.2 (gfx/gles_device.cpp): R36H / Mali-G31 (when RECOMP_GFX_GLES_ONLY);
+ # - d3d9 through dxvk-native (gfx/d3d9_device.cpp): when DXVK_NATIVE_DIR
+ #   is set (Linux), with RECOMP_HAVE_D3D9 defined for the runtime too.
++if(RECOMP_GFX_GLES_ONLY)
++  add_library(recomp_gfx SHARED
++    src/runtime/gfx/format.cpp
++    src/runtime/gfx/device.cpp
++    src/runtime/gfx/gles_device.cpp)
++  target_include_directories(recomp_gfx PUBLIC src)
++  target_compile_features(recomp_gfx PUBLIC cxx_std_20)
++  target_compile_definitions(recomp_gfx PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY)
++  target_compile_definitions(recomp_runtime PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY)
++  target_link_libraries(recomp_gfx PUBLIC SDL3::SDL3 recomp_hlsl
++    PRIVATE recomp_image GLESv2 EGL)
++  set_source_files_properties(src/runtime/gfx/format.cpp src/runtime/gfx/gles_device.cpp
++    TARGET_DIRECTORY recomp_gfx PROPERTIES COMPILE_OPTIONS "-O2")
++else()
+ add_library(recomp_gfx SHARED
+   src/runtime/gfx/format.cpp
+   src/runtime/gfx/device.cpp
+@@ -247,6 +268,7 @@ target_include_directories(recomp_gfx PRIVATE "${_shader_dir}")
+ # Per-pixel, per-vertex and per-draw host paths: optimised in every build type.
+ set_source_files_properties(src/runtime/gfx/format.cpp src/runtime/gfx/gpu_device.cpp
+   TARGET_DIRECTORY recomp_gfx PROPERTIES COMPILE_OPTIONS "-O2")
++endif()
+ if(DXVK_NATIVE_DIR)
+   find_library(RECOMP_DXVK_D3D9 dxvk_d3d9
+     PATHS "${DXVK_NATIVE_DIR}/lib64" "${DXVK_NATIVE_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+@@ -293,11 +315,13 @@ set_source_files_properties(src/runtime/gl/context.cpp TARGET_DIRECTORY recomp_o
+   PROPERTIES COMPILE_OPTIONS "-O2")
+ 
+ # dbghelp (UnDecorateSymbolName) on LLVM's Microsoft demangler.
+-add_library(recomp_dbghelp SHARED src/runtime/hle/dbghelp.cpp)
+ find_library(RECOMP_LLVM_DEMANGLE libLLVMDemangle.a
+-  PATHS "${RECOMP_LLVM_ROOT}/lib64" "${RECOMP_LLVM_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
+-target_link_libraries(recomp_dbghelp PUBLIC recomp_runtime "${RECOMP_LLVM_DEMANGLE}")
+-target_include_directories(recomp_dbghelp PRIVATE "${RECOMP_LLVM_ROOT}/include")
++  PATHS "${RECOMP_LLVM_ROOT}/lib64" "${RECOMP_LLVM_ROOT}/lib" NO_DEFAULT_PATH)
++if(RECOMP_LLVM_DEMANGLE)
++  add_library(recomp_dbghelp SHARED src/runtime/hle/dbghelp.cpp)
++  target_link_libraries(recomp_dbghelp PUBLIC recomp_runtime "${RECOMP_LLVM_DEMANGLE}")
++  target_include_directories(recomp_dbghelp PRIVATE "${RECOMP_LLVM_ROOT}/include")
++endif()
+ 
+ # recomp_add_lifted(<target> <dir>): an OBJECT library of the lifter's
+ # output in <dir> (globbed, so re-run cmake after lifting), with the
+@@ -445,7 +469,9 @@ endfunction()
+ if(PROJECT_IS_TOP_LEVEL)
+   enable_testing()
+ endif()
+-add_subdirectory(tests)
++if(NOT CMAKE_CROSSCOMPILING)
++  add_subdirectory(tests)
++endif()
+ # Dev tool: renders the EAX capture cases with recomp_audio (eax_render).
+ if(PROJECT_IS_TOP_LEVEL AND FFMPEG_FOUND)
+   add_subdirectory(tools/eax_capture)
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 2f16af3..0e46e0b 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -55,7 +55,17 @@ std::unique_ptr<Device> CreateDevice(Backend b, SDL_Window* window) {
+       return nullptr;
+ #endif
+     case Backend::Gpu:
++#ifdef RECOMP_GFX_GLES_ONLY
++      return nullptr;
++#else
+       return CreateGpuDevice(window);
++#endif
++    case Backend::Gles:
++#ifdef RECOMP_HAVE_GLES
++      return CreateGlesDevice(window);
++#else
++      return nullptr;
++#endif
+   }
+   return nullptr;
+ }
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 6398293..5201c96 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -296,11 +296,13 @@ uint32_t PrimitiveCountFromVertices(uint32_t prim_type, uint32_t verts);
+ enum class Backend {
+   D3D9,  // dxvk-native; only in builds with RECOMP_HAVE_D3D9
+   Gpu,   // SDL_GPU
++  Gles,  // OpenGL ES 3.2 (Mali-G31 / R36H)
+ };
+ // Null if `b` is not in this build or cannot start on this host.
+ std::unique_ptr<Device> CreateDevice(Backend b, SDL_Window* window);
+ 
+ std::unique_ptr<Device> CreateD3D9Device(SDL_Window* window);
+ std::unique_ptr<Device> CreateGpuDevice(SDL_Window* window);
++std::unique_ptr<Device> CreateGlesDevice(SDL_Window* window);
+ 
+ }  // namespace recomp::gfx
+diff --git a/src/runtime/hle/present.cpp b/src/runtime/hle/present.cpp
+index c27eca3..639c6eb 100644
+--- a/src/runtime/hle/present.cpp
++++ b/src/runtime/hle/present.cpp
+@@ -121,8 +121,19 @@ gfx::Backend GfxBackend() {
+       FatalF("graphics backend d3d9 is not in this build (no dxvk-native)");
+ #endif
+     }
+-    if (e && *e) FatalF("unknown graphics backend '%s' (d3d9 or gpu)", e);
++    if (e && !std::strcmp(e, "gles")) {
++#ifdef RECOMP_HAVE_GLES
++      return gfx::Backend::Gles;
++#else
++      FatalF("graphics backend gles is not in this build");
++#endif
++    }
++    if (e && *e) FatalF("unknown graphics backend '%s' (d3d9, gpu, or gles)", e);
++#ifdef RECOMP_GFX_GLES_ONLY
++    return gfx::Backend::Gles;
++#else
+     return gfx::Backend::Gpu;
++#endif
+   }();
+   return b;
+ }
+@@ -137,6 +148,8 @@ uint64_t GfxWindowFlags() {
+ #else
+       return SDL_WINDOW_VULKAN;
+ #endif
++    case gfx::Backend::Gles:
++      return SDL_WINDOW_OPENGL;
+   }
+   return 0;
+ }
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+new file mode 100755
+index 0000000..a6f2f4d
+--- /dev/null
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -0,0 +1,146 @@
++// OpenGL ES 3.2 backend for recomp::gfx::Device (R36H / ARM Mali-G31).
++// M1 skeleton: creates a real EGL/GLES 3.2 context via SDL3, logs driver info,
++// presents frames cleanly. M2 implements the full fixed-function uber-shader
++// and optional 16-bit texture re-packing (GL_RGBA4 / GL_RGB5_A1 / GL_RGB565).
++
++#include "runtime/gfx/device.h"
++
++#include <GLES3/gl32.h>
++#include <SDL3/SDL.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <memory>
++
++namespace recomp::gfx {
++
++namespace {
++
++class GlesDevice final : public Device {
++ public:
++  explicit GlesDevice(SDL_Window* window) : window_(window) {
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
++    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
++    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
++    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
++
++    ctx_ = SDL_GL_CreateContext(window_);
++    if (!ctx_) {
++      std::fprintf(stderr, "gles: SDL_GL_CreateContext failed: %s\n", SDL_GetError());
++      return;
++    }
++    SDL_GL_MakeCurrent(window_, ctx_);
++    SDL_GL_SetSwapInterval(1);
++    std::fprintf(stderr, "gles: GL_VENDOR=%s\n", reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
++    std::fprintf(stderr, "gles: GL_RENDERER=%s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
++    std::fprintf(stderr, "gles: GL_VERSION=%s\n", reinterpret_cast<const char*>(glGetString(GL_VERSION)));
++    std::fprintf(stderr, "gles: GL_SHADING_LANGUAGE_VERSION=%s\n",
++                 reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION)));
++    std::fflush(stderr);
++  }
++
++  ~GlesDevice() override {
++    if (ctx_) {
++      SDL_GL_DestroyContext(ctx_);
++      ctx_ = nullptr;
++    }
++  }
++
++  bool ok() const { return ctx_ != nullptr; }
++
++  void ResetSwapChain(int w, int h, bool vsync) override {
++    width_ = std::max(w, 1);
++    height_ = std::max(h, 1);
++    SDL_GL_SetSwapInterval(vsync ? 1 : 0);
++    glViewport(0, 0, width_, height_);
++    NotePresentation({width_, height_, width_, height_, FitRect(width_, height_, width_, height_)});
++  }
++
++  TextureId CreateTexture(int, int, int, Format, bool) override { return next_tex_++; }
++  void DestroyTexture(TextureId) override {}
++  void FillTexture(TextureId, const Rect&, uint32_t) override {}
++  void UpdateTexture(TextureId, int, const Rect&, const void*, uint32_t) override {}
++  TextureId CreateCubeTexture(int, int, Format) override { return next_tex_++; }
++  void UpdateCubeTexture(TextureId, int, int, const Rect&, const void*, uint32_t) override {}
++  DepthId CreateDepth(int, int, Format) override { return next_depth_++; }
++  void DestroyDepth(DepthId) override {}
++
++  void SetRenderTarget(TextureId, DepthId) override {}
++  void SetRenderTargets(const ColorTarget[4], DepthId) override {}
++  void StretchRect(ColorTarget, const Rect&, ColorTarget, const Rect&, bool) override {}
++
++  void Blit(const void*, uint32_t, Format, const Rect&, const Rect&, bool, uint32_t) override {}
++  void BlitBlend(const void*, uint32_t, const Rect&, const Rect&) override {}
++  void ReadBack(const Rect&, void* dst, uint32_t pitch, Format fmt) override {
++    if (!dst) return;
++    const uint32_t bpp = BitsPerPixel(fmt) / 8;
++    std::memset(dst, 0, size_t(pitch) * (bpp ? 1 : 0));
++  }
++  uint32_t StartReadBack(const Rect&) override { return next_ticket_++; }
++  void FinishReadBack(uint32_t, void*, uint32_t, Format) override {}
++
++  void BlitFront(const void*, uint32_t, Format, const Rect&, const Rect&) override {}
++  void ReadBackFront(const Rect&, void*, uint32_t, Format) override {}
++  void PresentFront() override { Present(); }
++
++  void SetRenderState(uint32_t, uint32_t) override {}
++  void SetTextureStageState(uint32_t, uint32_t, uint32_t) override {}
++  void SetTexture(uint32_t, TextureId) override {}
++  void SetTransform(uint32_t, const float[16]) override {}
++  void SetViewport(const Viewport& v) override {
++    glViewport(int(v.x), int(v.y), int(v.width), int(v.height));
++  }
++  void SetScissor(const Rect& r) override {
++    glScissor(r.left, r.top, std::max(0, r.right - r.left), std::max(0, r.bottom - r.top));
++  }
++  void SetMaterial(const Material&) override {}
++  void SetLight(uint32_t, const Light&) override {}
++  void LightEnable(uint32_t, bool) override {}
++  void SetClipPlane(uint32_t, const float[4]) override {}
++
++  void Clear(uint32_t, const Rect*, uint32_t, uint32_t color, float z, uint32_t s) override {
++    const float a = float((color >> 24) & 0xFF) / 255.0f;
++    const float r = float((color >> 16) & 0xFF) / 255.0f;
++    const float g = float((color >> 8) & 0xFF) / 255.0f;
++    const float b = float(color & 0xFF) / 255.0f;
++    glClearColor(r, g, b, a);
++    glClearDepthf(z);
++    glClearStencil(GLint(s));
++    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
++  }
++  void BeginScene() override {}
++  void EndScene() override {}
++  void Draw(uint32_t, uint32_t, const void*, uint32_t, uint32_t, const uint16_t*, uint32_t) override {}
++  Mapped MapDraw(uint32_t, uint32_t, uint32_t) override { return {nullptr, nullptr}; }
++  void DrawMapped(uint32_t, uint32_t) override {}
++  void Present() override {
++    if (!ctx_) return;
++    SDL_GL_SwapWindow(window_);
++  }
++
++  ShaderId CreateShader(const hlsl::Program&) override { return 0; }
++  void DestroyShader(ShaderId) override {}
++  void DrawShader(const ShaderDraw&) override {}
++
++ private:
++  SDL_Window* window_ = nullptr;
++  SDL_GLContext ctx_ = nullptr;
++  int width_ = 640;
++  int height_ = 480;
++  TextureId next_tex_ = 1;
++  DepthId next_depth_ = 1;
++  uint32_t next_ticket_ = 1;
++};
++
++}  // namespace
++
++std::unique_ptr<Device> CreateGlesDevice(SDL_Window* window) {
++  auto dev = std::make_unique<GlesDevice>(window);
++  if (!dev->ok()) return nullptr;
++  return dev;
++}
++
++}  // namespace recomp::gfx

@@ -1,0 +1,38 @@
+# AGENTS_R36H.md — reFrozen R36H / R36S Operational Guide
+
+R36H-specific operational rules and guardrails for porting **`retronative/refrozen`** (*Warcraft III: The Frozen Throne* 1.26a static recompilation) to the **R36H / R36S** handheld console (`playOS` ARM64).
+
+Upstream rules remain in [`AGENTS.md`](./AGENTS.md). Verified hardware, OS, gamepad, TUI, and comparative `open-realm` benchmark facts live in [`R36H_KNOWLEDGE.md`](./R36H_KNOWLEDGE.md).
+
+---
+
+## 1. Upstream Git & Proprietary File Hygiene
+* Keep R36H docs/configs cleanly separated from upstream (`AGENTS_R36H.md`, `R36H_KNOWLEDGE.md`, future `docker/`, `ports/`).
+* **Never commit** game binaries, MPQs, lifted C++ code, or generated artifacts (`/game`, `/generated`, `/tools`, `*.exe`, `*.dll`, `*.mpq`, `*.w3m`, `*.w3x`, `build/`).
+* **Read-Only Source Game Data**: `/mnt/d/Game/Warcraft III` (Patch 1.26a) must **never** be modified, moved, or overwritten. Mount read-only (`:ro`) in Docker.
+
+## 2. Communication, Console UI & Script Standards
+1. **User Communication Language (Thai)**: Always communicate, explain, and write summaries in **Thai (ภาษาไทย)**. Technical terms, code symbols, paths, commands, comments, and git commit messages remain in English.
+2. **Handheld Scripts (English Only, Unix LF)**: Every `.sh` script under `ports/` must output **100% ASCII English** with **Unix LF (`\n`)** line endings.
+3. **Menu-Launched Script Deadlock Ban**: Never run `systemctl restart/stop playfe.service` or `emulationstation.service` from inside a menu-launched `.sh` script (causes a 90s systemd cgroup deadlock).
+4. **SSH-Driven KMSDRM Test Workflow**: When launching a KMSDRM app over SSH for automated testing, never run on top of an active `playfe.service` (causes DRM master, audio, and input contention). Wrap with `trap` so `playfe.service` always restarts on exit:
+   ```bash
+   trap 'echo ark | sudo -S systemctl start playfe.service >/dev/null 2>&1' EXIT INT TERM
+   sudo systemctl stop playfe.service
+   sleep 1
+   /roms/ports/<launcher>.sh [args]
+   ```
+5. **Safe Process Checks & Atomic Deploy**:
+   * Check running processes with **`pidof <basename>`** (never `pgrep -f`).
+   * Avoid `ETXTBSY` by uploading as `<file>.new`, `chmod 755`, then `mv -f <file>.new <file>`.
+6. **NTFS Search Hygiene**: Never run unbounded `find` over `/mnt/d/r36h/` (slow traversal over `target/`/`build/`). Always scope to targeted subdirectories.
+7. **TUI Standards**: Future config tools (`dialog` on `/dev/tty1` + `gptokeyb`, zero `fb0_mirror`) must follow the rules documented in `R36H_KNOWLEDGE.md` §4 (dynamic A/B mapping, orphan `gptokeyb` cleanup, `--menu --default-item`, never `--radiolist`).
+
+## 3. R36H Hardware & Gamepad Invariants
+* **Device**: R36H (`HL-R36H-V20`) / R36S — **RK3326** (Quad Cortex-A35 @ 1.3 GHz, `aarch64`), **Mali-G31 MP2** (**OpenGL ES 3.2 `v1.r13p0`**, **no Vulkan!**), **1 GB DDR3L RAM**, **`640×480`** 4:3 IPS display.
+* **OS / Frontend**: `playOS` (Debian 13 Trixie `arm64`, Kernel `4.4.189`), `playfe`, ports at `/roms/ports/`.
+* **SSH**: `ark@playos.local` (fallback dArkOS: `ark@svvv.local`), port `22`, pass `ark`, escalate via `sudo`. Use Python stdlib `pty` + `ssh` (`sshpass` is not installed on host PC).
+* **Gamepad (`GO-Super Gamepad`, `484b:1100`)**:
+  * Evdev indices: `b0`=B (South/304), `b1`=A (East/305), `b2`=X (North/307), `b3`=Y (West/308) — **never invert X/Y**.
+  * SDL2 default mapping on `playOS` **omits `back:b12`, `start:b13`, `leftstick:b14`, `rightstick:b15`** — always export full `SDL_GAMECONTROLLERCONFIG`.
+  * **Hardware Quirk**: Pressing **Volume Up (`Vol+`)** triggers **`b15`** (`rightstick`) on this R36H unit. Avoid binding critical gameplay actions to `rightstick` without verifying raw evdev codes.

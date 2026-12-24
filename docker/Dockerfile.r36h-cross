@@ -1,0 +1,64 @@
+# Native x86_64 cross-compiler targeting R36H (playOS Debian 13.7 trixie, GLIBC 2.41, Cortex-A35).
+# Zero QEMU required: uses Debian trixie multiarch (amd64 host + arm64 target libs).
+FROM debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN dpkg --add-architecture arm64 \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git rsync python3 cmake ninja-build pkg-config \
+    clang lld gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+    libc6-dev:arm64 libstdc++-14-dev:arm64 libgcc-14-dev:arm64 \
+    libasound2-dev:arm64 libdrm-dev:arm64 libgbm-dev:arm64 \
+    libgles-dev:arm64 libegl-dev:arm64 \
+    libavcodec-dev:arm64 libavformat-dev:arm64 libavutil-dev:arm64 libswscale-dev:arm64 \
+    zlib1g-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cross-compile SDL3 for R36H: KMSDRM + EGL + OpenGL ES 3.2 + ALSA (no Vulkan/X11/Wayland)
+ENV SDL3_VERSION=3.2.30
+RUN curl -fsSL "https://github.com/libsdl-org/SDL/archive/refs/tags/release-${SDL3_VERSION}.tar.gz" \
+    | tar -xz -C /tmp \
+    && PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig \
+       cmake -S "/tmp/SDL-release-${SDL3_VERSION}" -B /tmp/sdl3-build -G Ninja \
+       -DCMAKE_BUILD_TYPE=Release \
+       -DCMAKE_SYSTEM_NAME=Linux \
+       -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+       -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+       -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+       -DCMAKE_C_FLAGS="-mcpu=cortex-a35 -O2" \
+       -DCMAKE_CXX_FLAGS="-mcpu=cortex-a35 -O2" \
+       -DCMAKE_INSTALL_PREFIX=/opt/r36h-sdl3 \
+       -DCMAKE_FIND_ROOT_PATH="/usr/aarch64-linux-gnu;/usr/lib/aarch64-linux-gnu" \
+       -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF \
+       -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_RENDER_GPU=OFF -DSDL_VIRTUAL_JOYSTICK=ON \
+       -DSDL_KMSDRM=ON -DSDL_KMSDRM_SHARED=OFF -DSDL_OPENGLES=ON -DSDL_ALSA=ON -DSDL_ALSA_SHARED=OFF \
+       -DSDL_OPENGL=OFF -DSDL_VULKAN=OFF -DSDL_X11=OFF -DSDL_WAYLAND=OFF \
+       -DSDL_PULSEAUDIO=OFF -DSDL_PIPEWIRE=OFF -DSDL_JACK=OFF -DSDL_SNDIO=OFF \
+       -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_FCITX=OFF \
+       -DSDL_HIDAPI=OFF -DSDL_LIBUDEV=OFF \
+    && cmake --build /tmp/sdl3-build -j"$(nproc)" \
+    && cmake --install /tmp/sdl3-build \
+    && rm -rf "/tmp/SDL-release-${SDL3_VERSION}" /tmp/sdl3-build
+
+# Write reusable CMake toolchain file for aarch64 Cortex-A35
+RUN cat > /opt/r36h-toolchain.cmake <<'EOF'
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER clang)
+set(CMAKE_CXX_COMPILER clang++)
+set(CMAKE_C_COMPILER_TARGET aarch64-linux-gnu)
+set(CMAKE_CXX_COMPILER_TARGET aarch64-linux-gnu)
+set(CMAKE_C_FLAGS_INIT "-mcpu=cortex-a35")
+set(CMAKE_CXX_FLAGS_INIT "-mcpu=cortex-a35")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld")
+set(CMAKE_FIND_ROOT_PATH /opt/r36h-sdl3 /usr/aarch64-linux-gnu /usr/lib/aarch64-linux-gnu)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(ENV{PKG_CONFIG_LIBDIR} "/opt/r36h-sdl3/lib/pkgconfig:/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig")
+EOF
+
+WORKDIR /work

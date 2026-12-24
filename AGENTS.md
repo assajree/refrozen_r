@@ -1,5 +1,7 @@
 # AGENTS.md
 
+> R36H / R36S (`playOS` ARM64) rules and verified platform knowledge: see [AGENTS_R36H.md](AGENTS_R36H.md) and [R36H_KNOWLEDGE.md](R36H_KNOWLEDGE.md).
+
 reFrozen: a static recompilation of *Warcraft III: The Frozen Throne* 1.26a (x86 Win32) to
 native arm64 macOS, aimed at playing *DotA Allstars* v6.83. The method and conventions follow
 ReCarbon (`../recarbon`); reusable lessons are in `../game-port-knowledge`.
