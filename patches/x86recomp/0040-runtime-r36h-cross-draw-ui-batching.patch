@@ -1,0 +1,733 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 1a49348..3c0c372 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -1687,6 +1687,8 @@ class GlesDevice final : public Device {
+     tex16_ = env_tex16 && env_tex16[0] == '1';
+     const char* env_no_dbb = std::getenv("REFROZEN_GLES_NO_DIRECT_BB");
+     no_direct_bb_ = env_no_dbb && env_no_dbb[0] == '1';
++    const char* env_no_uib = std::getenv("REFROZEN_NO_UI_BATCH");
++    no_ui_batch_ = env_no_uib && env_no_uib[0] == '1';
+     const char* env_prof1 = std::getenv("REFROZEN_GLES_PROFILE");
+     const char* env_prof2 = std::getenv("REFROZEN_GL_PROFILE");
+     profile_gles_ = (env_prof1 && env_prof1[0] == '1') || (env_prof2 && env_prof2[0] == '1');
+@@ -2396,13 +2398,79 @@ class GlesDevice final : public Device {
+ 
+     // 1. Single-upload VBO / IBO / VS UBO / FS UBO for the entire queued pass.
+     uint64_t t_a = prof ? SDL_GetTicksNS() : 0;
+-    uint32_t vb_base =
+-        q_verts_.empty() ? 0 : UploadVertices(q_verts_.data(), uint32_t(q_verts_.size()), 16);
+-    uint32_t ib_base =
+-        q_indices_.empty()
+-            ? 0
+-            : UploadIndices(q_indices_.data(),
+-                            uint32_t(q_indices_.size() * sizeof(uint16_t)));
++    uint32_t vb_base = 0;
++    uint32_t ib_base = 0;
++    if (!q_has_nonadj_merge_) {
++      vb_base =
++          q_verts_.empty() ? 0 : UploadVertices(q_verts_.data(), uint32_t(q_verts_.size()), 16);
++      ib_base =
++          q_indices_.empty()
++              ? 0
++              : UploadIndices(q_indices_.data(),
++                              uint32_t(q_indices_.size() * sizeof(uint16_t)));
++    } else {
++      // Pack non-adjacently merged SubDraw chains straight into mapped GPU VBO/IBO (zero memmove).
++      uint32_t total_vb = 0;
++      uint32_t total_ib = 0;
++      for (QueuedDraw& cmd : q_cmds_) {
++        const uint32_t st = cmd.lay.stride;
++        const uint32_t rem = total_vb % st;
++        if (rem) total_vb += (st - rem);
++        cmd.base_vertex = int32_t(total_vb / st);
++        total_vb += cmd.nv * st;
++        if (cmd.indexed) {
++          cmd.ib_start = total_ib;
++          total_ib += cmd.ni;
++        }
++      }
++      if (total_vb > 0) {
++        void* vp = RingMap(GL_ARRAY_BUFFER, vb_ssbo_, vb_cap_, vb_off_, total_vb, 16, vb_base);
++        uint8_t* dst_base = static_cast<uint8_t*>(vp);
++        if (!dst_base) {
++          q_pack_verts_.resize(total_vb);
++          dst_base = q_pack_verts_.data();
++        }
++        for (const QueuedDraw& cmd : q_cmds_) {
++          uint8_t* dv = dst_base + uint32_t(cmd.base_vertex) * cmd.lay.stride;
++          for (int32_t si = cmd.head_sub; si >= 0; si = q_subs_[si].next) {
++            const SubDraw& s = q_subs_[si];
++            const size_t bytes = size_t(s.nv) * size_t(cmd.lay.stride);
++            std::memcpy(dv, q_verts_.data() + s.vb_off, bytes);
++            dv += bytes;
++          }
++        }
++        if (vp) {
++          glUnmapBuffer(GL_ARRAY_BUFFER);
++        } else {
++          vb_base = UploadVertices(q_pack_verts_.data(), total_vb, 16);
++        }
++      }
++      if (total_ib > 0) {
++        const uint32_t ib_bytes = uint32_t(total_ib * sizeof(uint16_t));
++        void* ip = RingMap(GL_ELEMENT_ARRAY_BUFFER, ibo_, ib_cap_, ib_off_, ib_bytes, 4, ib_base);
++        uint16_t* dst_base = static_cast<uint16_t*>(ip);
++        if (!dst_base) {
++          q_pack_indices_.resize(total_ib);
++          dst_base = q_pack_indices_.data();
++        }
++        for (const QueuedDraw& cmd : q_cmds_) {
++          if (!cmd.indexed) continue;
++          uint16_t* di = dst_base + cmd.ib_start;
++          for (int32_t si = cmd.head_sub; si >= 0; si = q_subs_[si].next) {
++            const SubDraw& s = q_subs_[si];
++            if (s.ni) {
++              std::memcpy(di, q_indices_.data() + s.ib_off, size_t(s.ni) * sizeof(uint16_t));
++              di += s.ni;
++            }
++          }
++        }
++        if (ip) {
++          glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
++        } else {
++          ib_base = UploadIndices(q_pack_indices_.data(), ib_bytes);
++        }
++      }
++    }
+     uint64_t t_b = prof ? SDL_GetTicksNS() : 0;
+     uint32_t vs_base =
+         q_vs_ubos_.empty()
+@@ -2464,12 +2532,19 @@ class GlesDevice final : public Device {
+     }
+ 
+     q_cmds_.clear();
++    q_subs_.clear();
+     q_verts_.clear();
+     q_indices_.clear();
+     q_vs_ubos_.clear();
+     q_fs_ubos_.clear();
++    q_has_nonadj_merge_ = false;
+     q_has_last_vs_ = false;
++    q_has_last_baked_vs_ = false;
+     q_has_last_fs_ = false;
++    for (auto& e : q_vs_cache_) e.valid = false;
++    for (auto& e : q_fs_cache_) e.valid = false;
++    q_vs_cache_next_ = 0;
++    q_fs_cache_next_ = 0;
+   }
+ 
+   void Draw(uint32_t prim, uint32_t fvf, const void* vertices, uint32_t nv, uint32_t stride,
+@@ -2597,33 +2672,178 @@ class GlesDevice final : public Device {
+     }
+     draws_in_frame_++;
+ 
+-    // Deduplicate VS / FS UBOs within the queued pass (generation fast-path avoids 2KB memcmp).
+-    uint32_t vs_off = q_last_vs_off_;
+-    if (!q_has_last_vs_ ||
+-        (q_last_vs_gen_ != vs_gen_ && std::memcmp(&vs_cur_, &q_last_vs_, sizeof(VsUniforms)) != 0)) {
+-      vs_off = uint32_t(q_vs_ubos_.size());
+-      const uint32_t slot = AlignUp(uint32_t(sizeof(VsUniforms)), ubo_align_);
+-      q_vs_ubos_.resize(vs_off + slot);
+-      std::memcpy(q_vs_ubos_.data() + vs_off, &vs_cur_, sizeof(VsUniforms));
+-      q_last_vs_ = vs_cur_;
++    // Pre-transform small non-skinned affine draws (e.g. ortho UI quads/text) into view space
++    // so world_view[0]/normal[0] become Identity, enabling cross-draw UBO dedup and batching.
++    static constexpr float kIdentMat[16] = {
++        1.0f, 0.0f, 0.0f, 0.0f,
++        0.0f, 1.0f, 0.0f, 0.0f,
++        0.0f, 0.0f, 1.0f, 0.0f,
++        0.0f, 0.0f, 0.0f, 1.0f,
++    };
++    const float* wv = vs_cur_.world_view[0];
++    const bool wv_affine = (wv[3] == 0.0f && wv[7] == 0.0f && wv[11] == 0.0f && wv[15] == 1.0f);
++    const bool wv_pure_trans = wv_affine &&
++                               wv[0] == 1.0f && wv[5] == 1.0f && wv[10] == 1.0f &&
++                               wv[1] == 0.0f && wv[2] == 0.0f && wv[4] == 0.0f &&
++                               wv[6] == 0.0f && wv[8] == 0.0f && wv[9] == 0.0f;
++    const bool wv_is_ident = wv_pure_trans && wv[12] == 0.0f && wv[13] == 0.0f && wv[14] == 0.0f;
++    const bool can_bake = !no_ui_batch_ && as_triangles && nv <= 512u && lay.pos_kind == 0 &&
++                          vs_cur_.mode4[1] == 0 && wv_affine && (wv_pure_trans || use_fast1);
++    const bool need_nrm = (rs_[137] != 0) || ((tss_[0][11] >> 16) != 0);
++
++    // Check if active lights have algebraically zero contribution to diff/spec.
++    bool lights_no_effect = (vs_cur_.mode[1] == 0);
++    if (!lights_no_effect && can_bake && vs_cur_.mode4[3] > 0) {
++      const bool cv = vs_cur_.mode2[0] != 0;
++      const bool has_d = lay.diffuse >= 0;
++      const bool has_s = lay.specular >= 0;
++      auto mat_zero3 = [&](int src, const float m[4]) {
++        if (cv && ((src == 1 && has_d) || (src == 2 && has_s))) return false;
++        return m[0] == 0.0f && m[1] == 0.0f && m[2] == 0.0f;
++      };
++      const bool md_zero = mat_zero3(vs_cur_.mode2[1], vs_cur_.mat_diffuse);
++      const bool ms_zero = (vs_cur_.mode4[0] == 0) || mat_zero3(vs_cur_.mode2[2], vs_cur_.mat_specular);
++      if (md_zero && ms_zero) {
++        bool ma_or_lamb_zero = mat_zero3(vs_cur_.mode2[3], vs_cur_.mat_ambient);
++        if (!ma_or_lamb_zero) {
++          ma_or_lamb_zero = true;
++          for (int li = 0; li < vs_cur_.mode4[3]; li++) {
++            const float* la = vs_cur_.lights[li].ambient;
++            if (la[0] != 0.0f || la[1] != 0.0f || la[2] != 0.0f) {
++              ma_or_lamb_zero = false;
++              break;
++            }
++          }
++        }
++        lights_no_effect = ma_or_lamb_zero;
++      }
++    }
++
++    const bool use_baked_vs =
++        can_bake && (!wv_is_ident || lights_no_effect ||
++                     std::memcmp(vs_cur_.normal[0], kIdentMat, 64) != 0);
++    const bool bake_verts = can_bake && !wv_is_ident;
++    const bool bake_nrms = bake_verts && !wv_pure_trans && lay.normal >= 0 && need_nrm;
++
++    auto lookup_or_append_ubo = [](std::vector<uint8_t>& buf, auto& cache,
++                                   uint32_t& next_slot, const void* src, uint32_t bytes,
++                                   uint32_t align) -> uint32_t {
++      const uint32_t mask = uint32_t(cache.size() - 1);
++      const uint64_t h = HashBytes(src, bytes);
++      for (const UboCacheEntry& e : cache) {
++        if (e.valid && !e.baked_fast1 && e.hash == h &&
++            std::memcmp(buf.data() + e.off, src, bytes) == 0) {
++          return e.off;
++        }
++      }
++      const uint32_t off = uint32_t(buf.size());
++      const uint32_t slot = AlignUp(bytes, align);
++      buf.resize(off + slot);
++      std::memcpy(buf.data() + off, src, bytes);
++      cache[next_slot & mask] = {h, off, true, false, false};
++      next_slot++;
++      return off;
++    };
++
++    // Deduplicate VS / FS UBOs within the queued pass (gen fast-path + 16-slot hash cache).
++    uint32_t vs_off = 0;
++    if (use_baked_vs) {
++      if (q_has_last_baked_vs_ && q_last_baked_vs_gen_ == vs_gen_ &&
++          q_last_baked_vs_zero_lights_ == lights_no_effect) {
++        vs_off = q_last_baked_vs_off_;
++      } else if (use_fast1 && lights_no_effect) {
++        // Zero-copy fast path for baked fast1/UI draws: hash & compare only active fields (~380B).
++        const bool lit = (vs_cur_.mode[1] != 0);
++        uint64_t h = HashBytes(vs_cur_.proj, 64u);
++        h = HashBytesCont(h, vs_cur_.tex[0], 64u);
++        h = HashBytesCont(h, vs_cur_.viewport, lit ? 144u : 32u);
++        if (!lit) h = HashBytesCont(h, vs_cur_.fog, 16u);
++        h = HashBytesCont(h, vs_cur_.layout, 96u);
++        h = HashBytesCont(h, vs_cur_.mode, 16u);
++        if (lit) {
++          h = HashBytesCont(h, vs_cur_.mode2, 16u);
++          h = HashBytesCont(h, vs_cur_.mode3, 16u);
++        } else {
++          h = HashBytesCont(h, vs_cur_.mode3 + 1, 12u);
++        }
++        h = HashBytesCont(h, vs_cur_.mode4, 12u);  // excludes mode4[3] (nlights forced to 0)
++        h = HashBytesCont(h, vs_cur_.mode5, 16u);
++        h = HashBytesCont(h, &vs_cur_.tci[0], 4u);
++        h = HashBytesCont(h, &vs_cur_.ttf[0], 4u);
++        h = HashBytesCont(h, &vs_cur_.point[0], 4u);
++
++        bool hit = false;
++        for (const UboCacheEntry& e : q_vs_cache_) {
++          if (!e.valid || !e.baked_fast1 || e.baked_lit != lit || e.hash != h) continue;
++          const auto* b = reinterpret_cast<const VsUniforms*>(q_vs_ubos_.data() + e.off);
++          if (std::memcmp(b->proj, vs_cur_.proj, 64u) == 0 &&
++              std::memcmp(b->tex[0], vs_cur_.tex[0], 64u) == 0 &&
++              std::memcmp(b->viewport, vs_cur_.viewport, lit ? 144u : 32u) == 0 &&
++              (lit || std::memcmp(b->fog, vs_cur_.fog, 16u) == 0) &&
++              std::memcmp(b->layout, vs_cur_.layout, 96u) == 0 &&
++              std::memcmp(b->mode, vs_cur_.mode, 16u) == 0 &&
++              (!lit || std::memcmp(b->mode2, vs_cur_.mode2, 16u) == 0) &&
++              (lit ? (std::memcmp(b->mode3, vs_cur_.mode3, 16u) == 0)
++                   : (std::memcmp(b->mode3 + 1, vs_cur_.mode3 + 1, 12u) == 0)) &&
++              std::memcmp(b->mode4, vs_cur_.mode4, 12u) == 0 &&
++              std::memcmp(b->mode5, vs_cur_.mode5, 16u) == 0 &&
++              b->tci[0] == vs_cur_.tci[0] && b->ttf[0] == vs_cur_.ttf[0] &&
++              b->point[0] == vs_cur_.point[0]) {
++            vs_off = e.off;
++            hit = true;
++            break;
++          }
++        }
++        if (!hit) {
++          vs_off = uint32_t(q_vs_ubos_.size());
++          const uint32_t slot = AlignUp(uint32_t(sizeof(VsUniforms)), ubo_align_);
++          q_vs_ubos_.resize(vs_off + slot);
++          auto* dst = reinterpret_cast<VsUniforms*>(q_vs_ubos_.data() + vs_off);
++          *dst = vs_cur_;
++          std::memcpy(dst->world_view[0], kIdentMat, 64u);
++          std::memcpy(dst->normal[0], kIdentMat, 64u);
++          dst->mode4[3] = 0;
++          q_vs_cache_[q_vs_cache_next_ & 15u] = {h, vs_off, true, true, lit};
++          q_vs_cache_next_++;
++        }
++        q_last_baked_vs_off_ = vs_off;
++        q_last_baked_vs_gen_ = vs_gen_;
++        q_last_baked_vs_zero_lights_ = lights_no_effect;
++        q_has_last_baked_vs_ = true;
++      } else {
++        VsUniforms vs_baked = vs_cur_;
++        std::memcpy(vs_baked.world_view[0], kIdentMat, 64);
++        std::memcpy(vs_baked.normal[0], kIdentMat, 64);
++        if (lights_no_effect) {
++          vs_baked.mode4[3] = 0;
++          std::memset(vs_baked.lights, 0, sizeof(vs_baked.lights));
++        }
++        vs_off = lookup_or_append_ubo(q_vs_ubos_, q_vs_cache_, q_vs_cache_next_, &vs_baked,
++                                      uint32_t(sizeof(VsUniforms)), ubo_align_);
++        q_last_baked_vs_off_ = vs_off;
++        q_last_baked_vs_gen_ = vs_gen_;
++        q_last_baked_vs_zero_lights_ = lights_no_effect;
++        q_has_last_baked_vs_ = true;
++      }
++    } else if (q_has_last_vs_ && q_last_vs_gen_ == vs_gen_) {
++      vs_off = q_last_vs_off_;
++    } else {
++      vs_off = lookup_or_append_ubo(q_vs_ubos_, q_vs_cache_, q_vs_cache_next_, &vs_cur_,
++                                    uint32_t(sizeof(VsUniforms)), ubo_align_);
+       q_last_vs_off_ = vs_off;
++      q_last_vs_gen_ = vs_gen_;
+       q_has_last_vs_ = true;
+     }
+-    q_last_vs_gen_ = vs_gen_;
+ 
+     uint32_t fs_off = q_last_fs_off_;
+     if (needs_fs_ubo) {
+-      if (!q_has_last_fs_ ||
+-          (q_last_fs_gen_ != fs_gen_ && std::memcmp(&fs_cur_, &q_last_fs_, sizeof(FsUniforms)) != 0)) {
+-        fs_off = uint32_t(q_fs_ubos_.size());
+-        const uint32_t slot = AlignUp(uint32_t(sizeof(FsUniforms)), ubo_align_);
+-        q_fs_ubos_.resize(fs_off + slot);
+-        std::memcpy(q_fs_ubos_.data() + fs_off, &fs_cur_, sizeof(FsUniforms));
+-        q_last_fs_ = fs_cur_;
++      if (!q_has_last_fs_ || q_last_fs_gen_ != fs_gen_) {
++        fs_off = lookup_or_append_ubo(q_fs_ubos_, q_fs_cache_, q_fs_cache_next_, &fs_cur_,
++                                      uint32_t(sizeof(FsUniforms)), ubo_align_);
+         q_last_fs_off_ = fs_off;
++        q_last_fs_gen_ = fs_gen_;
+         q_has_last_fs_ = true;
+       }
+-      q_last_fs_gen_ = fs_gen_;
+     }
+ 
+     RenderStateSnap rs_snap = SnapshotRenderState(mode, lay.pos_kind == 1, sc);
+@@ -2633,6 +2853,98 @@ class GlesDevice final : public Device {
+     GLuint smps[8]{};
+     ResolveStageTextures(tex_count, texs, targets, smps);
+ 
++    // Compute conservative top-down framebuffer pixel AABB for strict non-overlapping UI batching.
++    bool has_aabb = false;
++    float aabb_minx = 1e30f, aabb_miny = 1e30f, aabb_maxx = -1e30f, aabb_maxy = -1e30f;
++    if (!no_ui_batch_ && mode == GL_TRIANGLES && nv <= 512u && !rs_snap.st_on) {
++      if (lay.pos_kind == 0 && vs_cur_.mode4[1] == 0 && wv_affine) {
++        const float* pr = vs_cur_.proj;
++        const float vy_td = float(pass_is_default_ ? (pass_h_ - rs_snap.vy - rs_snap.vh) : rs_snap.vy);
++        const float vx_f = float(rs_snap.vx);
++        const float vw_h = float(rs_snap.vw) * 0.5f;
++        const float vh_h = float(rs_snap.vh) * 0.5f;
++        const auto* vbase = static_cast<const uint8_t*>(vertices);
++        const bool ortho_diag =
++            wv_pure_trans && pr[1] == 0.0f && pr[3] == 0.0f && pr[4] == 0.0f &&
++            pr[7] == 0.0f && pr[8] == 0.0f && pr[9] == 0.0f && pr[11] == 0.0f && pr[15] == 1.0f;
++        bool ok_box = true;
++        if (ortho_diag) {
++          const float sx = pr[0] * vw_h;
++          const float ox = vx_f + (pr[0] * wv[12] + pr[12] + 1.0f) * vw_h;
++          const float sy = -pr[5] * vh_h;
++          const float oy = vy_td + (-(pr[5] * wv[13] + pr[13]) + 1.0f) * vh_h;
++          for (uint32_t i = 0; i < nv; i++) {
++            const auto* p = reinterpret_cast<const float*>(vbase + size_t(i) * stride);
++            const float px = p[0] * sx + ox;
++            const float py = p[1] * sy + oy;
++            if (px < aabb_minx) aabb_minx = px;
++            if (px > aabb_maxx) aabb_maxx = px;
++            if (py < aabb_miny) aabb_miny = py;
++            if (py > aabb_maxy) aabb_maxy = py;
++          }
++          ok_box = std::isfinite(aabb_minx + aabb_maxx + aabb_miny + aabb_maxy);
++        } else {
++          for (uint32_t i = 0; i < nv; i++) {
++            const auto* p = reinterpret_cast<const float*>(vbase + size_t(i) * stride);
++            float x = p[0], y = p[1], z = p[2];
++            float vx, vy, vz;
++            if (wv_pure_trans) {
++              vx = x + wv[12];
++              vy = y + wv[13];
++              vz = z + wv[14];
++            } else {
++              vx = wv[0] * x + wv[4] * y + wv[8] * z + wv[12];
++              vy = wv[1] * x + wv[5] * y + wv[9] * z + wv[13];
++              vz = wv[2] * x + wv[6] * y + wv[10] * z + wv[14];
++            }
++            float cx = pr[0] * vx + pr[4] * vy + pr[8] * vz + pr[12];
++            float cy = pr[1] * vx + pr[5] * vy + pr[9] * vz + pr[13];
++            float cw = pr[3] * vx + pr[7] * vy + pr[11] * vz + pr[15];
++            if (!(cw > 1e-5f) || !std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cw)) {
++              ok_box = false;
++              break;
++            }
++            float inv_w = 1.0f / cw;
++            float px = vx_f + (cx * inv_w + 1.0f) * vw_h;
++            float py = vy_td + (-cy * inv_w + 1.0f) * vh_h;
++            if (px < aabb_minx) aabb_minx = px;
++            if (px > aabb_maxx) aabb_maxx = px;
++            if (py < aabb_miny) aabb_miny = py;
++            if (py > aabb_maxy) aabb_maxy = py;
++          }
++        }
++        if (ok_box) {
++          aabb_minx = std::max(aabb_minx - 0.5f, float(sc.left));
++          aabb_miny = std::max(aabb_miny - 0.5f, float(sc.top));
++          aabb_maxx = std::min(aabb_maxx + 0.5f, float(sc.right));
++          aabb_maxy = std::min(aabb_maxy + 0.5f, float(sc.bottom));
++          has_aabb = true;
++        }
++      } else if (lay.pos_kind == 1) {
++        const auto* vbase = static_cast<const uint8_t*>(vertices);
++        bool ok_box = true;
++        for (uint32_t i = 0; i < nv; i++) {
++          const auto* p = reinterpret_cast<const float*>(vbase + size_t(i) * stride);
++          float px = p[0], py = p[1];
++          if (!std::isfinite(px) || !std::isfinite(py)) {
++            ok_box = false;
++            break;
++          }
++          if (px < aabb_minx) aabb_minx = px;
++          if (px > aabb_maxx) aabb_maxx = px;
++          if (py < aabb_miny) aabb_miny = py;
++          if (py > aabb_maxy) aabb_maxy = py;
++        }
++        if (ok_box) {
++          aabb_minx = std::max(aabb_minx - 0.5f, float(sc.left));
++          aabb_miny = std::max(aabb_miny - 0.5f, float(sc.top));
++          aabb_maxx = std::min(aabb_maxx + 0.5f, float(sc.right));
++          aabb_maxy = std::min(aabb_maxy + 0.5f, float(sc.bottom));
++          has_aabb = true;
++        }
++      }
++    }
++
+     auto emit_indices = [&](uint16_t* idst, uint16_t bv16) {
+       const uint16_t max_v = uint16_t(nv - 1);
+       auto idx_at = [&](uint32_t k) -> uint16_t {
+@@ -2667,28 +2979,115 @@ class GlesDevice final : public Device {
+       }
+     };
+ 
+-    // Coalesce consecutive indexed triangle lists (incl. expanded strips/fans) sharing state.
++    auto copy_and_bake_verts = [&](uint8_t* dst) {
++      std::memcpy(dst, vertices, add_vbytes);
++      if (!bake_verts) return;
++      if (wv_pure_trans) {
++        const float tx = wv[12], ty = wv[13], tz = wv[14];
++        for (uint32_t i = 0; i < nv; i++) {
++          auto* p = reinterpret_cast<float*>(dst + size_t(i) * stride);
++          p[0] += tx;
++          p[1] += ty;
++          p[2] += tz;
++        }
++      } else {
++        const float* nm = vs_cur_.normal[0];
++        for (uint32_t i = 0; i < nv; i++) {
++          uint8_t* vp = dst + size_t(i) * stride;
++          auto* p = reinterpret_cast<float*>(vp);
++          float x = p[0], y = p[1], z = p[2];
++          p[0] = wv[0] * x + wv[4] * y + wv[8] * z + wv[12];
++          p[1] = wv[1] * x + wv[5] * y + wv[9] * z + wv[13];
++          p[2] = wv[2] * x + wv[6] * y + wv[10] * z + wv[14];
++          if (bake_nrms) {
++            auto* nr = reinterpret_cast<float*>(vp + lay.normal);
++            float nx = nr[0], ny = nr[1], nz = nr[2];
++            nr[0] = nm[0] * nx + nm[4] * ny + nm[8] * nz;
++            nr[1] = nm[1] * nx + nm[5] * ny + nm[9] * nz;
++            nr[2] = nm[2] * nx + nm[6] * ny + nm[10] * nz;
++          }
++        }
++      }
++    };
++
++    auto matches_state = [&](const QueuedDraw& prev) -> bool {
++      return prev.mode == GL_TRIANGLES && prev.indexed && prev.prog == prog && prev.fvf == fvf &&
++             prev.lay.stride == stride && prev.needs_fs_ubo == needs_fs_ubo &&
++             prev.vs_ubo_off == vs_off && (!needs_fs_ubo || prev.fs_ubo_off == fs_off) &&
++             prev.tex_count == tex_count && prev.nv + nv <= 65535 &&
++             std::memcmp(prev.tex, texs, tex_count * sizeof(GLuint)) == 0 &&
++             std::memcmp(prev.smp, smps, tex_count * sizeof(GLuint)) == 0 &&
++             std::memcmp(&prev.rs, &rs_snap, sizeof(RenderStateSnap)) == 0;
++    };
++
++    // Coalesce consecutive or strictly non-overlapping earlier indexed triangle draws sharing state.
++    int32_t merge_idx = -1;
+     if (as_triangles && nv <= 65535 && !q_cmds_.empty()) {
+-      QueuedDraw& prev = q_cmds_.back();
+-      if (prev.mode == GL_TRIANGLES && prev.indexed && prev.prog == prog && prev.fvf == fvf &&
+-          prev.lay.stride == stride && prev.needs_fs_ubo == needs_fs_ubo &&
+-          prev.vs_ubo_off == vs_off && (!needs_fs_ubo || prev.fs_ubo_off == fs_off) &&
+-          prev.tex_count == tex_count && prev.nv + nv <= 65535 &&
+-          std::memcmp(prev.tex, texs, tex_count * sizeof(GLuint)) == 0 &&
+-          std::memcmp(prev.smp, smps, tex_count * sizeof(GLuint)) == 0 &&
+-          std::memcmp(&prev.rs, &rs_snap, sizeof(RenderStateSnap)) == 0) {
+-        const uint32_t base_v = prev.nv;
+-        const size_t old_vb = q_verts_.size();
+-        q_verts_.resize(old_vb + add_vbytes);
+-        std::memcpy(q_verts_.data() + old_vb, vertices, add_vbytes);
+-        const size_t old_ib = q_indices_.size();
+-        q_indices_.resize(old_ib + out_ni);
+-        emit_indices(q_indices_.data() + old_ib, uint16_t(base_v));
+-        prev.nv += nv;
+-        prev.ni += out_ni;
+-        if (prof) acc_st_ms_ += (SDL_GetTicksNS() - t0) / 1e6;
+-        return;
++      const int32_t n_cmds = int32_t(q_cmds_.size());
++      if (matches_state(q_cmds_[n_cmds - 1])) {
++        merge_idx = n_cmds - 1;
++      } else if (!no_ui_batch_ && has_aabb) {
++        const int32_t min_scan = std::max<int32_t>(0, n_cmds - 32);
++        for (int32_t j = n_cmds - 1; j >= min_scan; j--) {
++          const QueuedDraw& other = q_cmds_[j];
++          if (j < n_cmds - 1 && matches_state(other)) {
++            merge_idx = j;
++            break;
++          }
++          if (!other.has_aabb ||
++              AabbOverlaps(aabb_minx, aabb_miny, aabb_maxx, aabb_maxy,
++                           other.aabb_minx, other.aabb_miny, other.aabb_maxx, other.aabb_maxy)) {
++            break;
++          }
++        }
++      }
++    }
++
++    if (merge_idx >= 0) {
++      QueuedDraw& target = q_cmds_[merge_idx];
++      const uint32_t base_v = target.nv;
++      const size_t old_vb = q_verts_.size();
++      const size_t old_ib = q_indices_.size();
++      SubDraw& tail = q_subs_[target.tail_sub];
++      const bool tail_at_end =
++          (merge_idx == int32_t(q_cmds_.size()) - 1) &&
++          (size_t(tail.vb_off) + size_t(tail.nv) * stride == old_vb) &&
++          (size_t(tail.ib_off) + size_t(tail.ni) == old_ib);
++      q_verts_.resize(old_vb + add_vbytes);
++      copy_and_bake_verts(q_verts_.data() + old_vb);
++      q_indices_.resize(old_ib + out_ni);
++      emit_indices(q_indices_.data() + old_ib, uint16_t(base_v));
++      if (tail_at_end) {
++        tail.nv += nv;
++        tail.ni += out_ni;
++      } else {
++        const int32_t sub_idx = int32_t(q_subs_.size());
++        q_subs_.push_back({uint32_t(old_vb), uint32_t(old_ib), nv, out_ni, -1});
++        q_subs_[target.tail_sub].next = sub_idx;
++        target.tail_sub = sub_idx;
++        q_has_nonadj_merge_ = true;
+       }
++      target.nv += nv;
++      target.ni += out_ni;
++      if (target.has_aabb && has_aabb) {
++        if (aabb_maxx > aabb_minx && aabb_maxy > aabb_miny) {
++          if (target.aabb_maxx <= target.aabb_minx || target.aabb_maxy <= target.aabb_miny) {
++            target.aabb_minx = aabb_minx;
++            target.aabb_miny = aabb_miny;
++            target.aabb_maxx = aabb_maxx;
++            target.aabb_maxy = aabb_maxy;
++          } else {
++            target.aabb_minx = std::min(target.aabb_minx, aabb_minx);
++            target.aabb_miny = std::min(target.aabb_miny, aabb_miny);
++            target.aabb_maxx = std::max(target.aabb_maxx, aabb_maxx);
++            target.aabb_maxy = std::max(target.aabb_maxy, aabb_maxy);
++          }
++        }
++      } else {
++        target.has_aabb = false;
++      }
++      if (prof) acc_st_ms_ += (SDL_GetTicksNS() - t0) / 1e6;
++      return;
+     }
+ 
+     // Pad vertex staging buffer to a multiple of `stride` so glDrawElementsBaseVertex is exact.
+@@ -2696,7 +3095,7 @@ class GlesDevice final : public Device {
+     const size_t rem = cur_vb % stride;
+     const size_t aligned_vb = rem ? (cur_vb + stride - rem) : cur_vb;
+     q_verts_.resize(aligned_vb + add_vbytes);
+-    std::memcpy(q_verts_.data() + aligned_vb, vertices, add_vbytes);
++    copy_and_bake_verts(q_verts_.data() + aligned_vb);
+ 
+     QueuedDraw cmd{};
+     cmd.mode = mode;
+@@ -2716,16 +3115,29 @@ class GlesDevice final : public Device {
+     cmd.fs_ubo_off = fs_off;
+     cmd.base_vertex = int32_t(aligned_vb / stride);
+     cmd.nv = nv;
++    uint32_t sub_ib_off = 0;
++    uint32_t sub_ni = 0;
+     if (as_triangles) {
+       const size_t old_ib = q_indices_.size();
+       cmd.ib_start = uint32_t(old_ib);
+       cmd.ni = out_ni;
++      sub_ib_off = uint32_t(old_ib);
++      sub_ni = out_ni;
+       q_indices_.resize(old_ib + out_ni);
+       emit_indices(q_indices_.data() + old_ib, 0u);
+     } else {
+       cmd.ib_start = 0;
+       cmd.ni = std::min(n, nv);
+     }
++    const int32_t sub_idx = int32_t(q_subs_.size());
++    q_subs_.push_back({uint32_t(aligned_vb), sub_ib_off, nv, sub_ni, -1});
++    cmd.head_sub = sub_idx;
++    cmd.tail_sub = sub_idx;
++    cmd.has_aabb = has_aabb;
++    cmd.aabb_minx = aabb_minx;
++    cmd.aabb_miny = aabb_miny;
++    cmd.aabb_maxx = aabb_maxx;
++    cmd.aabb_maxy = aabb_maxy;
+     q_cmds_.push_back(cmd);
+     if (prof) acc_st_ms_ += (SDL_GetTicksNS() - t0) / 1e6;
+   }
+@@ -2835,6 +3247,20 @@ class GlesDevice final : public Device {
+     uint32_t st_mask = 0xFFFFFFFFu, st_wmask = 0xFFFFFFFFu;
+     float po_slope = 0.0f, po_const = 0.0f;
+   };
++  struct SubDraw {
++    uint32_t vb_off = 0;
++    uint32_t ib_off = 0;
++    uint32_t nv = 0;
++    uint32_t ni = 0;
++    int32_t next = -1;
++  };
++  struct UboCacheEntry {
++    uint64_t hash = 0;
++    uint32_t off = 0;
++    bool valid = false;
++    bool baked_fast1 = false;
++    bool baked_lit = false;
++  };
+   struct QueuedDraw {
+     GLenum mode = GL_TRIANGLES;
+     GLuint prog = 0;
+@@ -2844,6 +3270,7 @@ class GlesDevice final : public Device {
+     uint8_t tex_count = 1;
+     bool needs_fs_ubo = true;
+     bool indexed = true;
++    bool has_aabb = false;
+     GLuint tex[8]{};
+     GLenum target[8]{};
+     GLuint smp[8]{};
+@@ -2853,6 +3280,9 @@ class GlesDevice final : public Device {
+     uint32_t ib_start = 0;
+     uint32_t nv = 0;
+     uint32_t ni = 0;
++    int32_t head_sub = -1;
++    int32_t tail_sub = -1;
++    float aabb_minx = 0.0f, aabb_miny = 0.0f, aabb_maxx = 0.0f, aabb_maxy = 0.0f;
+   };
+ 
+   // ---- init helpers
+@@ -2994,6 +3424,7 @@ class GlesDevice final : public Device {
+ 
+     // Pre-reserve CPU staging buffers to eliminate per-frame allocations.
+     q_cmds_.reserve(512);
++    q_subs_.reserve(1024);
+     q_verts_.reserve(1u << 20);
+     q_indices_.reserve(131072);
+     q_vs_ubos_.reserve(512u << 10);
+@@ -3748,12 +4179,57 @@ class GlesDevice final : public Device {
+     return (v + align - 1u) & ~(align - 1u);
+   }
+ 
++  static uint64_t HashBytesCont(uint64_t h, const void* data, size_t n) {
++    const auto* p = static_cast<const uint64_t*>(data);
++    const size_t words = n / 8;
++    for (size_t i = 0; i < words; i++) {
++      h ^= p[i];
++      h *= 0x100000001b3ULL;
++    }
++    const auto* tail = reinterpret_cast<const uint8_t*>(p + words);
++    for (size_t i = 0; i < (n & 7u); i++) {
++      h ^= tail[i];
++      h *= 0x100000001b3ULL;
++    }
++    return h;
++  }
++
++  static uint64_t HashBytes(const void* data, size_t n) {
++    return HashBytesCont(0xcbf29ce484222325ULL, data, n);
++  }
++
++  static bool AabbOverlaps(float ax0, float ay0, float ax1, float ay1,
++                           float bx0, float by0, float bx1, float by1) {
++    if (ax1 <= ax0 || ay1 <= ay0 || bx1 <= bx0 || by1 <= by0) return false;
++    return !(ax1 < bx0 || ax0 > bx1 || ay1 < by0 || ay0 > by1);
++  }
++
+   bool HasTextureFast(TextureId id) const {
+     return id < tex_fast_.size() ? tex_fast_[id].valid : (textures_.count(id) != 0);
+   }
+ 
+   // ---- streaming buffers (ring + GL_MAP_UNSYNCHRONIZED_BIT)
+ 
++  static void* RingMap(GLenum target, GLuint buf, uint32_t& cap, uint32_t& cursor,
++                       uint32_t bytes, uint32_t align, uint32_t& out_off) {
++    glBindBuffer(target, buf);
++    if (bytes > cap) {
++      while (cap < bytes) cap *= 2;
++      glBufferData(target, cap, nullptr, GL_STREAM_DRAW);
++      cursor = 0;
++    }
++    uint32_t off = (cursor + align - 1) & ~(align - 1);
++    if (off + bytes > cap) {
++      glBufferData(target, cap, nullptr, GL_STREAM_DRAW);
++      off = 0;
++    }
++    void* p = glMapBufferRange(target, off, bytes,
++                               GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
++    out_off = off;
++    if (p) cursor = off + bytes;
++    return p;
++  }
++
+   static uint32_t RingUpload(GLenum target, GLuint buf, uint32_t& cap, uint32_t& cursor,
+                              const void* data, uint32_t bytes, uint32_t align) {
+     glBindBuffer(target, buf);
+@@ -4442,6 +4918,7 @@ class GlesDevice final : public Device {
+   bool has_aniso_ = false;
+   bool tex16_ = false;
+   bool no_direct_bb_ = false;
++  bool no_ui_batch_ = false;
+   bool direct_bb_ = false;
+   bool profile_gles_ = false;
+   float render_scale_ = 1.0f;
+@@ -4530,16 +5007,26 @@ class GlesDevice final : public Device {
+   uint32_t last_patched_stride_ = 0;
+ 
+   std::vector<QueuedDraw> q_cmds_;
++  std::vector<SubDraw> q_subs_;
+   std::vector<uint8_t> q_verts_;
+   std::vector<uint16_t> q_indices_;
++  std::vector<uint8_t> q_pack_verts_;
++  std::vector<uint16_t> q_pack_indices_;
+   std::vector<uint8_t> q_vs_ubos_;
+   std::vector<uint8_t> q_fs_ubos_;
++  bool q_has_nonadj_merge_ = false;
+   bool q_has_last_vs_ = false;
+   uint32_t q_last_vs_off_ = 0;
+-  VsUniforms q_last_vs_{};
++  bool q_has_last_baked_vs_ = false;
++  bool q_last_baked_vs_zero_lights_ = false;
++  uint64_t q_last_baked_vs_gen_ = 0;
++  uint32_t q_last_baked_vs_off_ = 0;
+   bool q_has_last_fs_ = false;
+   uint32_t q_last_fs_off_ = 0;
+-  FsUniforms q_last_fs_{};
++  std::array<UboCacheEntry, 16> q_vs_cache_{};
++  uint32_t q_vs_cache_next_ = 0;
++  std::array<UboCacheEntry, 8> q_fs_cache_{};
++  uint32_t q_fs_cache_next_ = 0;
+ 
+   bool xform_dirty_ = true;
+   uint32_t cached_attrib_mask_ = 0;

@@ -1,1 +1,6 @@
-# recomp_lift manifest for mp3dec_asi (Miles 6.1d provider, 1.26a). No overrides needed yet.
+# recomp_lift manifest for mp3dec_asi (Miles 6.1d provider, 1.26a).
+# Native ARM64 libavcodec MP3 decode when REFROZEN_FAST_FP=1 (opt-out: REFROZEN_FAST_MP3=0).
+replace 0x26F01C90  # ASI_stream_open: attach native libavcodec decoder after lifted header parse
+replace 0x26F01DA0  # ASI_stream_close: destroy native libavcodec decoder before lifted free
+replace 0x26F01DD0  # ASI_stream_process: decode MP3 frames via libavcodec into guest PCM buffer
+replace 0x26F01EC0  # ASI_stream_seek: flush/reposition native libavcodec decoder + lifted state

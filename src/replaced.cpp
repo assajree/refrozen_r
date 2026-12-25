@@ -4,13 +4,26 @@
 #include "runtime/lifted.h"
 #include "runtime/log.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#endif
+
+#if defined(REFROZEN_HAVE_FFMPEG)
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/log.h>
+}
 #endif
 
 namespace recomp::gen {
@@ -53,6 +66,10 @@ void f_781847E0_lifted(::recomp::Ctx& c);
 void f_781848E0_lifted(::recomp::Ctx& c);
 void f_7818B0F0_lifted(::recomp::Ctx& c);
 void f_7818B2D0_lifted(::recomp::Ctx& c);
+void f_26F01C90_lifted(::recomp::Ctx& c);
+void f_26F01DA0_lifted(::recomp::Ctx& c);
+void f_26F01DD0_lifted(::recomp::Ctx& c);
+void f_26F01EC0_lifted(::recomp::Ctx& c);
 
 namespace {
 
@@ -1586,6 +1603,437 @@ void f_7818B2D0(::recomp::Ctx& c) {  // floor
   if (TryCdeclF64(c, [](double x) { return std::floor(x); }, "floor", checks, f_7818B2D0_lifted))
     return;
   LIFT_MUSTTAIL return f_7818B2D0_lifted(c);
+}
+
+// ============================================================================
+// Mp3dec.asi (Miles 6.1d MP3 ASI provider): native ARM64 libavcodec MP3 decode
+// ============================================================================
+// Enabled automatically when REFROZEN_FAST_FP=1 unless opted out with
+// REFROZEN_FAST_MP3=0. 100% Online-safe (audio decode only, never touches game sim).
+namespace {
+
+bool FastMp3Enabled() {
+  static const bool enabled = []() {
+    if (!FastHotspotsEnabled()) return false;
+    const char* v = std::getenv("REFROZEN_FAST_MP3");
+    return !(v && v[0] == '0' && v[1] == '\0');
+  }();
+  return enabled;
+}
+
+bool VerifyMp3Enabled() {
+  static const bool enabled = []() {
+    const char* v = std::getenv("REFROZEN_VERIFY_MP3");
+    return v && v[0] == '1';
+  }();
+  return enabled;
+}
+
+#if defined(REFROZEN_HAVE_FFMPEG)
+
+inline int16_t FloatToS16(float x) {
+  float s = x * 32768.0f;
+  if (s >= 32767.0f) return 32767;
+  if (s <= -32768.0f) return -32768;
+  return static_cast<int16_t>(std::lrintf(s));
+}
+
+inline int32_t CallGuestFetchCb(::recomp::Ctx& c, uint32_t fetch_cb, uint32_t user,
+                                uint32_t dest_va, int32_t bytes_req, int32_t offset) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_ebx = c.ebx;
+  const uint32_t saved_esi = c.esi;
+  const uint32_t saved_edi = c.edi;
+  const uint32_t saved_ebp = c.ebp;
+  const uint32_t saved_esp = c.esp;
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, uint32_t(offset));
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, uint32_t(bytes_req));
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, dest_va);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, user);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, 0x26F01105u);
+  ::recomp::Dispatch(c, fetch_cb, 0x26F01102u);
+  const int32_t got = int32_t(c.eax);
+  c.ebx = saved_ebx;
+  c.esi = saved_esi;
+  c.edi = saved_edi;
+  c.ebp = saved_ebp;
+  c.esp = saved_esp;
+  return got;
+}
+
+struct FastMp3State {
+  static constexpr int32_t kInChunk = 4096;
+
+  uint32_t user = 0;
+  uint32_t fetch_cb = 0;
+  uint32_t total_size = 0;
+  int out_channels = 2;
+  int32_t file_offset = 0;
+  bool need_seek = true;
+  int32_t seek_target = 0;
+  bool eof = false;
+  bool flushed = false;
+
+  const AVCodec* codec = nullptr;
+  AVCodecParserContext* parser = nullptr;
+  AVCodecContext* ctx = nullptr;
+  AVPacket* pkt = nullptr;
+  AVFrame* frame = nullptr;
+
+  uint8_t in_buf[kInChunk + AV_INPUT_BUFFER_PADDING_SIZE]{};
+  int32_t in_pos = 0;
+  int32_t in_len = 0;
+
+  std::vector<int16_t> pcm;
+  size_t pcm_byte_pos = 0;
+
+  uint64_t verify_bytes = 0;
+  double verify_sq = 0.0;
+  int32_t verify_peak = 0;
+  bool verify_logged = false;
+
+  ~FastMp3State() {
+    if (parser) av_parser_close(parser);
+    if (ctx) avcodec_free_context(&ctx);
+    if (pkt) av_packet_free(&pkt);
+    if (frame) av_frame_free(&frame);
+  }
+
+  bool Init(uint32_t u, uint32_t cb, uint32_t total, int expected_ch) {
+    static std::once_flag log_once;
+    std::call_once(log_once, []() { av_log_set_level(AV_LOG_ERROR); });
+    user = u;
+    fetch_cb = cb;
+    total_size = total;
+    out_channels = (expected_ch == 1) ? 1 : 2;
+    codec = avcodec_find_decoder(AV_CODEC_ID_MP3);
+    if (!codec) return false;
+    parser = av_parser_init(AV_CODEC_ID_MP3);
+    ctx = avcodec_alloc_context3(codec);
+    pkt = av_packet_alloc();
+    frame = av_frame_alloc();
+    if (!parser || !ctx || !pkt || !frame) return false;
+    if (avcodec_open2(ctx, codec, nullptr) < 0) return false;
+    pcm.reserve(4608);
+    return true;
+  }
+
+  void ResetSeek(int32_t offset) {
+    if (ctx) avcodec_flush_buffers(ctx);
+    if (parser) {
+      av_parser_close(parser);
+      parser = av_parser_init(AV_CODEC_ID_MP3);
+    }
+    pcm.clear();
+    pcm_byte_pos = 0;
+    in_pos = 0;
+    in_len = 0;
+    eof = false;
+    flushed = false;
+    if (offset != -2) {
+      need_seek = true;
+      seek_target = offset;
+      file_offset = offset;
+    }
+  }
+
+  void ConvertFrameToPcm() {
+    const int n = frame->nb_samples;
+    const int src_ch = frame->ch_layout.nb_channels;
+    if (n <= 0 || src_ch <= 0) return;
+    pcm.resize(size_t(n) * size_t(out_channels));
+    pcm_byte_pos = 0;
+    int16_t* dst = pcm.data();
+
+    switch (frame->format) {
+      case AV_SAMPLE_FMT_FLTP: {
+        const auto* p0 = reinterpret_cast<const float*>(frame->data[0]);
+        const auto* p1 = (src_ch > 1 && frame->data[1])
+                             ? reinterpret_cast<const float*>(frame->data[1])
+                             : p0;
+        if (out_channels == 2) {
+          for (int i = 0; i < n; i++) {
+            dst[2 * i] = FloatToS16(p0[i]);
+            dst[2 * i + 1] = FloatToS16(p1[i]);
+          }
+        } else if (src_ch >= 2) {
+          for (int i = 0; i < n; i++) dst[i] = FloatToS16(0.5f * (p0[i] + p1[i]));
+        } else {
+          for (int i = 0; i < n; i++) dst[i] = FloatToS16(p0[i]);
+        }
+        break;
+      }
+      case AV_SAMPLE_FMT_FLT: {
+        const auto* p = reinterpret_cast<const float*>(frame->data[0]);
+        if (out_channels == 2 && src_ch >= 2) {
+          for (int i = 0; i < n; i++) {
+            dst[2 * i] = FloatToS16(p[i * src_ch]);
+            dst[2 * i + 1] = FloatToS16(p[i * src_ch + 1]);
+          }
+        } else if (out_channels == 2) {
+          for (int i = 0; i < n; i++) {
+            int16_t v = FloatToS16(p[i]);
+            dst[2 * i] = v;
+            dst[2 * i + 1] = v;
+          }
+        } else if (src_ch >= 2) {
+          for (int i = 0; i < n; i++)
+            dst[i] = FloatToS16(0.5f * (p[i * src_ch] + p[i * src_ch + 1]));
+        } else {
+          for (int i = 0; i < n; i++) dst[i] = FloatToS16(p[i]);
+        }
+        break;
+      }
+      case AV_SAMPLE_FMT_S16P: {
+        const auto* p0 = reinterpret_cast<const int16_t*>(frame->data[0]);
+        const auto* p1 = (src_ch > 1 && frame->data[1])
+                             ? reinterpret_cast<const int16_t*>(frame->data[1])
+                             : p0;
+        if (out_channels == 2) {
+          for (int i = 0; i < n; i++) {
+            dst[2 * i] = p0[i];
+            dst[2 * i + 1] = p1[i];
+          }
+        } else if (src_ch >= 2) {
+          for (int i = 0; i < n; i++) dst[i] = int16_t((int32_t(p0[i]) + int32_t(p1[i])) >> 1);
+        } else {
+          std::memcpy(dst, p0, size_t(n) * sizeof(int16_t));
+        }
+        break;
+      }
+      case AV_SAMPLE_FMT_S16: {
+        const auto* p = reinterpret_cast<const int16_t*>(frame->data[0]);
+        if (out_channels == src_ch) {
+          std::memcpy(dst, p, size_t(n) * size_t(out_channels) * sizeof(int16_t));
+        } else if (out_channels == 2 && src_ch == 1) {
+          for (int i = 0; i < n; i++) {
+            dst[2 * i] = p[i];
+            dst[2 * i + 1] = p[i];
+          }
+        } else if (out_channels == 1 && src_ch >= 2) {
+          for (int i = 0; i < n; i++)
+            dst[i] = int16_t((int32_t(p[i * src_ch]) + int32_t(p[i * src_ch + 1])) >> 1);
+        } else {
+          for (int i = 0; i < n; i++) {
+            dst[2 * i] = p[i * src_ch];
+            dst[2 * i + 1] = p[i * src_ch + 1];
+          }
+        }
+        break;
+      }
+      default:
+        pcm.clear();
+        break;
+    }
+  }
+
+  bool DecodeNextFrame(::recomp::Ctx& c, uint32_t stream_va, uint32_t scratch_va) {
+    uint8_t* const B = ::recomp::g_guest_base;
+    pcm.clear();
+    pcm_byte_pos = 0;
+    if (!parser || !ctx) return false;
+
+    for (;;) {
+      int r = avcodec_receive_frame(ctx, frame);
+      if (r == 0) {
+        ConvertFrameToPcm();
+        av_frame_unref(frame);
+        if (!pcm.empty()) return true;
+        continue;
+      }
+      if (r == AVERROR_EOF) return false;
+      if (r != AVERROR(EAGAIN)) return false;
+      if (flushed) return false;
+
+      if (in_pos >= in_len && !eof) {
+        int32_t req_off = need_seek ? seek_target : -1;
+        need_seek = false;
+        int32_t got = CallGuestFetchCb(c, fetch_cb, user, scratch_va, kInChunk, req_off);
+        if (got <= 0) {
+          eof = true;
+          in_pos = 0;
+          in_len = 0;
+        } else {
+          if (got > kInChunk) got = kInChunk;
+          std::memcpy(in_buf, B + scratch_va, size_t(got));
+          std::memset(in_buf + got, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+          in_pos = 0;
+          in_len = got;
+          file_offset += got;
+          Wr<uint32_t>(B, stream_va + 0x18u, uint32_t(file_offset));
+        }
+      }
+
+      const int32_t left = in_len - in_pos;
+      uint8_t* out_data = nullptr;
+      int out_size = 0;
+      int used = av_parser_parse2(parser, ctx, &out_data, &out_size,
+                                  left > 0 ? (in_buf + in_pos) : nullptr, left,
+                                  AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+      if (used < 0) return false;
+      in_pos += used;
+      if (used == 0 && out_size == 0 && left > 0) {
+        in_pos = in_len;
+      }
+      if (out_size > 0) {
+        pkt->data = out_data;
+        pkt->size = out_size;
+        if (avcodec_send_packet(ctx, pkt) < 0) {
+          continue;  // skip corrupt frame
+        }
+      } else if (eof && in_pos >= in_len) {
+        avcodec_send_packet(ctx, nullptr);
+        flushed = true;
+      }
+    }
+  }
+};
+
+std::mutex g_mp3_mu;
+std::unordered_map<uint32_t, std::shared_ptr<FastMp3State>> g_mp3_streams;
+
+#endif  // REFROZEN_HAVE_FFMPEG
+
+}  // namespace
+
+void f_26F01C90(::recomp::Ctx& c) {  // ASI_stream_open(user, fetch_CB, total_size) __stdcall
+#if defined(REFROZEN_HAVE_FFMPEG)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t user = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t fetch_cb = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t total_size = Rd<uint32_t>(B, c.esp + 12u);
+  f_26F01C90_lifted(c);
+  const uint32_t stream_va = c.eax;
+  if (stream_va != 0 && FastMp3Enabled()) {
+    const int expected_ch = int(Rd<uint32_t>(B, stream_va + 0x286Cu));
+    auto st = std::make_shared<FastMp3State>();
+    if (st->Init(user, fetch_cb, total_size, expected_ch)) {
+      {
+        std::lock_guard<std::mutex> l(g_mp3_mu);
+        g_mp3_streams[stream_va] = st;
+      }
+      if (VerifyMp3Enabled()) {
+        std::fprintf(stderr, "mp3fast: open stream=0x%08X total=%u ch=%d\n",
+                     stream_va, total_size, st->out_channels);
+      }
+    }
+  }
+#else
+  LIFT_MUSTTAIL return f_26F01C90_lifted(c);
+#endif
+}
+
+void f_26F01DA0(::recomp::Ctx& c) {  // ASI_stream_close(stream) __stdcall
+#if defined(REFROZEN_HAVE_FFMPEG)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t stream_va = Rd<uint32_t>(B, c.esp + 4u);
+  {
+    std::lock_guard<std::mutex> l(g_mp3_mu);
+    g_mp3_streams.erase(stream_va);
+  }
+#endif
+  LIFT_MUSTTAIL return f_26F01DA0_lifted(c);
+}
+
+void f_26F01EC0(::recomp::Ctx& c) {  // ASI_stream_seek(stream, stream_offset) __stdcall
+#if defined(REFROZEN_HAVE_FFMPEG)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t stream_va = Rd<uint32_t>(B, c.esp + 4u);
+  const int32_t stream_offset = int32_t(Rd<uint32_t>(B, c.esp + 8u));
+  f_26F01EC0_lifted(c);
+  std::shared_ptr<FastMp3State> st;
+  {
+    std::lock_guard<std::mutex> l(g_mp3_mu);
+    auto it = g_mp3_streams.find(stream_va);
+    if (it != g_mp3_streams.end()) st = it->second;
+  }
+  if (st) {
+    st->ResetSeek(stream_offset);
+    if (stream_offset >= 0) {
+      Wr<uint32_t>(B, stream_va + 0x18u, uint32_t(stream_offset));
+    }
+    if (VerifyMp3Enabled()) {
+      std::fprintf(stderr, "mp3fast: seek stream=0x%08X offset=%d\n", stream_va, stream_offset);
+    }
+  }
+#else
+  LIFT_MUSTTAIL return f_26F01EC0_lifted(c);
+#endif
+}
+
+void f_26F01DD0(::recomp::Ctx& c) {  // ASI_stream_process(stream, buffer, buffer_size) __stdcall
+#if defined(REFROZEN_HAVE_FFMPEG)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t stream_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t dst_va = Rd<uint32_t>(B, c.esp + 8u);
+  const int32_t req_bytes = int32_t(Rd<uint32_t>(B, c.esp + 12u));
+
+  std::shared_ptr<FastMp3State> st;
+  {
+    std::lock_guard<std::mutex> l(g_mp3_mu);
+    auto it = g_mp3_streams.find(stream_va);
+    if (it != g_mp3_streams.end()) st = it->second;
+  }
+  if (!st) {
+    f_26F01DD0_lifted(c);
+    return;
+  }
+  const uint32_t scratch_va = Rd<uint32_t>(B, stream_va + 0x2070u);
+  if (!scratch_va) {
+    f_26F01DD0_lifted(c);
+    return;
+  }
+  if (req_bytes <= 0) {
+    c.eax = 0;
+    c.esp += 16u;
+    return;
+  }
+
+  int32_t written = 0;
+  while (written < req_bytes) {
+    const size_t pcm_bytes = st->pcm.size() * sizeof(int16_t);
+    if (st->pcm_byte_pos < pcm_bytes) {
+      const size_t avail = pcm_bytes - st->pcm_byte_pos;
+      const size_t take = std::min<size_t>(avail, size_t(req_bytes - written));
+      const auto* src = reinterpret_cast<const uint8_t*>(st->pcm.data()) + st->pcm_byte_pos;
+      std::memcpy(B + dst_va + uint32_t(written), src, take);
+      st->pcm_byte_pos += take;
+      written += int32_t(take);
+      continue;
+    }
+    if (!st->DecodeNextFrame(c, stream_va, scratch_va)) {
+      break;
+    }
+  }
+
+  if (written < req_bytes) {
+    std::memset(B + dst_va + uint32_t(written), 0, size_t(req_bytes - written));
+  }
+
+  if (VerifyMp3Enabled() && !st->verify_logged && written > 0) {
+    const auto* s16 = reinterpret_cast<const int16_t*>(B + dst_va);
+    const int32_t nsamp = written / 2;
+    for (int32_t i = 0; i < nsamp; i++) {
+      int32_t v = s16[i];
+      st->verify_sq += double(v) * double(v);
+      int32_t av = v < 0 ? -v : v;
+      if (av > st->verify_peak) st->verify_peak = av;
+    }
+    st->verify_bytes += uint64_t(written);
+    if (st->verify_bytes >= 1048576u) {
+      double rms = std::sqrt(st->verify_sq / double(st->verify_bytes / 2u));
+      std::fprintf(stderr, "mp3fast: PCM ok stream=0x%08X rate=%d ch=%d bytes=%llu rms=%.1f peak=%d\n",
+                   stream_va, st->ctx ? st->ctx->sample_rate : 0, st->out_channels,
+                   static_cast<unsigned long long>(st->verify_bytes), rms, st->verify_peak);
+      st->verify_logged = true;
+    }
+  }
+
+  c.eax = uint32_t(written);
+  c.esp += 16u;
+#else
+  LIFT_MUSTTAIL return f_26F01DD0_lifted(c);
+#endif
 }
 
 }  // namespace recomp::gen

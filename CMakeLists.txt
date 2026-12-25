@@ -39,8 +39,18 @@ else()
   if(NOT TARGET war3_lifted)
     message(FATAL_ERROR "no lifted code in ${REFROZEN_GENERATED}: run scripts/lift.sh first")
   endif()
-  # Game functions reFrozen replaces (config/game.manifest).
+  # Game functions reFrozen replaces (config/game.manifest, msvcr80.manifest, mp3dec_asi.manifest).
   target_sources(war3_lifted PRIVATE src/replaced.cpp)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(REFROZEN_AVCODEC IMPORTED_TARGET libavcodec libavutil)
+  endif()
+  if(REFROZEN_AVCODEC_FOUND)
+    set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      APPEND PROPERTY COMPILE_DEFINITIONS REFROZEN_HAVE_FFMPEG=1)
+    set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      APPEND PROPERTY INCLUDE_DIRECTORIES ${REFROZEN_AVCODEC_INCLUDE_DIRS})
+  endif()
   if(RECOMP_GFX_GLES_ONLY)
     set_source_files_properties(src/replaced.cpp TARGET_DIRECTORY war3_lifted
       PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections;-ffp-contract=fast")
@@ -75,3 +85,6 @@ if(NOT REFROZEN_DYNAMIC_MODULE)
 endif()
 # recomp_opengl: game.dll imports opengl32.dll (its OpenGL renderer, "Gfx OpenGL").
 target_link_libraries(refrozen PRIVATE recomp_runtime recomp_opengl)
+if(REFROZEN_AVCODEC_FOUND)
+  target_link_libraries(refrozen PRIVATE PkgConfig::REFROZEN_AVCODEC)
+endif()
