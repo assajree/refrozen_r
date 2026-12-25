@@ -29,6 +29,7 @@ Upstream rules remain in [`AGENTS.md`](./AGENTS.md). Verified hardware, OS, game
 6. **NTFS Search Hygiene**: Never run unbounded `find` over `/mnt/d/r36h/` (slow traversal over `target/`/`build/`). Always scope to targeted subdirectories.
 7. **TUI Standards**: Future config tools (`dialog` on `/dev/tty1` + `gptokeyb`, zero `fb0_mirror`) must follow the rules documented in `R36H_KNOWLEDGE.md` §4 (dynamic A/B mapping, orphan `gptokeyb` cleanup, `--menu --default-item`, never `--radiolist`).
 8. **Changelog & Versioning**: Update root `CHANGELOG.md` (plain player-friendly English, Keep a Changelog style) under `## [Unreleased]` at each completed milestone, and cut releases with `r36h-vX.Y.Z` Git tags (starting from `0.1.0`) to avoid colliding with upstream tags (`v0.3.0-alpha.1`).
+9. **Governor Lock & Clock Ceiling**: Launcher scripts (`ports/*.sh`) may lock CPU/DMC/GPU governors to `performance` via `sudo -n` (user `ark` has `NOPASSWD: ALL`) **only** with a `trap` restoring original governors (`conservative`/`dmc_ondemand`/`simple_ondemand`) on `EXIT INT TERM HUP`, and must **not** use `exec` for the game binary (which bypasses the `EXIT` trap). Keep clocks within `playOS` default `scaling_max_freq` (`1.296 GHz` CPU / `520 MHz` GPU); do not overclock.
 
 ## 3. R36H Hardware & Gamepad Invariants
 * **Device**: R36H (`HL-R36H-V20`) / R36S — **RK3326** (Quad Cortex-A35 @ 1.3 GHz, `aarch64`), **Mali-G31 MP2** (**OpenGL ES 3.2 `v1.r13p0`**, **no Vulkan!**), **1 GB DDR3L RAM**, **`640×480`** 4:3 IPS display.

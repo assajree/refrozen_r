@@ -129,3 +129,15 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * On `exfat` (`/roms`), create a `tmpfs` symlink view (`/tmp/refrozen-game`) with lowercase symlinks (`war3.exe`, `game.dll`, `War3xLocal.mpq`) + `msvcr80.dll` so `/roms/ports/openwarcraft3/gamedata/` stays untouched.
   * `DisplayModeSizes()` in `user32_window.cpp` clamps minimum desktop size to `1024×768` unless guarded by `#ifdef RECOMP_GFX_GLES_ONLY`, which otherwise forces WC3 into `800×600` instead of native `640×480`.
   * Current remaining bottleneck at `640×480` max clocks (`gap=138.6 ms`): **CPU (`game.dll` + `librecomp_opengl.so`) `~74.7 ms` (54%)**, GPU `swap` `37.2 ms` (27%), GLES `draw` `26.7 ms` (19%).
+
+---
+
+## 9. Verified GL/GLES Optimization & CPU Ceiling Findings on R36H (2026-12-24)
+
+* **SDL3 KMSDRM `pageflip: -22` (`-EINVAL`)**: On RK3326 Linux Kernel `4.4.189`, `SDL_GL_SetSwapInterval(0)` requests `DRM_MODE_PAGE_FLIP_ASYNC`, which the kernel rejects every frame with `ERROR: Could not queue pageflip: -22`. Furthermore, `SDL_GetCurrentVideoDriver()` returns lowercase **`"kmsdrm"`** (must compare with `SDL_strcasecmp`). Keeping swap interval `1` on KMSDRM eliminates the error 100%.
+* **Mali-G31 `v1.r13p0` `glBufferSubData` Re-confirmation**: A/B testing `REFROZEN_GLES_SUBDATA=1` confirmed `glBufferSubData` on `GL_STREAM_DRAW` drops performance ~100× (`7 FPS → 0.7 FPS`, `vb = 934 ms`); keep `glMapBufferRange(GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)`.
+* **On-Device Profiling Tools**: `perf` is not installed on `playOS`; **`gdb`** and **`strace`** are available (`/usr/bin/gdb`). Use `sudo -n gdb -n -batch -ex "set pagination off" -ex "bt 8" -p $RPID` for low-overhead CPU hotspot sampling.
+* **`reFrozen` Post-Tuning Main Menu & CPU Ceiling (`performance` governor, `1.296/786/520 MHz`, `err=0x0`, 0 pageflip errors)**:
+  * Native `640×480` (`REFROZEN_GLES_TEX16=1`): **`7.0–7.6 FPS`** (`gap=130–151 ms`, `gl_tot=29.0 ms`, `gles draw=23.4 ms`, `swap=36.5 ms`, `Peak VmRSS=273.5 MB`).
+  * `REFROZEN_RENDER_SCALE=0.75` (`480×360` FBO → `640×480` upscale): **`7.6–8.0 FPS`** (`gap=123.8 ms`, `gl_tot=30.8 ms`, `swap=25.7 ms`, `Peak VmRSS=271.4 MB`).
+  * **Lifted `game.dll` CPU alone** (outside `librecomp_opengl`, `gles_device`, and `swap`) takes **`~63.6–76.3 ms/frame`** (hard ceiling `~14–15 FPS` regardless of GL/GLES tuning). Primary hotspots sampled via `gdb`: `f_6F4F2CB0` (`game.dll` x87 FPU math via `x87::run`), `f_6F533BB0` (`game.dll` OpenGL submit/vertex prep), `recomp::sse::Arith` (`librecomp_x87.so` from `msvcr80.dll` `f_7818E63E`), and `Mss32.dll` audio thread (`25.4%` CPU).
