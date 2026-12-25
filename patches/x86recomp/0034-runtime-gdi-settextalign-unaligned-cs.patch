@@ -1,0 +1,174 @@
+diff --git a/src/runtime/hle/gdi32.cpp b/src/runtime/hle/gdi32.cpp
+index c61eb13..5ce83c7 100644
+--- a/src/runtime/hle/gdi32.cpp
++++ b/src/runtime/hle/gdi32.cpp
+@@ -22,6 +22,7 @@ std::atomic<uint32_t> g_next_gdi{0x00E00010};
+ uint32_t NewGdi() { return g_next_gdi += 0x10; }
+ std::mutex g_brush_mu;
+ std::map<uint32_t, uint32_t> g_brush_color;  // CreateSolidBrush's handles -> COLORREF
++std::map<uint32_t, uint32_t> g_text_align;   // HDC -> last SetTextAlign mode
+ 
+ // Stock objects get fixed handles so repeated GetStockObject calls agree.
+ HLE("gdi32.dll", GetStockObject, 1) { return 0x00E00000u | (Arg(c, 0) & 0xFF); }
+@@ -41,12 +42,24 @@ HLE("gdi32.dll", DeleteObject, 1) {
+   g_brush_color.erase(Arg(c, 0));
+   return 1;
+ }
+-HLE("gdi32.dll", DeleteDC, 1) { return 1; }
++HLE("gdi32.dll", DeleteDC, 1) {
++  std::lock_guard<std::mutex> l(g_brush_mu);
++  g_text_align.erase(Arg(c, 0));
++  return 1;
++}
+ HLE("gdi32.dll", SelectObject, 2) { return 0x00E00000u; }
+ 
+ HLE("gdi32.dll", SetBkMode, 2) { return 2; }      // previous: OPAQUE
+ HLE("gdi32.dll", SetTextColor, 2) { return 0; }
+ HLE("gdi32.dll", SetBkColor, 2) { return 0xFFFFFF; }
++HLE("gdi32.dll", SetTextAlign, 2) {
++  uint32_t hdc = Arg(c, 0), align = Arg(c, 1);
++  std::lock_guard<std::mutex> l(g_brush_mu);
++  auto it = g_text_align.find(hdc);
++  uint32_t prev = (it == g_text_align.end()) ? 0u : it->second;  // TA_LEFT | TA_TOP | TA_NOUPDATECP
++  g_text_align[hdc] = align;
++  return prev;
++}
+ 
+ HLE("gdi32.dll", GetDeviceCaps, 2) {
+   switch (Arg(c, 1)) {
+diff --git a/src/runtime/hle/kernel32.cpp b/src/runtime/hle/kernel32.cpp
+index 09212b7..add0b4e 100644
+--- a/src/runtime/hle/kernel32.cpp
++++ b/src/runtime/hle/kernel32.cpp
+@@ -814,8 +814,17 @@ struct CsSemaphore {
+   uint32_t count = 0;
+ };
+ 
++struct UnalignedCs {
++  std::mutex m;
++  std::condition_variable cv;
++  uint32_t owner = 0;
++  uint32_t recursion = 0;
++  int32_t lock_count = -1;
++};
++
+ std::mutex g_cs_mu;
+ std::map<uint32_t, std::shared_ptr<CsSemaphore>> g_cs;  // under g_cs_mu
++std::map<uint32_t, std::shared_ptr<UnalignedCs>> g_cs_unaligned;  // under g_cs_mu
+ 
+ std::shared_ptr<CsSemaphore> CsSemaphoreFor(uint32_t cs) {
+   std::lock_guard<std::mutex> l(g_cs_mu);
+@@ -824,6 +833,19 @@ std::shared_ptr<CsSemaphore> CsSemaphoreFor(uint32_t cs) {
+   return s;
+ }
+ 
++std::shared_ptr<UnalignedCs> UnalignedCsFor(uint32_t cs) {
++  std::lock_guard<std::mutex> l(g_cs_mu);
++  auto& u = g_cs_unaligned[cs];
++  if (!u) u = std::make_shared<UnalignedCs>();
++  return u;
++}
++
++void WriteUnalignedCs(uint32_t cs, const UnalignedCs& u) {
++  Wr32(cs + 4, uint32_t(u.lock_count));
++  Wr32(cs + 8, u.recursion);
++  Wr32(cs + 12, u.owner);
++}
++
+ uint32_t* CsField(uint32_t cs, uint32_t off) {
+   return reinterpret_cast<uint32_t*>(GPtr(cs + off));
+ }
+@@ -832,6 +854,10 @@ HLE("kernel32.dll", InitializeCriticalSection, 1) {
+   uint32_t cs = Arg(c, 0);
+   std::memset(GPtr(cs), 0, 24);
+   Wr32(cs + 4, 0xFFFFFFFF);  // LockCount: -1 = free
++  if (__builtin_expect((cs & 3) != 0, 0)) {
++    std::lock_guard<std::mutex> l(g_cs_mu);
++    g_cs_unaligned.erase(cs);
++  }
+   return 0;
+ }
+ 
+@@ -840,17 +866,37 @@ HLE("kernel32.dll", InitializeCriticalSectionAndSpinCount, 2) {
+   std::memset(GPtr(cs), 0, 24);
+   Wr32(cs + 4, 0xFFFFFFFF);
+   Wr32(cs + 20, Arg(c, 1));  // SpinCount (no effect here)
++  if (__builtin_expect((cs & 3) != 0, 0)) {
++    std::lock_guard<std::mutex> l(g_cs_mu);
++    g_cs_unaligned.erase(cs);
++  }
+   return 1;
+ }
+ 
+ HLE("kernel32.dll", DeleteCriticalSection, 1) {
++  uint32_t cs = Arg(c, 0);
+   std::lock_guard<std::mutex> l(g_cs_mu);
+-  g_cs.erase(Arg(c, 0));
++  g_cs.erase(cs);
++  g_cs_unaligned.erase(cs);
+   return 0;
+ }
+ 
+ HLE("kernel32.dll", EnterCriticalSection, 1) {
+   uint32_t cs = Arg(c, 0), tid = CurrentThread()->tid;
++  if (__builtin_expect((cs & 3) != 0, 0)) {
++    // Some game structs place a CRITICAL_SECTION on a 2-byte boundary
++    // (e.g. Warcraft III game.dll+0x657244 at +0x2C2). Avoid unaligned
++    // ARM64 atomics (SIGBUS) by serialising through a host mutex.
++    auto u = UnalignedCsFor(cs);
++    std::unique_lock<std::mutex> l(u->m);
++    u->cv.wait(l, [&] { return u->owner == 0 || u->owner == tid; });
++    u->owner = tid;
++    u->recursion++;
++    u->lock_count++;
++    WriteUnalignedCs(cs, *u);
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    return 0;
++  }
+   uint32_t* lock_count = CsField(cs, 4);
+   uint32_t* recursion = CsField(cs, 8);
+   uint32_t* owner = CsField(cs, 12);
+@@ -876,6 +922,17 @@ HLE("kernel32.dll", EnterCriticalSection, 1) {
+ // (one more recursion); FALSE, without waiting, if another thread owns it.
+ HLE("kernel32.dll", TryEnterCriticalSection, 1) {
+   uint32_t cs = Arg(c, 0), tid = CurrentThread()->tid;
++  if (__builtin_expect((cs & 3) != 0, 0)) {
++    auto u = UnalignedCsFor(cs);
++    std::lock_guard<std::mutex> l(u->m);
++    if (u->owner != 0 && u->owner != tid) return 0;
++    u->owner = tid;
++    u->recursion++;
++    u->lock_count++;
++    WriteUnalignedCs(cs, *u);
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    return 1;
++  }
+   uint32_t* lock_count = CsField(cs, 4);
+   uint32_t* recursion = CsField(cs, 8);
+   uint32_t* owner = CsField(cs, 12);
+@@ -896,6 +953,25 @@ HLE("kernel32.dll", TryEnterCriticalSection, 1) {
+ 
+ HLE("kernel32.dll", LeaveCriticalSection, 1) {
+   uint32_t cs = Arg(c, 0);
++  if (__builtin_expect((cs & 3) != 0, 0)) {
++    auto u = UnalignedCsFor(cs);
++    std::lock_guard<std::mutex> l(u->m);
++    if (u->owner != CurrentThread()->tid) {
++      static std::atomic<bool> warned{false};
++      if (!warned.exchange(true))
++        WarnF("LeaveCriticalSection(%08X) by a thread that does not own it; "
++              "ignored\n", cs);
++      return 0;
++    }
++    u->recursion--;
++    u->lock_count--;
++    bool release = (u->recursion == 0);
++    if (release) u->owner = 0;
++    WriteUnalignedCs(cs, *u);
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    if (release) u->cv.notify_one();
++    return 0;
++  }
+   uint32_t* lock_count = CsField(cs, 4);
+   uint32_t* recursion = CsField(cs, 8);
+   uint32_t* owner = CsField(cs, 12);
