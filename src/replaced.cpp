@@ -9,11 +9,26 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace recomp::gen {
 using namespace ::recomp::lift;
 
 void f_6F40B6C0_lifted(::recomp::Ctx& c);
 void f_6F26FC10_lifted(::recomp::Ctx& c);
+void f_6F4B15E0_lifted(::recomp::Ctx& c);
+void f_6F4B67F0_lifted(::recomp::Ctx& c);
+void f_6F4B68E0_lifted(::recomp::Ctx& c);
+void f_6F4B6B30_lifted(::recomp::Ctx& c);
+void f_6F4B6D50_lifted(::recomp::Ctx& c);
+void f_6F4B6E10_lifted(::recomp::Ctx& c);
+void f_6F4B6EF0_lifted(::recomp::Ctx& c);
+void f_6F4B6F70_lifted(::recomp::Ctx& c);
+void f_6F4B70D0_lifted(::recomp::Ctx& c);
+void f_6F508EA0_lifted(::recomp::Ctx& c);
+void f_6F521950_lifted(::recomp::Ctx& c);
 void f_6F533A50_lifted(::recomp::Ctx& c);
 void f_6F533BB0_lifted(::recomp::Ctx& c);
 
@@ -33,6 +48,39 @@ bool VerifyReplacedEnabled() {
     return v && v[0] == '1';
   }();
   return enabled;
+}
+
+inline void LoadMat3x4(const uint8_t* B, uint32_t va, float m[12]) {
+  std::memcpy(m, B + va, 48u);
+}
+
+inline void StoreMat3x4(uint8_t* B, uint32_t va, const float m[12]) {
+  std::memcpy(B + va, m, 48u);
+}
+
+inline void MulVec3Mat3x4(const float m[12], const float v[3], float out[3]) {
+#if defined(__aarch64__)
+  float32x4_t c0 = {m[0], m[1], m[2], 0.0f};
+  float32x4_t c1 = {m[3], m[4], m[5], 0.0f};
+  float32x4_t c2 = {m[6], m[7], m[8], 0.0f};
+  float32x4_t c3 = {m[9], m[10], m[11], 0.0f};
+  float32x4_t r = vfmaq_n_f32(c3, c0, v[0]);
+  r = vfmaq_n_f32(r, c1, v[1]);
+  r = vfmaq_n_f32(r, c2, v[2]);
+  out[0] = vgetq_lane_f32(r, 0);
+  out[1] = vgetq_lane_f32(r, 1);
+  out[2] = vgetq_lane_f32(r, 2);
+#else
+  out[0] = m[0] * v[0] + m[3] * v[1] + m[6] * v[2] + m[9];
+  out[1] = m[1] * v[0] + m[4] * v[1] + m[7] * v[2] + m[10];
+  out[2] = m[2] * v[0] + m[5] * v[1] + m[8] * v[2] + m[11];
+#endif
+}
+
+inline float MaxDiff(const float* a, const float* b, int n) {
+  float err = 0.0f;
+  for (int i = 0; i < n; ++i) err = std::fmax(err, std::fabs(a[i] - b[i]));
+  return err;
 }
 
 // Event response helpers (attack and damage events). A trigger that reads one after a
@@ -61,6 +109,489 @@ void f_6F26FC10(::recomp::Ctx& c) {
   LIFT_MUSTTAIL return f_6F26FC10_lifted(c);
 }
 
+// Quat::ToMat3x3 (__thiscall: ecx=q(x,y,z,w), [esp+4]=out_mat3x3, ret 4; returns eax=out).
+void f_6F4B15E0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B15E0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t out_va = Rd<uint32_t>(B, c.esp + 4u);
+  float q[4];
+  std::memcpy(q, B + c.ecx, 16u);
+  const float x2 = 2.0f * q[0], y2 = 2.0f * q[1], z2 = 2.0f * q[2];
+  const float xx = q[0] * x2, xy = q[0] * y2, xz = q[0] * z2;
+  const float yy = q[1] * y2, yz = q[1] * z2, zz = q[2] * z2;
+  const float wx = q[3] * x2, wy = q[3] * y2, wz = q[3] * z2;
+  const float out[9] = {
+      1.0f - (yy + zz), xy + wz,          xz - wy,
+      xy - wz,          1.0f - (xx + zz), yz + wx,
+      xz + wy,          yz - wx,          1.0f - (xx + yy),
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B15E0_lifted(ref);
+      float ro[9];
+      std::memcpy(ro, B + out_va, 36u);
+      float err = MaxDiff(out, ro, 9);
+      if (err > 1e-4f || ref.eax != out_va || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B15E0 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, out_va, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B15E0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + out_va, out, 36u);
+  c.eax = out_va;
+  c.esp += 8u;
+}
+
+// Mat3x4::Translate (__thiscall: ecx=mat3x4, [esp+4]=vec3, ret 4).
+void f_6F4B67F0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B67F0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t v_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[12], v[3], t[3];
+  LoadMat3x4(B, c.ecx, m);
+  std::memcpy(v, B + v_va, 12u);
+  MulVec3Mat3x4(m, v, t);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B67F0_lifted(ref);
+      float rt[3];
+      std::memcpy(rt, B + c.ecx + 36u, 12u);
+      float err = MaxDiff(t, rt, 3);
+      if (err > 1e-4f || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B67F0 MISMATCH #%d: err=%g esp=%08X/%08X\n",
+                        checks, err, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B67F0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.ecx + 36u, t, 12u);
+  c.eax = v_va;
+  c.esp += 8u;
+}
+
+// Mat3x4 + Mat3x4 (__fastcall: ecx=out, edx=A, [esp+4]=B, ret 4; returns eax=out).
+void f_6F4B68E0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B68E0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t b_va = Rd<uint32_t>(B, c.esp + 4u);
+  float a[12], b[12], out[12];
+  LoadMat3x4(B, c.edx, a);
+  LoadMat3x4(B, b_va, b);
+#if defined(__aarch64__)
+  vst1q_f32(out + 0, vaddq_f32(vld1q_f32(a + 0), vld1q_f32(b + 0)));
+  vst1q_f32(out + 4, vaddq_f32(vld1q_f32(a + 4), vld1q_f32(b + 4)));
+  vst1q_f32(out + 8, vaddq_f32(vld1q_f32(a + 8), vld1q_f32(b + 8)));
+#else
+  for (int i = 0; i < 12; ++i) out[i] = a[i] + b[i];
+#endif
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B68E0_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, c.ecx, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B68E0 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B68E0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, c.ecx, out);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Mat3x4 * Mat3x4 (__fastcall: ecx=out, edx=A, [esp+4]=B, ret 4; out = B * A, returns eax=out).
+void f_6F4B6B30(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B6B30_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t b_va = Rd<uint32_t>(B, c.esp + 4u);
+  float a[12], b[12], out[12];
+  LoadMat3x4(B, c.edx, a);
+  LoadMat3x4(B, b_va, b);
+#if defined(__aarch64__)
+  const float32x4_t bc0 = {b[0], b[1], b[2], 0.0f};
+  const float32x4_t bc1 = {b[3], b[4], b[5], 0.0f};
+  const float32x4_t bc2 = {b[6], b[7], b[8], 0.0f};
+  const float32x4_t bc3 = {b[9], b[10], b[11], 0.0f};
+
+  float32x4_t r0 = vfmaq_n_f32(vmulq_n_f32(bc0, a[0]), bc1, a[1]);
+  r0 = vfmaq_n_f32(r0, bc2, a[2]);
+  float32x4_t r1 = vfmaq_n_f32(vmulq_n_f32(bc0, a[3]), bc1, a[4]);
+  r1 = vfmaq_n_f32(r1, bc2, a[5]);
+  float32x4_t r2 = vfmaq_n_f32(vmulq_n_f32(bc0, a[6]), bc1, a[7]);
+  r2 = vfmaq_n_f32(r2, bc2, a[8]);
+  float32x4_t r3 = vfmaq_n_f32(bc3, bc0, a[9]);
+  r3 = vfmaq_n_f32(r3, bc1, a[10]);
+  r3 = vfmaq_n_f32(r3, bc2, a[11]);
+
+  out[0] = vgetq_lane_f32(r0, 0); out[1] = vgetq_lane_f32(r0, 1); out[2] = vgetq_lane_f32(r0, 2);
+  out[3] = vgetq_lane_f32(r1, 0); out[4] = vgetq_lane_f32(r1, 1); out[5] = vgetq_lane_f32(r1, 2);
+  out[6] = vgetq_lane_f32(r2, 0); out[7] = vgetq_lane_f32(r2, 1); out[8] = vgetq_lane_f32(r2, 2);
+  out[9] = vgetq_lane_f32(r3, 0); out[10] = vgetq_lane_f32(r3, 1); out[11] = vgetq_lane_f32(r3, 2);
+#else
+  for (int col = 0; col < 3; ++col) {
+    const float ax = a[col * 3 + 0], ay = a[col * 3 + 1], az = a[col * 3 + 2];
+    out[col * 3 + 0] = b[0] * ax + b[3] * ay + b[6] * az;
+    out[col * 3 + 1] = b[1] * ax + b[4] * ay + b[7] * az;
+    out[col * 3 + 2] = b[2] * ax + b[5] * ay + b[8] * az;
+  }
+  out[9]  = b[0] * a[9] + b[3] * a[10] + b[6] * a[11] + b[9];
+  out[10] = b[1] * a[9] + b[4] * a[10] + b[7] * a[11] + b[10];
+  out[11] = b[2] * a[9] + b[5] * a[10] + b[8] * a[11] + b[11];
+#endif
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B6B30_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, c.ecx, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B6B30 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B6B30: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, c.ecx, out);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Vec3 * Mat3x4 (__fastcall: ecx=out_vec3, edx=in_vec3, [esp+4]=mat3x4, ret 4; returns eax=out).
+void f_6F4B6D50(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B6D50_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t m_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[12], v[3], out[3];
+  LoadMat3x4(B, m_va, m);
+  std::memcpy(v, B + c.edx, 12u);
+  MulVec3Mat3x4(m, v, out);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B6D50_lifted(ref);
+      float ro[3];
+      std::memcpy(ro, B + c.ecx, 12u);
+      float err = MaxDiff(out, ro, 3);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B6D50 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B6D50: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.ecx, out, 12u);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Vec4 * Mat3x4 (__fastcall: ecx=out_vec4, edx=in_vec4, [esp+4]=mat3x4, ret 4; returns eax=out).
+void f_6F4B6E10(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B6E10_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t m_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[12], v[4], out[4];
+  LoadMat3x4(B, m_va, m);
+  std::memcpy(v, B + c.edx, 16u);
+#if defined(__aarch64__)
+  float32x4_t c0 = {m[0], m[1], m[2], 0.0f};
+  float32x4_t c1 = {m[3], m[4], m[5], 0.0f};
+  float32x4_t c2 = {m[6], m[7], m[8], 0.0f};
+  float32x4_t c3 = {m[9], m[10], m[11], 0.0f};
+  float32x4_t r = vfmaq_n_f32(vmulq_n_f32(c0, v[0]), c1, v[1]);
+  r = vfmaq_n_f32(r, c2, v[2]);
+  r = vfmaq_n_f32(r, c3, v[3]);
+  out[0] = vgetq_lane_f32(r, 0);
+  out[1] = vgetq_lane_f32(r, 1);
+  out[2] = vgetq_lane_f32(r, 2);
+  out[3] = v[3];
+#else
+  out[0] = m[0] * v[0] + m[3] * v[1] + m[6] * v[2] + m[9] * v[3];
+  out[1] = m[1] * v[0] + m[4] * v[1] + m[7] * v[2] + m[10] * v[3];
+  out[2] = m[2] * v[0] + m[5] * v[1] + m[8] * v[2] + m[11] * v[3];
+  out[3] = v[3];
+#endif
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B6E10_lifted(ref);
+      float ro[4];
+      std::memcpy(ro, B + c.ecx, 16u);
+      float err = MaxDiff(out, ro, 4);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B6E10 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B6E10: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.ecx, out, 16u);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Vec3 * Mat3x4 in-place + copy (__fastcall: ecx=out, edx=inout_v, [esp+4]=mat3x4, ret 4).
+void f_6F4B6EF0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B6EF0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t m_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[12], v[3], out[3];
+  LoadMat3x4(B, m_va, m);
+  std::memcpy(v, B + c.edx, 12u);
+  MulVec3Mat3x4(m, v, out);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B6EF0_lifted(ref);
+      float ro1[3], ro2[3];
+      std::memcpy(ro1, B + c.edx, 12u);
+      std::memcpy(ro2, B + c.ecx, 12u);
+      float err = std::fmax(MaxDiff(out, ro1, 3), MaxDiff(out, ro2, 3));
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B6EF0 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B6EF0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.edx, out, 12u);
+  std::memcpy(B + c.ecx, out, 12u);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Mat3x4 / scalar (__fastcall: ecx=out, edx=in_mat, [esp+4]=float s, ret 4; returns eax=out).
+void f_6F4B6F70(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B6F70_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  float s = 1.0f;
+  std::memcpy(&s, B + c.esp + 4u, 4u);
+  float m[12], out[12];
+  LoadMat3x4(B, c.edx, m);
+  const float inv = 1.0f / s;
+#if defined(__aarch64__)
+  vst1q_f32(out + 0, vmulq_n_f32(vld1q_f32(m + 0), inv));
+  vst1q_f32(out + 4, vmulq_n_f32(vld1q_f32(m + 4), inv));
+  vst1q_f32(out + 8, vmulq_n_f32(vld1q_f32(m + 8), inv));
+#else
+  for (int i = 0; i < 12; ++i) out[i] = m[i] * inv;
+#endif
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B6F70_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, c.ecx, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B6F70 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B6F70: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, c.ecx, out);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
+// Mat3x4::Scale (__thiscall: ecx=mat3x4, [esp+4]=vec3, ret 4).
+void f_6F4B70D0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B70D0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t v_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[9], v[3], out[9];
+  std::memcpy(m, B + c.ecx, 36u);
+  std::memcpy(v, B + v_va, 12u);
+  out[0] = m[0] * v[0]; out[1] = m[1] * v[0]; out[2] = m[2] * v[0];
+  out[3] = m[3] * v[1]; out[4] = m[4] * v[1]; out[5] = m[5] * v[1];
+  out[6] = m[6] * v[2]; out[7] = m[7] * v[2]; out[8] = m[8] * v[2];
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B70D0_lifted(ref);
+      float ro[9];
+      std::memcpy(ro, B + c.ecx, 36u);
+      float err = MaxDiff(out, ro, 9);
+      if (err > 1e-4f || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B70D0 MISMATCH #%d: err=%g esp=%08X/%08X\n",
+                        checks, err, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B70D0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.ecx, out, 36u);
+  c.eax = v_va;
+  c.esp += 8u;
+}
+
+// Render matrix stack Translate (__fastcall: ecx=vec3*, ret; translates top at *(0x6FACBCCC)).
+void f_6F508EA0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F508EA0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t mat_va = Rd<uint32_t>(B, 0x6FACBCCCu);
+  float m[12], v[3], t[3];
+  LoadMat3x4(B, mat_va, m);
+  std::memcpy(v, B + c.ecx, 12u);
+  MulVec3Mat3x4(m, v, t);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F508EA0_lifted(ref);
+      float rt[3];
+      std::memcpy(rt, B + mat_va + 36u, 12u);
+      float err = MaxDiff(t, rt, 3);
+      if (err > 1e-4f || ref.eax != mat_va || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F508EA0 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, mat_va, ref.eax, c.esp + 4u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F508EA0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + mat_va + 36u, t, 12u);
+  c.eax = mat_va;
+  c.esp += 4u;
+}
+
+// Quat * Quat (__fastcall: ecx=out, edx=A, [esp+4]=B, ret 4; returns eax=out).
+void f_6F521950(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F521950_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t b_va = Rd<uint32_t>(B, c.esp + 4u);
+  float a[4], b[4];
+  std::memcpy(a, B + c.edx, 16u);
+  std::memcpy(b, B + b_va, 16u);
+  const float out[4] = {
+      a[0] * b[3] + b[0] * a[3] + a[1] * b[2] - a[2] * b[1],
+      b[1] * a[3] + a[1] * b[3] + a[2] * b[0] - b[2] * a[0],
+      a[2] * b[3] + b[2] * a[3] + b[1] * a[0] - a[1] * b[0],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F521950_lifted(ref);
+      float ro[4];
+      std::memcpy(ro, B + c.ecx, 16u);
+      float err = MaxDiff(out, ro, 4);
+      if (err > 1e-4f || ref.eax != c.ecx || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F521950 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, c.ecx, ref.eax, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F521950: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.ecx, out, 16u);
+  c.eax = c.ecx;
+  c.esp += 8u;
+}
+
 // Vec3 * Mat3x4 affine transform (__fastcall: ecx=in_vec3, edx=mat3x4, [esp+4]=out_vec3, ret 4).
 void f_6F533A50(::recomp::Ctx& c) {
   if (!FastHotspotsEnabled()) {
@@ -68,12 +599,10 @@ void f_6F533A50(::recomp::Ctx& c) {
   }
   uint8_t* const B = ::recomp::g_guest_base;
   const uint32_t out_va = Rd<uint32_t>(B, c.esp + 4u);
-  float m[12], v[3];
-  std::memcpy(m, B + c.edx, sizeof(m));
-  std::memcpy(v, B + c.ecx, sizeof(v));
-  const float ox = m[0] * v[0] + m[3] * v[1] + m[6] * v[2] + m[9];
-  const float oy = m[1] * v[0] + m[4] * v[1] + m[7] * v[2] + m[10];
-  const float oz = m[2] * v[0] + m[5] * v[1] + m[8] * v[2] + m[11];
+  float m[12], v[3], out[3];
+  LoadMat3x4(B, c.edx, m);
+  std::memcpy(v, B + c.ecx, 12u);
+  MulVec3Mat3x4(m, v, out);
 
   if (VerifyReplacedEnabled()) {
     static int checks = 0;
@@ -82,9 +611,8 @@ void f_6F533A50(::recomp::Ctx& c) {
       ::recomp::Ctx ref = c;
       f_6F533A50_lifted(ref);
       float ro[3];
-      std::memcpy(ro, B + out_va, sizeof(ro));
-      const float err = std::fmax(std::fabs(ox - ro[0]),
-                                  std::fmax(std::fabs(oy - ro[1]), std::fabs(oz - ro[2])));
+      std::memcpy(ro, B + out_va, 12u);
+      float err = MaxDiff(out, ro, 3);
       if (err > 1e-4f || ref.eax != out_va || ref.esp != c.esp + 8u) {
         ::recomp::WarnF("verify f_6F533A50 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
                         checks, err, out_va, ref.eax, c.esp + 8u, ref.esp);
@@ -96,8 +624,7 @@ void f_6F533A50(::recomp::Ctx& c) {
     }
   }
 
-  float out[3] = {ox, oy, oz};
-  std::memcpy(B + out_va, out, sizeof(out));
+  std::memcpy(B + out_va, out, 12u);
   c.eax = out_va;
   c.esp += 8u;
 }
@@ -129,7 +656,6 @@ void f_6F533BB0(::recomp::Ctx& c) {
     static int checks = 0;
     if (checks < 10) {
       ++checks;
-      // Save initial global pointers and run lifted version first as reference.
       const uint32_t orig_idx = idx_ptr, orig_pos = pos_ptr, orig_nrm = nrm_ptr;
       ::recomp::Ctx ref = c;
       f_6F533BB0_lifted(ref);
@@ -140,32 +666,23 @@ void f_6F533BB0(::recomp::Ctx& c) {
       std::memcpy(ref_p.data(), B + out_pos_base, count * 12u);
       std::memcpy(ref_n.data(), B + out_nrm_base, count * 12u);
 
-      // Run native skinning on the same inputs and compare.
       uint32_t ti = orig_idx, tp = orig_pos, tn = orig_nrm;
       float max_err = 0.0f;
       for (uint32_t i = 0; i < count; ++i) {
         const uint32_t bone = Rd<uint8_t>(B, ti);
         ti += idx_stride;
-        float m[12], ip[3], in[3];
-        std::memcpy(m, B + mat_base + bone * 48u, sizeof(m));
-        std::memcpy(ip, B + tp, sizeof(ip));
-        tp += pos_stride;
-        std::memcpy(in, B + tn, sizeof(in));
-        tn += nrm_stride;
-        const float op[3] = {
-            m[0] * ip[0] + m[3] * ip[1] + m[6] * ip[2] + m[9],
-            m[1] * ip[0] + m[4] * ip[1] + m[7] * ip[2] + m[10],
-            m[2] * ip[0] + m[5] * ip[1] + m[8] * ip[2] + m[11],
-        };
+        float m[12], ip[3], in[3], op[3];
+        std::memcpy(m, B + mat_base + bone * 48u, 48u);
+        std::memcpy(ip, B + tp, 12u); tp += pos_stride;
+        std::memcpy(in, B + tn, 12u); tn += nrm_stride;
+        MulVec3Mat3x4(m, ip, op);
         const float on[3] = {
             m[0] * in[0] + m[3] * in[1] + m[6] * in[2],
             m[1] * in[0] + m[4] * in[1] + m[7] * in[2],
             m[2] * in[0] + m[5] * in[1] + m[8] * in[2],
         };
-        for (int k = 0; k < 3; ++k) {
-          max_err = std::fmax(max_err, std::fabs(op[k] - ref_p[i * 3 + k]));
-          max_err = std::fmax(max_err, std::fabs(on[k] - ref_n[i * 3 + k]));
-        }
+        max_err = std::fmax(max_err, MaxDiff(op, &ref_p[i * 3], 3));
+        max_err = std::fmax(max_err, MaxDiff(on, &ref_n[i * 3], 3));
       }
       if (max_err > 1e-4f || ti != ref_idx || tp != ref_pos || tn != ref_nrm) {
         ::recomp::WarnF("verify f_6F533BB0 MISMATCH #%d (count=%u): err=%g ptrs=(%08X/%08X %08X/%08X %08X/%08X)\n",
@@ -181,6 +698,40 @@ void f_6F533BB0(::recomp::Ctx& c) {
   float* __restrict out_pos = reinterpret_cast<float*>(B + out_pos_base);
   float* __restrict out_nrm = reinterpret_cast<float*>(B + out_nrm_base);
   const uint8_t* __restrict mats = B + mat_base;
+#if defined(__aarch64__)
+  uint32_t prev_bone = 0xFFFFFFFFu;
+  float32x4_t c0 = vdupq_n_f32(0.0f), c1 = c0, c2 = c0, c3 = c0;
+  for (uint32_t i = 0; i < count; ++i) {
+    const uint32_t bone = B[idx_ptr];
+    idx_ptr += idx_stride;
+    if (bone != prev_bone) {
+      prev_bone = bone;
+      const float* __restrict m = reinterpret_cast<const float*>(mats + bone * 48u);
+      c0 = {m[0], m[1], m[2], 0.0f};
+      c1 = {m[3], m[4], m[5], 0.0f};
+      c2 = {m[6], m[7], m[8], 0.0f};
+      c3 = {m[9], m[10], m[11], 0.0f};
+    }
+    const float* __restrict ip = reinterpret_cast<const float*>(B + pos_ptr);
+    pos_ptr += pos_stride;
+    float32x4_t rp = vfmaq_n_f32(c3, c0, ip[0]);
+    rp = vfmaq_n_f32(rp, c1, ip[1]);
+    rp = vfmaq_n_f32(rp, c2, ip[2]);
+    out_pos[0] = vgetq_lane_f32(rp, 0);
+    out_pos[1] = vgetq_lane_f32(rp, 1);
+    out_pos[2] = vgetq_lane_f32(rp, 2);
+    out_pos += 3;
+
+    const float* __restrict in = reinterpret_cast<const float*>(B + nrm_ptr);
+    nrm_ptr += nrm_stride;
+    float32x4_t rn = vfmaq_n_f32(vmulq_n_f32(c0, in[0]), c1, in[1]);
+    rn = vfmaq_n_f32(rn, c2, in[2]);
+    out_nrm[0] = vgetq_lane_f32(rn, 0);
+    out_nrm[1] = vgetq_lane_f32(rn, 1);
+    out_nrm[2] = vgetq_lane_f32(rn, 2);
+    out_nrm += 3;
+  }
+#else
   for (uint32_t i = 0; i < count; ++i) {
     const uint32_t bone = B[idx_ptr];
     idx_ptr += idx_stride;
@@ -201,6 +752,7 @@ void f_6F533BB0(::recomp::Ctx& c) {
     out_nrm[2] = m[2] * nx + m[5] * ny + m[8] * nz;
     out_nrm += 3;
   }
+#endif
 
   Wr<uint32_t>(B, 0x6FACC894u, idx_ptr);
   Wr<uint32_t>(B, 0x6FACC8ACu, pos_ptr);

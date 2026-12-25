@@ -199,6 +199,9 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * **`gl_tot` (`librecomp_opengl`)**: **`29.1 ms → 6.6 ms`** (`-77%`, `gl_cpu=4.2 ms`).
   * **Steady Main Menu FPS**: **`10.67 FPS` (`93.7 ms`) → `17.0–18.1 FPS` (`55.4–58.9 ms`, `+59%`)**; Intro 3D (`49 draws`): **`25.2 FPS` (`39.7 ms`)**.
   * **Remaining bottleneck (`~58.9 ms`)**: Lifted `game_cpu` **`~33–36 ms` (58%)**, `gles draw` `10.7 ms` (18%), `swap` `11.2 ms` (19%), `gl_cpu` `4.2 ms` (7%).
+* **Phase 2 NEON 3D Math & Skinning Replacements (`src/replaced.cpp`, `config/game.manifest`):**
+  * Replaced 11 pure x87 3D math functions (`f_6F4B6B30` `Mat3x4*Mat3x4` #1 self hotspot, `f_6F508EA0` `MatStack::Translate`, `f_6F4B15E0` `Quat::ToMat3x3`, `f_6F521950` `Quat*Quat`, `f_6F4B6D50`/`6E10`/`6EF0`/`6F70`/`68E0`/`67F0`/`70D0`) and upgraded `f_6F533BB0`/`f_6F533A50` to ARM64 NEON (`vfmaq_n_f32` + bone-matrix cache), all shadow-verified (`10/12` at `max_err=0`) and gated by `REFROZEN_FAST_FP=1`.
+  * Median steady menu frame time dropped **`58.9 ms → 54.5 ms`** (**`18.3–18.5 FPS`**, intro **`26.4 FPS`**). Remaining `game_cpu` (`~28.5 ms`) is a flat profile across ~50–100 lifted functions spread over `110.7 MiB` `.text` (Cortex-A35 32 KB L1 I-cache bound → high ROI for PGO + ThinLTO).
 
 ---
 
