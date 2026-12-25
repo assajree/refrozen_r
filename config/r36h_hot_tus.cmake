@@ -1,0 +1,52 @@
+# Auto-selected Top 48 hot lifted TUs from R36H Main Menu + Gameplay LLVM PGO profile.
+# Covers 97.76% of total lifted execution weight across 26881 active functions.
+set(_r36h_hot_gen
+  gen_storm_006.cpp
+  gen_ijl15_003.cpp
+  gen_mss32_006.cpp
+  gen_game_117.cpp
+  gen_storm_005.cpp
+  gen_game_170.cpp
+  gen_game_108.cpp
+  gen_ijl15_004.cpp
+  gen_storm_002.cpp
+  gen_ijl15_006.cpp
+  gen_game_118.cpp
+  gen_storm_003.cpp
+  gen_storm_001.cpp
+  gen_msvcr80_002.cpp
+  gen_game_134.cpp
+  gen_game_116.cpp
+  gen_mss32_003.cpp
+  gen_game_114.cpp
+  gen_mss32_005.cpp
+  gen_game_178.cpp
+  gen_game_172.cpp
+  gen_msvcr80_009.cpp
+  gen_000.cpp
+  gen_msvcr80_011.cpp
+  gen_game_175.cpp
+  gen_msvcr80_004.cpp
+  gen_msvcr80_003.cpp
+  gen_ijl15_005.cpp
+  gen_game_112.cpp
+  gen_game_109.cpp
+  gen_game_115.cpp
+  gen_ijl15_001.cpp
+  gen_game_174.cpp
+  gen_game_000.cpp
+  gen_msvcr80_007.cpp
+  gen_game_169.cpp
+  gen_game_160.cpp
+  gen_game_135.cpp
+  gen_game_100.cpp
+  gen_msvcr80_008.cpp
+  gen_game_179.cpp
+  gen_game_072.cpp
+  gen_game_132.cpp
+  gen_game_159.cpp
+  gen_mss32_004.cpp
+  gen_mp3dec_000.cpp
+  gen_game_167.cpp
+  gen_game_098.cpp
+)

@@ -15,6 +15,13 @@
 
 #include "runtime/runtime.h"
 
+#ifdef REFROZEN_PGO_GENERATE
+extern "C" int __llvm_profile_write_file(void);
+extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_exe(void) {
+  __llvm_profile_write_file();
+}
+#endif
+
 #ifdef REFROZEN_DYNAMIC_MODULE
 #include <dlfcn.h>
 

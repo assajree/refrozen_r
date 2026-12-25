@@ -52,8 +52,6 @@ else()
       APPEND PROPERTY INCLUDE_DIRECTORIES ${REFROZEN_AVCODEC_INCLUDE_DIRS})
   endif()
   if(RECOMP_GFX_GLES_ONLY)
-    set_source_files_properties(src/replaced.cpp TARGET_DIRECTORY war3_lifted
-      PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections;-ffp-contract=fast")
     set(_r36h_hot_gen
       gen_game_114.cpp gen_game_135.cpp gen_game_116.cpp gen_game_118.cpp
       gen_game_109.cpp gen_game_112.cpp gen_game_140.cpp gen_game_137.cpp
@@ -61,18 +59,47 @@ else()
       gen_game_115.cpp gen_game_139.cpp gen_game_170.cpp gen_game_175.cpp
       gen_game_107.cpp gen_game_110.cpp gen_game_178.cpp gen_000.cpp
       gen_game_001.cpp gen_mp3dec_000.cpp gen_msvcr80_009.cpp gen_msvcr80_010.cpp)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_tus.cmake")
+      include("${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_tus.cmake")
+    endif()
+    set(_r36h_hot_extra "")
+    if(REFROZEN_PGO_GENERATE)
+      target_compile_options(war3_lifted PRIVATE -fprofile-generate)
+    elseif(REFROZEN_PGO_PROFILE AND EXISTS "${REFROZEN_PGO_PROFILE}")
+      target_compile_options(war3_lifted PRIVATE
+        "-fprofile-use=${REFROZEN_PGO_PROFILE}"
+        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+        -fsplit-machine-functions -mllvm -enable-ext-tsp-block-placement)
+      set(_r36h_hot_extra ";-flto=thin")
+    endif()
+    set_source_files_properties(src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections;-ffp-contract=fast${_r36h_hot_extra}")
     foreach(_hf IN LISTS _r36h_hot_gen)
       if(EXISTS "${REFROZEN_GENERATED}/${_hf}")
         set_source_files_properties("${REFROZEN_GENERATED}/${_hf}" TARGET_DIRECTORY war3_lifted
-          PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections")
+          PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections${_r36h_hot_extra}")
       endif()
     endforeach()
   endif()
   add_executable(refrozen src/main.cpp $<TARGET_OBJECTS:war3_lifted>)
-  if(RECOMP_GFX_GLES_ONLY AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt")
-    target_link_options(refrozen PRIVATE
-      "LINKER:--symbol-ordering-file=${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt"
-      "LINKER:--no-warn-symbol-ordering")
+  if(RECOMP_GFX_GLES_ONLY)
+    if(REFROZEN_PGO_GENERATE)
+      target_compile_definitions(refrozen PRIVATE REFROZEN_PGO_GENERATE=1)
+      target_compile_options(refrozen PRIVATE -fprofile-generate)
+      target_link_options(refrozen PRIVATE -fprofile-generate
+        "LINKER:--export-dynamic-symbol=recomp_pgo_write_exe")
+    elseif(REFROZEN_PGO_PROFILE AND EXISTS "${REFROZEN_PGO_PROFILE}")
+      target_compile_options(refrozen PRIVATE
+        "-fprofile-use=${REFROZEN_PGO_PROFILE}"
+        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+        -flto=thin)
+      target_link_options(refrozen PRIVATE -flto=thin "LINKER:--thinlto-jobs=4")
+    endif()
+    if(NOT REFROZEN_PGO_GENERATE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt")
+      target_link_options(refrozen PRIVATE
+        "LINKER:--symbol-ordering-file=${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt"
+        "LINKER:--no-warn-symbol-ordering")
+    endif()
   endif()
 endif()
 target_compile_features(refrozen PRIVATE cxx_std_20)

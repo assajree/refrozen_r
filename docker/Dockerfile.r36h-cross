@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN dpkg --add-architecture arm64 \
     && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git rsync python3 cmake ninja-build pkg-config \
-    clang lld gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+    clang lld llvm-19 libclang-rt-19-dev:arm64 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
     libc6-dev:arm64 libstdc++-14-dev:arm64 libgcc-14-dev:arm64 \
     libasound2-dev:arm64 libdrm-dev:arm64 libgbm-dev:arm64 \
     libgles-dev:arm64 libegl-dev:arm64 \

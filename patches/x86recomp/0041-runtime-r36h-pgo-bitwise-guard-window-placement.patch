@@ -1,0 +1,234 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f12f456..7ad54c5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -63,6 +63,8 @@ target_compile_features(recomp_image PUBLIC cxx_std_20)
+ 
+ # --- x87 and SSE models (SoftFloat 3e) ---------------------------------
+ option(RECOMP_FAST_FP_INLINE "Use fast hardware FP64/FP32 in inline x87 runs (non-bit-exact)" OFF)
++option(REFROZEN_PGO_GENERATE "Build R36H targets with LLVM IR PGO instrumentation" OFF)
++set(REFROZEN_PGO_PROFILE "" CACHE FILEPATH "Path to merged LLVM .profdata for PGO-use builds")
+ option(RECOMP_GFX_GLES_ONLY "Build only OpenGL ES 3.2 gfx backend (no Vulkan/glslang)" OFF)
+ include(cmake/softfloat.cmake)  # defines target `softfloat`
+ add_library(recomp_x87 SHARED src/runtime/x87.cpp src/runtime/sse.cpp)
+@@ -494,6 +496,25 @@ function(recomp_add_fast2d_test)
+   set_tests_properties(fast2d_oracle PROPERTIES TIMEOUT 600)
+ endfunction()
+ 
++if(REFROZEN_PGO_GENERATE)
++  foreach(_pt IN ITEMS recomp_runtime recomp_gfx recomp_opengl recomp_x87)
++    if(TARGET ${_pt})
++      target_compile_definitions(${_pt} PRIVATE REFROZEN_PGO_GENERATE=1)
++      target_compile_options(${_pt} PRIVATE -fprofile-generate)
++      target_link_options(${_pt} PRIVATE -fprofile-generate)
++    endif()
++  endforeach()
++elseif(REFROZEN_PGO_PROFILE AND EXISTS "${REFROZEN_PGO_PROFILE}")
++  foreach(_pt IN ITEMS recomp_runtime recomp_gfx recomp_opengl recomp_x87)
++    if(TARGET ${_pt})
++      target_compile_options(${_pt} PRIVATE
++        "-fprofile-use=${REFROZEN_PGO_PROFILE}"
++        -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
++        -fsplit-machine-functions -mllvm -enable-ext-tsp-block-placement)
++    endif()
++  endforeach()
++endif()
++
+ if(PROJECT_IS_TOP_LEVEL)
+   enable_testing()
+ endif()
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 3c0c372..5eb8846 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -5083,3 +5083,10 @@ std::unique_ptr<Device> CreateGlesDevice(SDL_Window* window) {
+ }
+ 
+ }  // namespace recomp::gfx
++
++#ifdef REFROZEN_PGO_GENERATE
++extern "C" int __llvm_profile_write_file(void);
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_gfx(void) {
++  __llvm_profile_write_file();
++}
++#endif
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 3d5aed9..ba98106 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -2221,3 +2221,10 @@ void Context::ReadPixels(int x, int y, int w, int h, Enum format, Enum type, voi
+ }
+ 
+ }  // namespace recomp::gl
++
++#ifdef REFROZEN_PGO_GENERATE
++extern "C" int __llvm_profile_write_file(void);
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_opengl(void) {
++  __llvm_profile_write_file();
++}
++#endif
+diff --git a/src/runtime/hle/kernel32.cpp b/src/runtime/hle/kernel32.cpp
+index add0b4e..3dd63df 100644
+--- a/src/runtime/hle/kernel32.cpp
++++ b/src/runtime/hle/kernel32.cpp
+@@ -16,6 +16,11 @@
+ #include <thread>
+ #include <vector>
+ 
++#ifdef REFROZEN_PGO_GENERATE
++#include <dlfcn.h>
++extern "C" int __llvm_profile_write_file(void);
++#endif
++
+ #include "runtime/hle/hle.h"
+ #include "runtime/hle/kernel32_state.h"
+ #include "runtime/hle/win32.h"
+@@ -428,17 +433,40 @@ HLE("kernel32.dll", GetCurrentProcessId, 0) { return kGuestPid; }
+ HLE("kernel32.dll", GetCurrentThread, 0) { return 0xFFFFFFFE; }
+ HLE("kernel32.dll", GetCurrentThreadId, 0) { return CurrentThread()->tid; }
+ 
++#ifdef REFROZEN_PGO_GENERATE
++extern "C" __attribute__((visibility("default"))) void recomp_flush_pgo_profiles(void) {
++  int found = 0;
++  for (const char* sym : {"recomp_pgo_write_exe", "recomp_pgo_write_gfx",
++                          "recomp_pgo_write_opengl", "recomp_pgo_write_x87"}) {
++    if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, sym))) {
++      fn();
++      found++;
++    }
++  }
++  int rc = __llvm_profile_write_file();
++  std::fprintf(stderr, "pgo: flushed LLVM profile data (dso_found=%d rt_rc=%d)\n", found, rc);
++  std::fflush(stderr);
++}
++static void FlushPgoProfiles() { recomp_flush_pgo_profiles(); }
++#endif
++
+ HLE("kernel32.dll", ExitProcess, 1) {
+   uint32_t code = Arg(c, 0);
+   std::fflush(stdout);
+   std::fprintf(stderr, "ExitProcess(%u)\n", code);
+   std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++  FlushPgoProfiles();
++#endif
+   std::_Exit(int(code));
+ }
+ 
+ HLE("kernel32.dll", TerminateProcess, 2) {
+   if (Arg(c, 0) == 0xFFFFFFFF) {
+     std::fprintf(stderr, "TerminateProcess(self, %u)\n", Arg(c, 1));
++#ifdef REFROZEN_PGO_GENERATE
++    FlushPgoProfiles();
++#endif
+     std::_Exit(int(Arg(c, 1)));
+   }
+   return 0;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index b0a8f22..501ebaa 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -529,9 +529,16 @@ void ToggleFullscreen() {
+   UpdateFullscreenAll();
+ }
+ 
++#ifdef REFROZEN_PGO_GENERATE
++extern "C" void recomp_flush_pgo_profiles(void);
++#endif
++
+ void HandleSdlEvent(const SDL_Event& e) {
+   switch (e.type) {
+     case SDL_EVENT_QUIT: {
++#ifdef REFROZEN_PGO_GENERATE
++      recomp_flush_pgo_profiles();
++#endif
+       std::lock_guard<std::recursive_mutex> l(g_mu);
+       for (auto& [h, w] : g_windows)
+         if (w.sdl && !w.destroyed) Post(h, WM_CLOSE, 0, 0);
+@@ -1501,6 +1508,9 @@ void PumpGamepadBridge() {
+   if (back_down && start_down) {
+     std::fprintf(stderr, "gamepad: Select+Start pressed, exiting cleanly\n");
+     std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++    recomp_flush_pgo_profiles();
++#endif
+     SDL_Event q{};
+     q.type = SDL_EVENT_QUIT;
+     HandleSdlEvent(q);
+@@ -2604,6 +2614,26 @@ HLE("user32.dll", GetWindowRect, 2) {
+   return 1;
+ }
+ 
++HLE("user32.dll", GetWindowPlacement, 2) {
++  uint32_t hwnd = Arg(c, 0), pl = Arg(c, 1);
++  if (!pl) return 0;
++  std::lock_guard<std::recursive_mutex> l(g_mu);
++  Window* w = Win(hwnd);
++  if (!w) return 0;
++  Wr32(pl + 0, 44u);  // length = sizeof(WINDOWPLACEMENT)
++  Wr32(pl + 4, 0u);   // flags
++  Wr32(pl + 8, w->minimized ? 2u : (w->maximized ? 3u : 1u));  // SW_SHOWMINIMIZED / MAXIMIZED / NORMAL
++  Wr32(pl + 12, 0xFFFFFFFFu);  // ptMinPosition.x
++  Wr32(pl + 16, 0xFFFFFFFFu);  // ptMinPosition.y
++  Wr32(pl + 20, 0xFFFFFFFFu);  // ptMaxPosition.x
++  Wr32(pl + 24, 0xFFFFFFFFu);  // ptMaxPosition.y
++  Wr32(pl + 28, uint32_t(w->x));
++  Wr32(pl + 32, uint32_t(w->y));
++  Wr32(pl + 36, uint32_t(w->x + w->w));
++  Wr32(pl + 40, uint32_t(w->y + w->h));
++  return 1;
++}
++
+ HLE("user32.dll", ClientToScreen, 2) {
+   int ox, oy;
+   WindowOrigin(Arg(c, 0), &ox, &oy);
+diff --git a/src/runtime/x87.cpp b/src/runtime/x87.cpp
+index 152c542..3b1f9fd 100644
+--- a/src/runtime/x87.cpp
++++ b/src/runtime/x87.cpp
+@@ -37,6 +37,13 @@ namespace recomp::x87 {
+ 
+ bool g_softfloat_only = false;
+ 
++#ifdef REFROZEN_PGO_GENERATE
++extern "C" int __llvm_profile_write_file(void);
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_x87(void) {
++  __llvm_profile_write_file();
++}
++#endif
++
+ namespace {
+ bool FastFpEnabled() {
+   static const bool enabled = []() {
+diff --git a/src/runtime/x87.h b/src/runtime/x87.h
+index d348a5f..1867ab0 100644
+--- a/src/runtime/x87.h
++++ b/src/runtime/x87.h
+@@ -648,7 +648,7 @@ template <bool kWide = false>
+     return true;
+   }
+ #ifdef RECOMP_FAST_FP_INLINE
+-  if (__builtin_expect(!(v.sig >> 63) || e < (0x3FFF - 1022) || e > (0x3FFF + 1023), 0))
++  if (__builtin_expect((uint64_t(e - (0x3FFF - 1022)) > 2045u) | ((v.sig >> 63) ^ 1u), 0))
+     return false;
+ #else
+   if (__builtin_expect((v.sig & 0x7FF) || !(v.sig >> 63) || e - (0x3FFF - 511) >= 1023, 0))
+@@ -834,13 +834,13 @@ inline uint32_t Rotl8(uint32_t m, uint32_t t) { return ((m << t) | (m >> (8 - t)
+ inline bool Guard(const State& s, uint32_t valid, uint32_t empty) {
+ #ifdef RECOMP_FAST_FP_INLINE
+   const uint32_t t = s.top, e = s.empty, m = Rotl8(empty, t);
+-  const bool ok = (s.cw & 0x3Fu) == 0x3Fu && (e & Rotl8(valid, t)) == 0u && (e & m) == m;
+-  return __builtin_expect(ok, 1) != 0;
++  const uint32_t bad = ((s.cw & 0x3Fu) ^ 0x3Fu) | (e & Rotl8(valid, t)) | (~e & m);
++  return __builtin_expect(bad == 0u, 1) != 0;
+ #else
+   const uint32_t t = s.top, e = s.empty, m = Rotl8(empty, t);
+-  const bool ok =
+-      g_enabled && (s.cw & 0x3Fu) == 0x3Fu && (e & Rotl8(valid, t)) == 0u && (e & m) == m;
+-  return __builtin_expect(ok, 1) != 0;
++  const uint32_t bad =
++      (g_enabled ? 0u : 1u) | ((s.cw & 0x3Fu) ^ 0x3Fu) | (e & Rotl8(valid, t)) | (~e & m);
++  return __builtin_expect(bad == 0u, 1) != 0;
+ #endif
+ }
+ 
