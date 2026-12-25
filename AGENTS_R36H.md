@@ -39,3 +39,7 @@ Upstream rules remain in [`AGENTS.md`](./AGENTS.md). Verified hardware, OS, game
   * Evdev indices: `b0`=B (South/304), `b1`=A (East/305), `b2`=X (North/307), `b3`=Y (West/308) — **never invert X/Y**.
   * SDL2 default mapping on `playOS` **omits `back:b12`, `start:b13`, `leftstick:b14`, `rightstick:b15`** — always export full `SDL_GAMECONTROLLERCONFIG`.
   * **Hardware Quirk**: Pressing **Volume Up (`Vol+`)** triggers **`b15`** (`rightstick`) on this R36H unit. Avoid binding critical gameplay actions to `rightstick` without verifying raw evdev codes.
+  * **Virtual Cursor & Menu-Context Invariants**:
+    * Both Left Analog and D-Pad snap must treat guest `g_mouse_x`/`g_mouse_y` as the single source of truth (re-sync whenever drift ≥ 1.5 px after `SetCursorPos`, clamp to `guest_w`/`guest_h` rather than host window size) so the cursor can always reach the right/bottom edges.
+    * Context-aware gamepad switching (e.g. Right-Click vs `Escape`, D-Pad arrows vs menu snap) must verify the parent menu container's visibility (`CEscMenu +0x108 != 0`), never only a child panel (`EscMenuMainPanel +0x108` stays `1` while hidden).
+    * Keep player-tunable analog parameters (`cursor_speed`, `cursor_deadzone`) configurable via `ports/refrozen.cfg` rather than hardcoded constants.

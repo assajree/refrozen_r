@@ -1,0 +1,37 @@
+# reFrozen R36H (playOS Debian 13.7, GLIBC 2.41, Cortex-A35) cross-build image.
+# Host stage: Ubuntu 26.04 + LLVM 22 (matches upstream reference/LINUX.md for recomp_lift).
+# Target libs: Debian 13 (trixie) arm64 sysroot mounted/copied so linked GLIBC stays <= 2.41.
+FROM ubuntu:26.04 AS host-lifter
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git rsync python3 cmake ninja-build pkg-config \
+    clang-22 llvm-22-dev lld-22 \
+    libsdl3-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+    glslang-tools glslang-dev spirv-tools libstorm-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PATH="/usr/lib/llvm-22/bin:${PATH}" \
+    LLVM_ROOT="/usr/lib/llvm-22" \
+    REFROZEN_LLVM_BIN="/usr/lib/llvm-22/bin" \
+    STORMLIB="/usr" \
+    PYTHON="python3"
+
+# Build a clean Debian 13 (trixie) arm64 sysroot matching playOS GLIBC 2.41
+# Note: requires privileged or docker buildx --platform=linux/arm64;
+# alternatively pull arm64 sysroot stage from debian:trixie!
+FROM --platform=linux/arm64 debian:trixie AS r36h-sysroot
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libc6-dev libstdc++-14-dev libgcc-14-dev \
+    libasound2-dev libdrm-dev libgbm-dev libgles-dev libegl-dev \
+    libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
+    zlib1g-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM host-lifter AS final
+COPY --from=r36h-sysroot /usr/include /opt/r36h-sysroot/usr/include
+COPY --from=r36h-sysroot /usr/lib /opt/r36h-sysroot/usr/lib
+COPY --from=r36h-sysroot /lib /opt/r36h-sysroot/lib
+
+WORKDIR /work
