@@ -184,3 +184,34 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * Run auto-snap **only once on initial launch** at Main Menu (`glue_screen_id == 0x02`, via `did_initial_auto_snap`); do not auto-snap on submenus or when returning to Main Menu.
 * **`patches/x86recomp/` Export Gotcha:**
   * Before running `git -C tools/x86recomp diff` to create a new patch (`00XX-*.patch`), check that earlier patches (e.g. `0032`) are already committed on the `refrozen` branch; otherwise their uncommitted hunks in shared files (like `user32_window.cpp`) get folded into the new patch.
+
+---
+
+## 12. Verified Phase 1 Mali-G31 TBDR & GLES 3.2 Optimization Results (2026-12-25)
+
+* **Patch `0036-runtime-gles-direct-bb-deferred-pass-mod-shaders.patch` (`gles_device.cpp`):**
+  * **Direct-to-Backbuffer (`FBO 0`) + `glInvalidateFramebuffer(GL_DEPTH, GL_STENCIL)`**: Renders directly to default framebuffer on native `640×480` (`scale=1.00`, Y-flip via `VsUniforms.mode5.y`, inverted culling winding, Y-flipped viewport/scissor/readback), eliminating offscreen FBO color writeback + `ShowTex` fullscreen quad blit + depth/stencil DDR3L writeback. Toggleable via `REFROZEN_GLES_NO_DIRECT_BB=1`.
+  * **Deferred Per-Pass Single-Upload + `glDrawElementsBaseVertex`**: Accumulates an entire pass's vertices/indices/VS-UBOs/FS-UBOs in CPU staging vectors and issues only 4 `RingUpload` calls per pass (replacing ~400–500 per-draw `glMapBufferRange`/`glUnmapBuffer` calls), with cached VAO attribute binding (`SetupVertexAttribsCached`), O(1) `tex_fast_` and cached sampler table, fast 3×3 cofactor `NormalMatrix`, and `REFROZEN_GL_PROFILE`-gated per-draw `SDL_GetTicksNS()`.
+  * **Zero-Branch FP16 Specialized `fast1` Modulate Shaders (`134/143` menu draws)**: Added dedicated shaders for `tex.rgba*diff.rgba` and `vec4(tex.rgb*diff.rgb, diff.a)` across opaque/alpha-test (`GREATER`/`GREATEREQUAL` via `u.fog.w` threshold) and no-fog/vertex-fog/linear-fog paths (WC3 OpenGL uses **Vertex Fog `mode[2]==1`**, and RGB/DXT1 opaque textures use `alpha = SELECTARG1(diff)`).
+* **Live R36H A/B Benchmark (`640×480` native, `performance` governor `1.296/786/520 MHz`, `err=0x0`, 0 pageflip errors, visual screenshot verified):**
+  * **GPU `swap`**: **`28.0 ms → 11.2 ms`** (`-60%`, now well below 60 FPS `16.67 ms` GPU budget!).
+  * **`gles draw`**: **`23.5 ms → 10.7 ms`** (`-54%`; `vb` `1.9→0.5 ms`, `ubo` `1.4→0.1 ms`, `gl` `16.2→10.1 ms`).
+  * **`gl_tot` (`librecomp_opengl`)**: **`29.1 ms → 6.6 ms`** (`-77%`, `gl_cpu=4.2 ms`).
+  * **Steady Main Menu FPS**: **`10.67 FPS` (`93.7 ms`) → `17.0–18.1 FPS` (`55.4–58.9 ms`, `+59%`)**; Intro 3D (`49 draws`): **`25.2 FPS` (`39.7 ms`)**.
+  * **Remaining bottleneck (`~58.9 ms`)**: Lifted `game_cpu` **`~33–36 ms` (58%)**, `gles draw` `10.7 ms` (18%), `swap` `11.2 ms` (19%), `gl_cpu` `4.2 ms` (7%).
+
+---
+
+## 12. Verified Campaign, ARM64 Alignment, GLES Context & ListBox Snap Notes (2026-12-25)
+
+* **Crash & Hang Report Paths on R36H:** `reFrozen` writes crash/hang dumps to `/home/ark/.local/share/refrozen/{crashes,hangs}/`. Always check these first before reproducing over SSH.
+* **ARM64 Unaligned `CRITICAL_SECTION` (`SIGBUS`, `patch 0034`):** `game.dll` places a `CRITICAL_SECTION` on a 2-byte boundary (`+0x2C2` in Map Browser at `0x6F657244`); `__atomic_*` on `cs + 4` faults with `SIGBUS` on `aarch64`. Keep the aligned fast path and serialize `(cs & 3) != 0` via a host mutex + `Wr32` + `seq_cst` fence.
+* **Campaign DirectShow (`BlizPlay`) & `SetTextAlign` (`patches 0033–0034`):**
+  * `DrawCaptions` (`0x6F52BD40`) calls `gdi32.dll!SetTextAlign` (implemented in `gdi32.cpp`).
+  * Without DirectShow (`blizzard.ax`), `BlizPlay` (`0x6F52C760`) dereferences NULL `s_pGraph` (`0x6FACC6A8`) in `WM_TIMER` (`0x6F52C3B0`). Failing `RegisterClassA("BlizPlay")` skips movie creation, **and must also set `s_movieDone` (`game.dll` `0x6FACC6B4`) = `1`** so `0x6F52BAF0` exits its `GetMessageA` wait loop into cleanup (`0x6F52BB50`) instead of hanging on a black screen.
+* **GLES Context Recreation Black Screen (`patch 0035`):** Recreating the fullscreen window after movie cleanup caused `~GlesDevice()` to detach the new device's EGL context (`osd.vert compile failed (len=0)`, `swap=0.0ms`). Fixed by saving/restoring `prev_win`/`prev_ctx` in `~GlesDevice()` and checking `SDL_GL_GetCurrentContext() != ctx_` in `Present()`.
+* **WC3 1.26a `CFrame` Visibility & `CCampaignMenu` Layout (`patch 0033`):**
+  * Real `CFrame::Show` (`0x6F5FE690`) / `Hide` (`0x6F5FE6F0`) state lives at **`+0xB0`** (bit 0 = `hidden_self`, bit 1 = `hidden_by_parent`); visible iff `(*(va + 0xB0) & 3) == 0` AND `*(va + 0x108) == 1` (strict `== 1`, never `!= 0`, to avoid recursing into non-`CFrame` structs).
+  * `CCampaignMenu` (`0x6F964A14`) extends past `+0x380`: `CCampaignListBox` (`0x6F95D64C`) is at **`+0x3DC`**, `CPopupMenu` (`0x6F96EB7C`, Difficulty) at **`+0x3F0`**, `Back` at **`+0x3F8`** (scan up to `+0x480` and skip `CGlueMgr` `0x6F965FFC` back-pointers).
+  * `CListBoxWar3` (`0x6F95CCFC`) / `CCampaignListBox` (`0x6F95D64C`): `m_itemFrameCount` at **`+0x224`**, `m_itemFrames**` at **`+0x228`**, populated `data_count` at **`+0x1F0`** (cap scan at `min(count, data_count)`).
+  * `CCampaignListBoxItem` (`0x6F95D4FC`) `SetData` (`0x6F557ED0`) hides locked/spacer campaign slots (`type == 6`) by calling `Hide()` on child widgets (`+0x1F8`, `+0x1FC`, `+0x200`) while leaving the item itself visible; filter by checking `(*(item->+0x1F8 + 0xB0) & 3) == 0`.
