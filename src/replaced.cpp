@@ -28,12 +28,14 @@ void f_6F4B6EF0_lifted(::recomp::Ctx& c);
 void f_6F4B6F70_lifted(::recomp::Ctx& c);
 void f_6F4B70D0_lifted(::recomp::Ctx& c);
 void f_6F4B7150_lifted(::recomp::Ctx& c);
+void f_6F4B71E0_lifted(::recomp::Ctx& c);
 void f_6F508EA0_lifted(::recomp::Ctx& c);
 void f_6F5138B0_lifted(::recomp::Ctx& c);
 void f_6F521950_lifted(::recomp::Ctx& c);
 void f_6F5320F0_lifted(::recomp::Ctx& c);
 void f_6F532430_lifted(::recomp::Ctx& c);
 void f_6F533480_lifted(::recomp::Ctx& c);
+void f_6F5336F0_lifted(::recomp::Ctx& c);
 void f_6F533A50_lifted(::recomp::Ctx& c);
 void f_6F533BB0_lifted(::recomp::Ctx& c);
 void f_78183BB0_lifted(::recomp::Ctx& c);
@@ -649,7 +651,7 @@ void f_6F533A50(::recomp::Ctx& c) {
   c.esp += 8u;
 }
 
-// CPU skeletal skinning loop + OpenGL vertex/normal/texcoord array setup (__thiscall: ecx=this).
+// CPU skeletal skinning loop + full OpenGL vertex/normal/color/texcoord setup (__thiscall: ecx=this).
 void f_6F533BB0(::recomp::Ctx& c) {
   if (!FastHotspotsEnabled()) {
     LIFT_MUSTTAIL return f_6F533BB0_lifted(c);
@@ -658,25 +660,20 @@ void f_6F533BB0(::recomp::Ctx& c) {
   const uint32_t self = c.ecx;
   const uint32_t mode = Rd<uint32_t>(B, self + 0x224u);
   const uint32_t count = Rd<uint32_t>(B, 0x6FACC8B0u);
-  if (mode != 1u || count == 0u) {
-    LIFT_MUSTTAIL return f_6F533BB0_lifted(c);
-  }
 
-  const uint32_t out_pos_base = Rd<uint32_t>(B, self + 0xB8Cu);
-  const uint32_t out_nrm_base = Rd<uint32_t>(B, self + 0xB98u);
-  const uint32_t mat_base = Rd<uint32_t>(B, self + 0x19Cu);
-  uint32_t idx_ptr = Rd<uint32_t>(B, 0x6FACC894u);
-  const uint32_t idx_stride = Rd<uint32_t>(B, 0x6FACC890u);
-  uint32_t pos_ptr = Rd<uint32_t>(B, 0x6FACC8ACu);
-  const uint32_t pos_stride = Rd<uint32_t>(B, 0x6FACC8A8u);
-  uint32_t nrm_ptr = Rd<uint32_t>(B, 0x6FACC8A4u);
-  const uint32_t nrm_stride = Rd<uint32_t>(B, 0x6FACC8A0u);
-
-  if (VerifyReplacedEnabled()) {
+  if (mode == 1u && count != 0u && VerifyReplacedEnabled()) {
     static int checks = 0;
     if (checks < 10) {
       ++checks;
-      const uint32_t orig_idx = idx_ptr, orig_pos = pos_ptr, orig_nrm = nrm_ptr;
+      const uint32_t out_pos_base = Rd<uint32_t>(B, self + 0xB8Cu);
+      const uint32_t out_nrm_base = Rd<uint32_t>(B, self + 0xB98u);
+      const uint32_t mat_base = Rd<uint32_t>(B, self + 0x19Cu);
+      const uint32_t orig_idx = Rd<uint32_t>(B, 0x6FACC894u);
+      const uint32_t idx_stride = Rd<uint32_t>(B, 0x6FACC890u);
+      const uint32_t orig_pos = Rd<uint32_t>(B, 0x6FACC8ACu);
+      const uint32_t pos_stride = Rd<uint32_t>(B, 0x6FACC8A8u);
+      const uint32_t orig_nrm = Rd<uint32_t>(B, 0x6FACC8A4u);
+      const uint32_t nrm_stride = Rd<uint32_t>(B, 0x6FACC8A0u);
       ::recomp::Ctx ref = c;
       f_6F533BB0_lifted(ref);
       const uint32_t ref_idx = Rd<uint32_t>(B, 0x6FACC894u);
@@ -715,72 +712,176 @@ void f_6F533BB0(::recomp::Ctx& c) {
     }
   }
 
-  float* __restrict out_pos = reinterpret_cast<float*>(B + out_pos_base);
-  float* __restrict out_nrm = reinterpret_cast<float*>(B + out_nrm_base);
-  const uint8_t* __restrict mats = B + mat_base;
-#if defined(__aarch64__)
-  uint32_t prev_bone = 0xFFFFFFFFu;
-  float32x4_t c0 = vdupq_n_f32(0.0f), c1 = c0, c2 = c0, c3 = c0;
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint32_t bone = B[idx_ptr];
-    idx_ptr += idx_stride;
-    if (bone != prev_bone) {
-      prev_bone = bone;
-      const float* __restrict m = reinterpret_cast<const float*>(mats + bone * 48u);
-      c0 = {m[0], m[1], m[2], 0.0f};
-      c1 = {m[3], m[4], m[5], 0.0f};
-      c2 = {m[6], m[7], m[8], 0.0f};
-      c3 = {m[9], m[10], m[11], 0.0f};
+  auto call1 = [&](uint32_t iat_va, uint32_t a0, uint32_t call_va) {
+    const uint32_t t = Rd<uint32_t>(B, iat_va);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+    ::recomp::Dispatch(c, t, call_va);
+  };
+  auto call3 = [&](uint32_t iat_va, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t call_va) {
+    const uint32_t t = Rd<uint32_t>(B, iat_va);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a2);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a1);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+    ::recomp::Dispatch(c, t, call_va);
+  };
+  auto call4 = [&](uint32_t iat_va, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                   uint32_t call_va) {
+    const uint32_t t = Rd<uint32_t>(B, iat_va);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a3);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a2);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a1);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+    c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+    ::recomp::Dispatch(c, t, call_va);
+  };
+
+  c.esp += 4u;  // pop return address of f_6F533BB0
+
+  if (mode == 0u) {
+    const uint32_t pos_ptr = Rd<uint32_t>(B, 0x6FACC8ACu);
+    const uint32_t pos_stride = Rd<uint32_t>(B, 0x6FACC8A8u);
+    call4(0x6F86D41Cu, 3u, 0x1406u, pos_stride, pos_ptr, 0x6F533CFCu);  // glVertexPointer
+    const uint32_t nrm_stride = Rd<uint32_t>(B, 0x6FACC8A0u);
+    const uint32_t nrm_ptr = Rd<uint32_t>(B, 0x6FACC8A4u);
+    if (nrm_stride != 0u) {
+      call1(0x6F86D4A4u, 0x8075u, 0x6F533D10u);                         // glEnableClientState(GL_NORMAL_ARRAY)
+      call3(0x6F86D420u, 0x1406u, nrm_stride, nrm_ptr, 0x6F533D28u);    // glNormalPointer
+    } else {
+      call1(0x6F86D49Cu, 0x8075u, 0x6F533D30u);                         // glDisableClientState(GL_NORMAL_ARRAY)
+      call1(0x6F86D424u, nrm_ptr ? nrm_ptr : 0x6FA89050u, 0x6F533D45u); // glNormal3fv
     }
-    const float* __restrict ip = reinterpret_cast<const float*>(B + pos_ptr);
-    pos_ptr += pos_stride;
-    float32x4_t rp = vfmaq_n_f32(c3, c0, ip[0]);
-    rp = vfmaq_n_f32(rp, c1, ip[1]);
-    rp = vfmaq_n_f32(rp, c2, ip[2]);
-    out_pos[0] = vgetq_lane_f32(rp, 0);
-    out_pos[1] = vgetq_lane_f32(rp, 1);
-    out_pos[2] = vgetq_lane_f32(rp, 2);
-    out_pos += 3;
+  } else if (mode == 1u) {
+    const uint32_t out_pos_base = Rd<uint32_t>(B, self + 0xB8Cu);
+    const uint32_t out_nrm_base = Rd<uint32_t>(B, self + 0xB98u);
+    call4(0x6F86D41Cu, 3u, 0x1406u, 12u, out_pos_base, 0x6F533BDEu);    // glVertexPointer
+    call3(0x6F86D420u, 0x1406u, 12u, out_nrm_base, 0x6F533BF2u);        // glNormalPointer
+    call1(0x6F86D4A4u, 0x8075u, 0x6F533BFDu);                           // glEnableClientState(GL_NORMAL_ARRAY)
 
-    const float* __restrict in = reinterpret_cast<const float*>(B + nrm_ptr);
-    nrm_ptr += nrm_stride;
-    float32x4_t rn = vfmaq_n_f32(vmulq_n_f32(c0, in[0]), c1, in[1]);
-    rn = vfmaq_n_f32(rn, c2, in[2]);
-    out_nrm[0] = vgetq_lane_f32(rn, 0);
-    out_nrm[1] = vgetq_lane_f32(rn, 1);
-    out_nrm[2] = vgetq_lane_f32(rn, 2);
-    out_nrm += 3;
-  }
+    if (count != 0u) {
+      const uint32_t mat_base = Rd<uint32_t>(B, self + 0x19Cu);
+      uint32_t idx_ptr = Rd<uint32_t>(B, 0x6FACC894u);
+      const uint32_t idx_stride = Rd<uint32_t>(B, 0x6FACC890u);
+      uint32_t pos_ptr = Rd<uint32_t>(B, 0x6FACC8ACu);
+      const uint32_t pos_stride = Rd<uint32_t>(B, 0x6FACC8A8u);
+      uint32_t nrm_ptr = Rd<uint32_t>(B, 0x6FACC8A4u);
+      const uint32_t nrm_stride = Rd<uint32_t>(B, 0x6FACC8A0u);
+
+      float* __restrict out_pos = reinterpret_cast<float*>(B + out_pos_base);
+      float* __restrict out_nrm = reinterpret_cast<float*>(B + out_nrm_base);
+      const uint8_t* __restrict mats = B + mat_base;
+#if defined(__aarch64__)
+      uint32_t prev_bone = 0xFFFFFFFFu;
+      float32x4_t c0 = vdupq_n_f32(0.0f), c1 = c0, c2 = c0, c3 = c0;
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t bone = B[idx_ptr];
+        idx_ptr += idx_stride;
+        if (bone != prev_bone) {
+          prev_bone = bone;
+          const float* __restrict m = reinterpret_cast<const float*>(mats + bone * 48u);
+          c0 = {m[0], m[1], m[2], 0.0f};
+          c1 = {m[3], m[4], m[5], 0.0f};
+          c2 = {m[6], m[7], m[8], 0.0f};
+          c3 = {m[9], m[10], m[11], 0.0f};
+        }
+        const float* __restrict ip = reinterpret_cast<const float*>(B + pos_ptr);
+        pos_ptr += pos_stride;
+        float32x4_t rp = vfmaq_n_f32(c3, c0, ip[0]);
+        rp = vfmaq_n_f32(rp, c1, ip[1]);
+        rp = vfmaq_n_f32(rp, c2, ip[2]);
+        out_pos[0] = vgetq_lane_f32(rp, 0);
+        out_pos[1] = vgetq_lane_f32(rp, 1);
+        out_pos[2] = vgetq_lane_f32(rp, 2);
+        out_pos += 3;
+
+        const float* __restrict in = reinterpret_cast<const float*>(B + nrm_ptr);
+        nrm_ptr += nrm_stride;
+        float32x4_t rn = vfmaq_n_f32(vmulq_n_f32(c0, in[0]), c1, in[1]);
+        rn = vfmaq_n_f32(rn, c2, in[2]);
+        out_nrm[0] = vgetq_lane_f32(rn, 0);
+        out_nrm[1] = vgetq_lane_f32(rn, 1);
+        out_nrm[2] = vgetq_lane_f32(rn, 2);
+        out_nrm += 3;
+      }
 #else
-  for (uint32_t i = 0; i < count; ++i) {
-    const uint32_t bone = B[idx_ptr];
-    idx_ptr += idx_stride;
-    const float* __restrict m = reinterpret_cast<const float*>(mats + bone * 48u);
-    const float* __restrict ip = reinterpret_cast<const float*>(B + pos_ptr);
-    pos_ptr += pos_stride;
-    const float px = ip[0], py = ip[1], pz = ip[2];
-    out_pos[0] = m[0] * px + m[3] * py + m[6] * pz + m[9];
-    out_pos[1] = m[1] * px + m[4] * py + m[7] * pz + m[10];
-    out_pos[2] = m[2] * px + m[5] * py + m[8] * pz + m[11];
-    out_pos += 3;
+      for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t bone = B[idx_ptr];
+        idx_ptr += idx_stride;
+        const float* __restrict m = reinterpret_cast<const float*>(mats + bone * 48u);
+        const float* __restrict ip = reinterpret_cast<const float*>(B + pos_ptr);
+        pos_ptr += pos_stride;
+        const float px = ip[0], py = ip[1], pz = ip[2];
+        out_pos[0] = m[0] * px + m[3] * py + m[6] * pz + m[9];
+        out_pos[1] = m[1] * px + m[4] * py + m[7] * pz + m[10];
+        out_pos[2] = m[2] * px + m[5] * py + m[8] * pz + m[11];
+        out_pos += 3;
 
-    const float* __restrict in = reinterpret_cast<const float*>(B + nrm_ptr);
-    nrm_ptr += nrm_stride;
-    const float nx = in[0], ny = in[1], nz = in[2];
-    out_nrm[0] = m[0] * nx + m[3] * ny + m[6] * nz;
-    out_nrm[1] = m[1] * nx + m[4] * ny + m[7] * nz;
-    out_nrm[2] = m[2] * nx + m[5] * ny + m[8] * nz;
-    out_nrm += 3;
-  }
+        const float* __restrict in = reinterpret_cast<const float*>(B + nrm_ptr);
+        nrm_ptr += nrm_stride;
+        const float nx = in[0], ny = in[1], nz = in[2];
+        out_nrm[0] = m[0] * nx + m[3] * ny + m[6] * nz;
+        out_nrm[1] = m[1] * nx + m[4] * ny + m[7] * nz;
+        out_nrm[2] = m[2] * nx + m[5] * ny + m[8] * nz;
+        out_nrm += 3;
+      }
 #endif
+      Wr<uint32_t>(B, 0x6FACC894u, idx_ptr);
+      Wr<uint32_t>(B, 0x6FACC8ACu, pos_ptr);
+      Wr<uint32_t>(B, 0x6FACC8A4u, nrm_ptr);
+    }
+  }
 
-  Wr<uint32_t>(B, 0x6FACC894u, idx_ptr);
-  Wr<uint32_t>(B, 0x6FACC8ACu, pos_ptr);
-  Wr<uint32_t>(B, 0x6FACC8A4u, nrm_ptr);
-  // Let lifted body set GL pointers and run L_6F533D4B texcoord switch while skipping the loop.
-  Wr<uint32_t>(B, 0x6FACC8B0u, 0u);
-  f_6F533BB0_lifted(c);
-  Wr<uint32_t>(B, 0x6FACC8B0u, count);
+  // L_6F533D4B: color array + texcoord unit 0 & 1 setup (cases 0..5).
+  const uint32_t fmt = Rd<uint32_t>(B, self + 0x228u);
+  if (fmt <= 5u) {
+    if ((fmt & 1u) == 0u) {
+      // f_6F5338E0: disable color array + color material
+      call1(0x6F86D49Cu, 0x8076u, 0x6F5338E5u);
+      call1(0x6F86D498u, 0xB57u, 0x6F5338F0u);
+    } else {
+      // f_6F533B30: enable color array + color material + BGRA->RGBA swizzle
+      const uint32_t dst_va = Rd<uint32_t>(B, self + 0xBA4u);
+      call1(0x6F86D4A4u, 0x8076u, 0x6F533B3Cu);
+      call4(0x6F86D428u, 4u, 0x1401u, 0u, dst_va, 0x6F533B4Cu);
+      call1(0x6F86D4A0u, 0xB57u, 0x6F533B57u);
+      if (count != 0u) {
+        uint32_t src_va = Rd<uint32_t>(B, 0x6FACC89Cu);
+        const uint32_t src_stride = Rd<uint32_t>(B, 0x6FACC898u);
+        uint8_t* __restrict dst = B + dst_va;
+        for (uint32_t i = 0; i < count; ++i) {
+          const uint8_t* s = B + src_va;
+          dst[0] = s[2];
+          dst[1] = s[1];
+          dst[2] = s[0];
+          dst[3] = s[3];
+          dst += 4;
+          src_va += src_stride;
+        }
+        Wr<uint32_t>(B, 0x6FACC89Cu, src_va);
+      }
+    }
+
+    const uint32_t max_units = Rd<uint32_t>(B, self + 0xACu);
+    auto setup_tc = [&](uint32_t unit, uint32_t en) {
+      if (unit >= max_units && en != 0u) return;
+      if (max_units > 1u) {
+        const uint32_t gl_u = 0x84C0u + unit;
+        call1(0x6FACC7CCu, gl_u, 0x6F533925u);
+        call1(0x6FACC7C8u, gl_u, 0x6F53392Cu);
+      }
+      if (en != 0u) {
+        const uint32_t st = Rd<uint32_t>(B, 0x6FACC880u + unit * 4u);
+        const uint32_t pt = Rd<uint32_t>(B, 0x6FACC888u + unit * 4u);
+        call4(0x6F86D430u, 2u, 0x1406u, st, pt, 0x6F53394Eu);
+        call1(0x6F86D4A4u, 0x8078u, 0x6F533959u);
+      } else {
+        call1(0x6F86D49Cu, 0x8078u, 0x6F533969u);
+      }
+    };
+    setup_tc(0u, fmt >= 2u ? 1u : 0u);
+    setup_tc(1u, fmt >= 4u ? 1u : 0u);
+  }
 }
 
 namespace {
@@ -1044,6 +1145,95 @@ void f_6F4B7150(::recomp::Ctx& c) {
 
   StoreMat3x4(B, m_va, out);
   c.esp += 8u;
+}
+
+// Mat3x4::FromAxisAngle (__fastcall: ecx=mat3x4* out, edx=vec3* axis, [esp+4]=float angle, [esp+8]=is_unit, ret 8; returns eax=out).
+void f_6F4B71E0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B71E0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t out_va = c.ecx;
+  const float angle = RdF32(B, c.esp + 4u);
+  const uint32_t is_unit = Rd<uint32_t>(B, c.esp + 8u);
+  float v[3];
+  std::memcpy(v, B + c.edx, 12u);
+  if (is_unit == 0u) {
+    const float len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if (len2 > 0.0f) {
+      const float inv = 1.0f / std::sqrt(len2);
+      v[0] *= inv;
+      v[1] *= inv;
+      v[2] *= inv;
+    }
+  }
+  const float x = v[0], y = v[1], z = v[2];
+  const float s = std::sin(angle);
+  const float cs = std::cos(angle);
+  const float t = 1.0f - cs;
+  const float xy = x * y, xz = x * z, yz = y * z;
+  const float xs = x * s, ys = y * s, zs = z * s;
+  const float out[12] = {
+      x * x * t + cs, xy * t + zs,    xz * t - ys,
+      xy * t - zs,    y * y * t + cs, yz * t + xs,
+      xz * t + ys,    yz * t - xs,    z * z * t + cs,
+      0.0f,           0.0f,           0.0f,
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B71E0_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, out_va, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.eax != out_va || ref.esp != c.esp + 12u) {
+        ::recomp::WarnF("verify f_6F4B71E0 MISMATCH #%d: err=%g eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, err, out_va, ref.eax, c.esp + 12u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B71E0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, out_va, out);
+  c.eax = out_va;
+  c.esp += 12u;
+}
+
+// CGxDeviceOpenGl::LoadProjectionMatrix (__thiscall: ecx=this, [esp+4]=mat4x4*, ret 4). Render-only.
+void f_6F5336F0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F5336F0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const uint32_t p_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[16];
+  std::memcpy(m, B + p_va, 64u);
+  const float orig_m15 = m[15];
+  m[8] = -m[8];
+  m[9] = -m[9];
+  m[10] = -m[10];
+  m[11] = -m[11];
+  if ((Rd<uint8_t>(B, self + 0x388u) & 0x40u) == 0u && !(orig_m15 == 1.0f)) {
+    for (int col = 0; col < 4; ++col) {
+      m[col * 4 + 0] *= 0.2f;
+      m[col * 4 + 1] *= 0.2f;
+      m[col * 4 + 2] *= 0.2f;
+    }
+  }
+  c.esp += 8u;
+  c.esp -= 64u;
+  const uint32_t buf_va = c.esp;
+  std::memcpy(B + buf_va, m, 64u);
+  CallGl1(c, 0x6F86D440u, 0x1701u, 0x6F53380Cu);  // glMatrixMode(GL_PROJECTION)
+  CallGl1(c, 0x6F86D444u, buf_va, 0x6F533816u);   // glLoadMatrixf(m)
+  c.esp += 64u;
 }
 
 // MatStack::MulBasis (__fastcall: ecx=vec3* c0, edx=vec3* c1, [esp+4]=vec3* c2, ret 4).

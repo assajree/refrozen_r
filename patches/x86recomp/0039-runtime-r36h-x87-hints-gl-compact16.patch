@@ -1,0 +1,105 @@
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index fd1ec8e..3d5aed9 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -284,6 +284,48 @@ void ExpandIndices(Enum mode, const std::vector<uint16_t>& seq, uint16_t* out) {
+ template <class T>
+ bool Compact(const uint8_t* indices, size_t count, std::vector<uint32_t>& remap,
+              uint32_t& epoch, std::vector<uint32_t>& verts, std::vector<uint16_t>& seq) {
++  if constexpr (sizeof(T) == 2) {
++    // Fast path for tiny UI quads (count == 4, indices = {0,1,2,3}).
++    if (count == 4) {
++      uint16_t i0, i1, i2, i3;
++      std::memcpy(&i0, indices + 0, 2);
++      std::memcpy(&i1, indices + 2, 2);
++      std::memcpy(&i2, indices + 4, 2);
++      std::memcpy(&i3, indices + 6, 2);
++      if (i0 == 0 && i1 == 1 && i2 == 2 && i3 == 3) {
++        verts.resize(4);
++        verts[0] = 0; verts[1] = 1; verts[2] = 2; verts[3] = 3;
++        seq.resize(4);
++        seq[0] = 0; seq[1] = 1; seq[2] = 2; seq[3] = 3;
++        return true;
++      }
++    }
++    // Single-pass compaction for uint16_t: index remap directly without a min/max pre-scan.
++    if (remap.size() < 65536u) remap.resize(65536u, 0u);
++    if (++epoch == 0x10000u) {
++      std::fill(remap.begin(), remap.end(), 0u);
++      epoch = 1u;
++    }
++    uint32_t* __restrict rm = remap.data();
++    verts.resize(std::min(count, size_t(65536u)));
++    uint32_t* __restrict out = verts.data();
++    seq.resize(count);
++    uint16_t* __restrict sq = seq.data();
++    const uint32_t e = epoch << 16;
++    uint32_t n = 0;
++    for (size_t i = 0; i < count; i++) {
++      uint16_t v;
++      std::memcpy(&v, indices + i * 2, 2);
++      uint32_t& r = rm[v];
++      if ((r & 0xFFFF0000u) != e) {
++        r = e | n;
++        out[n++] = v;
++      }
++      sq[i] = uint16_t(r);
++    }
++    verts.resize(n);
++    return true;
++  }
+   auto at = [indices](size_t i) {
+     T v;
+     std::memcpy(&v, indices + i * sizeof(T), sizeof v);
+diff --git a/src/runtime/x87.h b/src/runtime/x87.h
+index 3ecd0e4..d348a5f 100644
+--- a/src/runtime/x87.h
++++ b/src/runtime/x87.h
+@@ -623,11 +623,11 @@ template <bool kWide = false>
+ // with RC=nearest and skip exact PE/C1 error-term reconstruction (TwoSum/FMA).
+ #ifdef RECOMP_FAST_FP_INLINE
+ [[gnu::always_inline]] inline bool DoubleMode(uint32_t cw) {
+-  return g_doubles && (cw & 0x0C00u) == 0u;
++  return __builtin_expect((cw & 0x0C00u) == 0u, 1) != 0;
+ }
+ #else
+ [[gnu::always_inline]] inline bool DoubleMode(uint32_t cw) {
+-  return g_doubles && (cw & 0x0F00u) == 0x0200u;
++  return __builtin_expect(g_doubles && (cw & 0x0F00u) == 0x0200u, 1) != 0;
+ }
+ #endif
+ 
+@@ -648,9 +648,11 @@ template <bool kWide = false>
+     return true;
+   }
+ #ifdef RECOMP_FAST_FP_INLINE
+-  if (!(v.sig >> 63) || e < (0x3FFF - 1022) || e > (0x3FFF + 1023)) return false;
++  if (__builtin_expect(!(v.sig >> 63) || e < (0x3FFF - 1022) || e > (0x3FFF + 1023), 0))
++    return false;
+ #else
+-  if ((v.sig & 0x7FF) || !(v.sig >> 63) || e - (0x3FFF - 511) >= 1023) return false;
++  if (__builtin_expect((v.sig & 0x7FF) || !(v.sig >> 63) || e - (0x3FFF - 511) >= 1023, 0))
++    return false;
+ #endif
+   *out = std::bit_cast<double>(sign << 63 | (e - 0x3FFF + 1023) << 52 |
+                                ((v.sig >> 11) & ((1ull << 52) - 1)));
+@@ -830,9 +832,16 @@ inline uint32_t Tag(V v) {
+ // An entry-relative register mask as physical registers (TOP t).
+ inline uint32_t Rotl8(uint32_t m, uint32_t t) { return ((m << t) | (m >> (8 - t))) & 0xFF; }
+ inline bool Guard(const State& s, uint32_t valid, uint32_t empty) {
+-  if (!g_enabled || (s.cw & 0x3F) != 0x3F) return false;
+-  uint32_t t = s.top, e = s.empty, m = Rotl8(empty, t);
+-  return (e & Rotl8(valid, t)) == 0 && (e & m) == m;
++#ifdef RECOMP_FAST_FP_INLINE
++  const uint32_t t = s.top, e = s.empty, m = Rotl8(empty, t);
++  const bool ok = (s.cw & 0x3Fu) == 0x3Fu && (e & Rotl8(valid, t)) == 0u && (e & m) == m;
++  return __builtin_expect(ok, 1) != 0;
++#else
++  const uint32_t t = s.top, e = s.empty, m = Rotl8(empty, t);
++  const bool ok =
++      g_enabled && (s.cw & 0x3Fu) == 0x3Fu && (e & Rotl8(valid, t)) == 0u && (e & m) == m;
++  return __builtin_expect(ok, 1) != 0;
++#endif
+ }
+ 
+ // The status word FNSTSW reports for sticky `sw` (C bits included), TOP

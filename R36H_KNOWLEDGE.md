@@ -214,6 +214,13 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * **Live R36H Verified Result (`640×480` native, `performance` governor, 23/23 shadow-verified at `max_err=0`..`2.6e-6`, `err=0x0`, 0 pageflip errors, screenshot verified):**
     * **Intro 3D Icecrown**: **`33.2–33.8 ms` (`30.1 FPS`!)**
     * **Steady Main Menu (full 3D + 6 UI buttons)**: **`43.6–45.5 ms` (`22.0–22.9 FPS`)** — **`+2.15×`** over the `10.67 FPS` (`93.7 ms`) Phase 0 baseline (`-9.5 ms` gained in Phase 4 alone; remaining `~45.6 ms` = `game_cpu+gl_cpu ~23.8 ms`, `gles draw 9.6 ms`, `st 1.7 ms`, `swap 10.5 ms`).
+* **Phase 5 Full Native `f_6F533BB0`, `x87.h` GOT-Load Elimination & Single-Pass GL `Compact` (`0039-runtime-r36h-x87-hints-gl-compact16.patch`, `src/replaced.cpp`, `config/game.manifest`):**
+  * **Full native `f_6F533BB0`**: Replaced both `mode==0` and `mode==1` plus inlined `f_6F5338E0`/`f_6F533B30` (BGRA→RGBA color swizzle) and `f_6F533900` (texcoord units 0/1) with zero calls to `f_6F533BB0_lifted` (also fixing a latent gameplay bug where skinned+colored meshes previously skipped color swizzling).
+  * **Additional Math/GL Replacements**: Replaced `f_6F4B71E0` (`Mat3x4::FromAxisAngle`, `1,559 lines`, `x87=485`; shadow-verified `20/20 PASS`, `max_err=0`; note `[esp+4]=angle, [esp+8]=is_unit`) and `f_6F5336F0` (`CGxDeviceOpenGl::LoadProjectionMatrix`, `795 lines`, `x87=231`, render-only).
+  * **Runtime (`0039`)**: Dropped per-`x87::run` GOT loads of `g_enabled`/`g_doubles` under `RECOMP_FAST_FP_INLINE` in `x87.h`, and replaced two-pass `Compact<uint16_t>` in `gl/context.cpp` with a single-pass direct-indexed `remap_[65536]` + `{0,1,2,3}` UI quad fast path.
+  * **Verified Result & Key Architectural Finding (`640×480` native, `err=0x0`, 0 pageflip errors, screenshot verified):**
+    * Steady Main Menu reached **`43.2–45.0 ms` (`22.2–23.1 FPS`)**, Intro 3D **`33.2 ms` (`30.1 FPS`)**, `gles draw` `9.3–9.5 ms` (`gl=8.7–8.9 ms`), `swap` `10.4–10.8 ms`.
+    * **LLVM Short-Circuit Gotcha (VERIFIED via `aarch64-linux-gnu-objdump`)**: Writing `__builtin_expect(A && B && C, 1)` inside `x87::run::Guard()` still lets Clang emit short-circuit branches before `llvm.expect`, leaving dead x87 fallback blocks inline at fallthrough (`b.eq +0x418` to the fast path). Fixing block layout globally requires bitwise `&` (no short-circuit) or `[[likely]]` in `recomp_lift`, plus **LLVM PGO (`-fprofile-instr-generate` / `-fprofile-instr-use`)** to split cold blocks across the flat ~100-function `game_cpu` tail (`~21.5 ms`).
 
 ---
 
