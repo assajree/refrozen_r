@@ -31,22 +31,35 @@ done
 # Full GO-Super Gamepad (484b:1100) mapping including back/start/L3/R3.
 export SDL_GAMECONTROLLERCONFIG="1900bb3e4b4800000011000000010000,GO-Super Gamepad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,dpup:b8,dpdown:b9,dpleft:b10,dpright:b11,back:b12,start:b13,leftstick:b14,rightstick:b15,leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Linux,"
 
-# Read swap_ab preference from playfe.cfg if present.
+# Read swap_ab preference: playOS (playfe.cfg) first, then dArkOS/ArkOS/ES.
 SWAP_AB=0
 PLAYFE_CFG="/home/ark/.config/playfe/playfe.cfg"
+ES_CFG="/home/ark/.emulationstation/es_settings.cfg"
 if [ -r "$PLAYFE_CFG" ]; then
-    if grep -qE '^\s*swap_ab\s*=\s*(1|true|yes)\s*$' "$PLAYFE_CFG"; then
+    if grep -qE '^\s*swap_ab\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$PLAYFE_CFG"; then
+        SWAP_AB=1
+    fi
+elif [ -e "/var/cache/Switch_AB" ]; then
+    SWAP_AB=1
+elif [ -r "$ES_CFG" ]; then
+    if grep -qE 'name="InvertButtons"[[:space:]]+value="(true|1)"' "$ES_CFG"; then
         SWAP_AB=1
     fi
 fi
 
-# Read fps_osd preference from refrozen.cfg if REFROZEN_FPS_OSD is not already set.
+# Read preferences from refrozen.cfg if env vars are not already set.
 FPS_OSD="0"
+CURSOR_SPEED="320"
+CURSOR_DEADZONE="0.18"
 REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
 if [ -r "$REFROZEN_CFG" ]; then
     if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
         FPS_OSD="1"
     fi
+    CFG_SPEED=$(sed -nE 's/^\s*cursor_speed\s*=\s*([0-9]+(\.[0-9]+)?)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_SPEED" ] && CURSOR_SPEED="$CFG_SPEED"
+    CFG_DZ=$(sed -nE 's/^\s*cursor_deadzone\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_DZ" ] && CURSOR_DEADZONE="$CFG_DZ"
 fi
 
 export LD_LIBRARY_PATH="$PORT_DIR:/usr/lib/aarch64-linux-gnu"
@@ -62,6 +75,8 @@ export REFROZEN_RES_H="480"
 export REFROZEN_RES_BPP="32"
 export REFROZEN_GAMEPAD="1"
 export REFROZEN_SWAP_AB="$SWAP_AB"
+export REFROZEN_CURSOR_SPEED="${REFROZEN_CURSOR_SPEED:-$CURSOR_SPEED}"
+export REFROZEN_CURSOR_DEADZONE="${REFROZEN_CURSOR_DEADZONE:-$CURSOR_DEADZONE}"
 
 # Lock CPU/DMC/GPU governors to performance for the session and always restore on exit.
 CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"

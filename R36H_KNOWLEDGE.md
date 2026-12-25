@@ -61,6 +61,7 @@ Vendor=0001 Product=0001  Name="odroidgo3-keys"                Handlers=kbd even
 ```
 * **Important:** SDL2's default mapping on `playOS` **omits `back`, `start`, `leftstick`, and `rightstick`**. Without exporting `SDL_GAMECONTROLLERCONFIG`, `Select + Start` quit will not work.
 * **Verified Hardware Quirk:** On this R36H unit, pressing **Volume Up (`Vol+`)** fires **`b15`** (`rightstick`).
+* **FPS OSD Toggle Convention:** **`Select + R3`** chord (edge-triggered; safe despite `Vol+` firing `b15` standalone, while standalone `R3` stays unbound) and **`F12`** keyboard fallback (unused by Warcraft III).
 * **Controller UX expectation on R36H (`sims1`, `open-realm-r`)**: Left Stick = smooth mouse cursor (even during gameplay/cutscenes), Right Stick = camera pan, `B`/`A` = Left/Right Click (respecting `playfe.cfg` `swap_ab`), `Select + Start` = clean exit.
 
 ---
@@ -141,3 +142,45 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * Native `640×480` (`REFROZEN_GLES_TEX16=1`): **`7.0–7.6 FPS`** (`gap=130–151 ms`, `gl_tot=29.0 ms`, `gles draw=23.4 ms`, `swap=36.5 ms`, `Peak VmRSS=273.5 MB`).
   * `REFROZEN_RENDER_SCALE=0.75` (`480×360` FBO → `640×480` upscale): **`7.6–8.0 FPS`** (`gap=123.8 ms`, `gl_tot=30.8 ms`, `swap=25.7 ms`, `Peak VmRSS=271.4 MB`).
   * **Lifted `game.dll` CPU alone** (outside `librecomp_opengl`, `gles_device`, and `swap`) takes **`~63.6–76.3 ms/frame`** (hard ceiling `~14–15 FPS` regardless of GL/GLES tuning). Primary hotspots sampled via `gdb`: `f_6F4F2CB0` (`game.dll` x87 FPU math via `x87::run`), `f_6F533BB0` (`game.dll` OpenGL submit/vertex prep), `recomp::sse::Arith` (`librecomp_x87.so` from `msvcr80.dll` `f_7818E63E`), and `Mss32.dll` audio thread (`25.4%` CPU).
+
+---
+
+## 10. Verified R36H OSD, Config, Cross-Build & Deploy Notes (2026-12-25)
+
+* **FPS/Draw-Call OSD & Config Convention:**
+  * User preference: **`Select + R3`** chord (edge-triggered; safe despite `Vol+` firing `b15` standalone) and **`F12`** keyboard fallback toggle the top-left GLES 5×7 bitmap OSD (`<fps> FPS  <draws>-><batches>`).
+  * Port config lives at `/roms/ports/refrozen/refrozen.cfg` (template: `ports/refrozen.cfg`, default `fps_osd=1`). `ports/Refrozen.sh` reads `fps_osd` into `REFROZEN_FPS_OSD`; in-game toggles are **session-only** and do not overwrite `refrozen.cfg`.
+* **Docker Cross-Build Mount Path:** `build/r36h-arm64/CMakeFiles/VerifyGlobs.cmake` embeds absolute host paths. Always mount the repo at its exact host path (`-v /mnt/d/r36h/wc3/refrozen:/mnt/d/r36h/wc3/refrozen -w /mnt/d/r36h/wc3/refrozen`), not `/src`, when running `ninja` inside `refrozen-r36h-cross:latest`.
+* **`tools/x86recomp` Patch Export:** `tools/` is git-ignored in the root repo. Export any runtime/gfx changes inside `tools/x86recomp` to `patches/x86recomp/00XX-*.patch` before committing on branch `r36h` (e.g. `0032-runtime-gles-fps-osd.patch`).
+* **SSH mDNS Cache Quirk:** `ssh ark@playos.local` may attempt a stale cached IP (e.g., `192.168.1.47`) and time out when the R36H switches networks/hotspots. Resolve `playos.local` via Python `socket.gethostbyname` first and connect directly by IP (e.g., `ark@172.20.10.4`).
+
+---
+
+## 11. Verified WC3 1.26a UI Tree, D-Pad Menu Snap & Virtual Cursor Notes (2026-12-25)
+
+* **`CGlueMgr` & `CGameUI` Live-Verified Offsets (`game.dll` 1.26a):**
+  * `g_glueMgr` = `*(0x6FACCC44)` (confirmed via `CGlueMgr.cpp` alloc string).
+  * `g_glueMgr + 0x180` = active screen ID (`0x2` = `MainMenuFrame`, `0x11` = none/in-game). **Gotcha:** static `0x6FA8B100` holds screen count (`0x11`), not current ID; `g_glueMgr + 0x1A8` is `0` on Main Menu.
+  * `g_glueMgr + 0x184` = `m_curScreenFrame` (active `CFrame*`, e.g. `MainMenuFrame`).
+  * In-game F10 Pause Menu: `g_gameUI` (`*(0x6FAB4F80)`) → `+0x228` (`CEscMenu*`) → `+0x18` (`EscMenuMainPanel`). **Gotcha (verified live in Campaign):** `EscMenuMainPanel +0x108` (`m_visible`) stays `1` even when the F10 pause menu is closed; **`CEscMenu +0x108`** is the actual visibility flag (`0` during gameplay, non-zero when F10 menu is open). Always require `*(esc_menu + 0x108) != 0` before treating the in-game menu as active (falling back to `esc_menu` if `esc_panel +0x108 == 0` in sub-panels).
+* **Button Vtables, Rect & Hidden-Button Filter:**
+  * Button vtables: `0x6F95C92C` (`CGlueButtonWar3`), `0x6F95A00C` (`CGlueTextButtonWar3`), `0x6F96F6FC` (`CButtonFrame`), `0x6F96F114` (`CTextButtonFrame`).
+  * `CLayoutFrame` (`+0xB4`) cached screen bounds in `[0..0.8] × [0..0.6]` (bottom-left origin): `+0xF8` (`bottom`), `+0xFC` (`left`), `+0x100` (`top`), `+0x104` (`right`), `+0x108` (`m_visible`).
+  * `CControl` enabled flags: `(*(va + 0x1D4) | *(va + 0x1D8)) & 1`.
+  * **Hidden/unrendered button filter:** Hidden `MainMenuFrame` buttons (`+0x240`, `+0x244`) still report `vis=1` and `enabled=1`, but keep **`+0x134 = 0.0f` and `+0x138 = 0.0f`** (never passed viewport `(0.6f, 0.8f)`). Require both `> 0.0f` to exclude them cleanly without hardcoded button lists.
+* **`user32_window.cpp` Virtual Cursor Single Source of Truth:**
+  * Under fullscreen (`ExclusiveSize`), `HandleSdlEvent(SDL_EVENT_MOUSE_MOTION)` ignores absolute `e.motion.x/y` and adds `xrel/yrel` to `g_mouse_x/g_mouse_y`. Programmatic cursor snaps (e.g. D-Pad snap) must read `g_mouse_x - ox, g_mouse_y - oy`, write `g_mouse_x = ox + tx; g_mouse_y = oy + ty;` directly, sync `cur_x/cur_y`, and post `WM_MOUSEMOVE` to prevent drift against `SetCursorPos` and edge clamping.
+* **2D Spatial Menu Snap Rules:**
+  * Compute `cross_gap` edge-to-edge (0 when intervals overlap), not center-to-center.
+  * On `Up/Down`, use only a light tie-breaker (`-1.0f * ov_ratio - 0.05f * cand_w`) so `SinglePlayer ↔ Battle.net` beats narrow side buttons (`Realm`) without skipping a row.
+  * On `Left/Right`, reject off-row diagonal jumps with `cross_gap > 6.0f && cross_gap > primary * 0.35f`.
+* **`gdb` Scripting Gotcha on ARM64 (`playOS`):**
+  * `$sp` is a reserved register name in `gdb` on `aarch64`; never use it as a convenience variable (e.g. use `$bsp`).
+  * Pass multi-line `while` loops via `-x /tmp/script.gdb` instead of repeated `-ex` flags.
+* **Menu Back (`Escape`) & OS `swap_ab` (playOS + dArkOS):**
+  * `ports/Refrozen.sh` resolves `SWAP_AB` in order: `/home/ark/.config/playfe/playfe.cfg` (`swap_ab = 1|true|yes|TRUE|YES`) → `/var/cache/Switch_AB` → `/home/ark/.emulationstation/es_settings.cfg` (`InvertButtons` = `"true"` or `"1"`).
+  * In any menu (`menu_root != 0`, including Main Menu & F10 Pause Menu), the Back button (`swap_ab=0` → `EAST`/A, `swap_ab=1` → `SOUTH`/B) sends `SDL_SCANCODE_ESCAPE`; in gameplay it sends `SDL_BUTTON_RIGHT`. Track `prev_back_was_key` so release matches press across menu transitions.
+* **Initial Auto-Snap Preference:**
+  * Run auto-snap **only once on initial launch** at Main Menu (`glue_screen_id == 0x02`, via `did_initial_auto_snap`); do not auto-snap on submenus or when returning to Main Menu.
+* **`patches/x86recomp/` Export Gotcha:**
+  * Before running `git -C tools/x86recomp diff` to create a new patch (`00XX-*.patch`), check that earlier patches (e.g. `0032`) are already committed on the `refrozen` branch; otherwise their uncommitted hunks in shared files (like `user32_window.cpp`) get folded into the new patch.

@@ -14,6 +14,7 @@ Versioning for this R36H port starts at `0.1.0` and uses `r36h-vX.Y.Z` Git tags 
 - Built-in SDL3 Gamepad -> Virtual Mouse/Keyboard bridge (`GO-Super Gamepad` `484b:1100`): Left Stick cursor, Right Stick camera pan, `B`/`A` left/right click (respecting `playfe.cfg` `swap_ab`), `X` Enter, `Y` Esc, D-Pad arrows, `L1`/`R1` Shift/Ctrl, `L2`/`R2` `A`/`S`, `L3` `F1`, and `Select + Start` clean exit (`rightstick`/`b15` intentionally unbound due to the R36H `Vol+` hardware quirk).
 - Ready-to-run `playfe` launcher script (`ports/Refrozen.sh`) that exports full `SDL_GAMECONTROLLERCONFIG`, enables `640x480` native output and 16-bit textures, reads `swap_ab` from `playfe.cfg`, locks CPU/DMC/GPU `performance` governors during play with an exit trap to restore defaults, and creates a case-sensitive `/tmp/refrozen-game` view without modifying the original game data folder.
 - Optional `REFROZEN_RENDER_SCALE` (e.g. `0.75` for `480x360` internal FBO upscaled to `640x480` on `Present()`) and `REFROZEN_GL_PROFILE=1` per-frame OpenGL CPU profiler.
+- Configurable `cursor_speed` (default `320` px/s) and `cursor_deadzone` (default `0.18`) options in `ports/refrozen.cfg`, forwarded via `REFROZEN_CURSOR_SPEED` and `REFROZEN_CURSOR_DEADZONE` in `ports/Refrozen.sh` (which also supports `swap_ab` detection across `playOS` and `dArkOS`/`EmulationStation`).
 
 ### Improved
 - Accelerated Mali-G31 draw submission ~56x (`2,021 ms -> 36 ms` for ~140 draws) using ring-buffered UBOs/VBOs with `GL_MAP_UNSYNCHRONIZED_BIT` and fragment-uniform deduplication.
@@ -28,6 +29,8 @@ Versioning for this R36H port starts at `0.1.0` and uses `r36h-vX.Y.Z` Git tags 
 - Fixed per-frame `ERROR: Could not queue pageflip: -22` spam on SDL3 KMSDRM (RK3326 kernel 4.4) by keeping swap interval at `1` on KMSDRM instead of requesting unsupported async pageflips.
 - Fixed `SIGSEGV` at `0x8` during draw submission from the initial M1 GLES skeleton returning null pointers from `MapDraw()`.
 - Fixed shader compilation failure on Mali-G31 `v1.r13p0` caused by vertex-stage SSBO usage (`GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS == 0`).
+- Fixed gamepad right-click (and D-Pad camera pan) not working during gameplay when `EscMenuMainPanel` remained flagged visible (`+0x108 == 1`) while its parent `CEscMenu` was hidden; menu detection now requires `CEscMenu +0x108 != 0`.
+- Fixed Left Analog virtual cursor getting stuck before the right-hand command card skills after in-game `SetCursorPos` calls by keeping the analog cursor synchronized with the real guest cursor (`g_mouse_x`/`g_mouse_y`) and guest screen bounds.
 
 ---
 
