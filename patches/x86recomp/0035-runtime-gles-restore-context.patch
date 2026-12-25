@@ -1,0 +1,33 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index a9e6e95..1cc0d87 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -1550,6 +1550,9 @@ class GlesDevice final : public Device {
+ 
+   ~GlesDevice() override {
+     if (!ctx_) return;
++    SDL_Window* prev_win = SDL_GL_GetCurrentWindow();
++    SDL_GLContext prev_ctx = SDL_GL_GetCurrentContext();
++    SDL_GLContext old_ctx = ctx_;
+     SDL_GL_MakeCurrent(window_, ctx_);
+     for (auto& [k, s] : samplers_) glDeleteSamplers(1, &s);
+     for (auto& [id, t] : textures_) {
+@@ -1580,6 +1583,9 @@ class GlesDevice final : public Device {
+     if (osd_tex_) glDeleteTextures(1, &osd_tex_);
+     SDL_GL_DestroyContext(ctx_);
+     ctx_ = nullptr;
++    if (prev_ctx && prev_ctx != old_ctx && prev_win) {
++      SDL_GL_MakeCurrent(prev_win, prev_ctx);
++    }
+   }
+ 
+   bool ok() const { return ctx_ != nullptr; }
+@@ -2882,6 +2888,8 @@ class GlesDevice final : public Device {
+     glViewport(r.left, win_h_ - r.bottom, rw, rh);
+     UseProgram(present_prog_);
+     glActiveTexture(GL_TEXTURE0);
++    if (!ctx_) return;
++    if (SDL_GL_GetCurrentContext() != ctx_) SDL_GL_MakeCurrent(window_, ctx_);
+     glBindTexture(GL_TEXTURE_2D, tex);
+     glBindSampler(0, 0);
+     GLenum filt = (rw == bb_w_ && rh == bb_h_) ? GL_NEAREST : GL_LINEAR;

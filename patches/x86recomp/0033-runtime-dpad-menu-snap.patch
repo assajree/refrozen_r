@@ -1,0 +1,610 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 847f0b4..b0a8f22 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -25,6 +25,7 @@
+ #include <vector>
+ 
+ #include "runtime/display.h"
++#include "runtime/gfx/device.h"
+ #include "runtime/hle/gdi32.h"
+ #include "runtime/hle/hle.h"
+ #include "runtime/hle/input_state.h"
+@@ -559,6 +560,14 @@ void HandleSdlEvent(const SDL_Event& e) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) ToggleFullscreen();
+         break;
+       }
++      if (e.key.scancode == SDL_SCANCODE_F12) {
++        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++          bool on = gfx::ToggleFpsOsd();
++          std::fprintf(stderr, "fps-osd: %s (F12)\n", on ? "on" : "off");
++          std::fflush(stderr);
++        }
++        break;
++      }
+       bool down = e.type == SDL_EVENT_KEY_DOWN;
+       bool was_down = g_key_down[GenericVk(vk)];
+       SetKey(vk, down);
+@@ -1317,6 +1326,16 @@ void PumpGamepadBridge() {
+   static bool prev_btn[16] = {};
+   static bool prev_lt = false, prev_rt = false;
+   static bool prev_pan[4] = {};  // left, right, up, down
++  static bool prev_osd_combo = false;
++  static bool prev_dpad_key[4] = {};  // up, down, left, right (when passed through as arrows)
++  static int held_dpad_dir = -1;      // 0=up, 1=down, 2=left, 3=right, -1=none
++  static Uint64 dpad_repeat_ns = 0;
++  static bool did_initial_auto_snap = false;
++  static bool prev_back_down = false;
++  static bool prev_back_was_key = false;
++  static bool snap_debug = false;
++  static float cursor_speed = 320.0f;
++  static float cursor_dz = 0.18f;
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -1327,9 +1346,21 @@ void PumpGamepadBridge() {
+     enabled = (env && env[0] == '1');
+ #endif
+     if (const char* s = Env("SWAP_AB"); s && s[0] == '1') swap_ab = true;
++    if (const char* d = Env("MENU_SNAP_DEBUG"); d && d[0] == '1') snap_debug = true;
++    if (const char* sp = Env("CURSOR_SPEED"); sp && sp[0]) {
++      char* end = nullptr;
++      float v = std::strtof(sp, &end);
++      if (end != sp && std::isfinite(v)) cursor_speed = std::clamp(v, 50.0f, 1500.0f);
++    }
++    if (const char* dz = Env("CURSOR_DEADZONE"); dz && dz[0]) {
++      char* end = nullptr;
++      float v = std::strtof(dz, &end);
++      if (end != dz && std::isfinite(v)) cursor_dz = std::clamp(v, 0.02f, 0.60f);
++    }
+     if (enabled) {
+       if (!SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+-      std::fprintf(stderr, "gamepad: bridge enabled (swap_ab=%d)\n", swap_ab ? 1 : 0);
++      std::fprintf(stderr, "gamepad: bridge enabled (swap_ab=%d speed=%.0f dz=%.2f)\n",
++                   swap_ab ? 1 : 0, cursor_speed, cursor_dz);
+       std::fflush(stderr);
+     }
+   }
+@@ -1358,11 +1389,13 @@ void PumpGamepadBridge() {
+   if (!gp) return;
+ 
+   SDL_WindowID win_id = 0;
++  uint32_t win_hwnd = 0;
+   int win_w = 640, win_h = 480;
+   {
+     std::lock_guard<std::recursive_mutex> l(g_mu);
+     for (auto& [h, w] : g_windows) {
+       if (w.sdl && !w.destroyed) {
++        win_hwnd = h;
+         win_id = SDL_GetWindowID(w.sdl);
+         SDL_GetWindowSizeInPixels(w.sdl, &win_w, &win_h);
+         win_w = std::max(win_w, 1);
+@@ -1371,15 +1404,21 @@ void PumpGamepadBridge() {
+       }
+     }
+   }
+-  if (!win_id) return;
++  if (!win_id || !win_hwnd) return;
++  int win_ox = 0, win_oy = 0;
++  WindowOrigin(win_hwnd, &win_ox, &win_oy);
++  int guest_w = win_w, guest_h = win_h;
++  ExclusiveSize(win_hwnd, &guest_w, &guest_h);
++  guest_w = std::max(guest_w, 1);
++  guest_h = std::max(guest_h, 1);
+ 
+   Uint64 now = SDL_GetTicksNS();
+   float dt = last_ns ? float(std::min<double>((now - last_ns) / 1e9, 0.1)) : 0.016f;
+   last_ns = now;
+ 
+   if (!cur_init) {
+-    cur_x = float(win_w) * 0.5f;
+-    cur_y = float(win_h) * 0.5f;
++    cur_x = float(guest_w) * 0.5f;
++    cur_y = float(guest_h) * 0.5f;
+     cur_init = true;
+   }
+ 
+@@ -1401,27 +1440,33 @@ void PumpGamepadBridge() {
+     ev.button.button = btn;
+     ev.button.down = down;
+     ev.button.clicks = 1;
+-    ev.button.x = cur_x;
+-    ev.button.y = cur_y;
++    ev.button.x = float(g_mouse_x - win_ox);
++    ev.button.y = float(g_mouse_y - win_oy);
+     HandleSdlEvent(ev);
+   };
+ 
+   // Left stick -> smooth virtual mouse cursor.
++  // Keep cur_x/cur_y synced to the real guest cursor (g_mouse_x/y) so guest
++  // SetCursorPos calls or edge clamping never leave cur_x desynced and block
++  // reaching the right/bottom edges (e.g. command card skills).
++  const float real_cur_x = float(g_mouse_x - win_ox);
++  const float real_cur_y = float(g_mouse_y - win_oy);
++  if (std::fabs(cur_x - real_cur_x) >= 1.5f) cur_x = real_cur_x;
++  if (std::fabs(cur_y - real_cur_y) >= 1.5f) cur_y = real_cur_y;
++
+   auto axis_norm = [&](SDL_GamepadAxis ax) -> float {
+     float v = float(SDL_GetGamepadAxis(gp, ax)) / 32767.0f;
+-    constexpr float dz = 0.18f;
+-    if (std::fabs(v) < dz) return 0.0f;
+-    float s = (std::fabs(v) - dz) / (1.0f - dz);
++    if (std::fabs(v) < cursor_dz) return 0.0f;
++    float s = (std::fabs(v) - cursor_dz) / (1.0f - cursor_dz);
+     return (v < 0.0f ? -1.0f : 1.0f) * s * (0.45f + 0.55f * s);
+   };
+   float lx = axis_norm(SDL_GAMEPAD_AXIS_LEFTX);
+   float ly = axis_norm(SDL_GAMEPAD_AXIS_LEFTY);
+   if (lx != 0.0f || ly != 0.0f) {
+-    constexpr float kSpeed = 420.0f;
+-    float dx = lx * kSpeed * dt;
+-    float dy = ly * kSpeed * dt;
+-    float nx = std::clamp(cur_x + dx, 0.0f, float(win_w - 1));
+-    float ny = std::clamp(cur_y + dy, 0.0f, float(win_h - 1));
++    float dx = lx * cursor_speed * dt;
++    float dy = ly * cursor_speed * dt;
++    float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
++    float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
+     if (nx != cur_x || ny != cur_y) {
+       SDL_Event ev{};
+       ev.type = SDL_EVENT_MOUSE_MOTION;
+@@ -1462,25 +1507,90 @@ void PumpGamepadBridge() {
+     return;
+   }
+ 
+-  // Face buttons, shoulders, dpad, L3. (RIGHT_STICK / b15 intentionally ignored!)
++  // Select + R3 -> toggle FPS OSD (edge-triggered; R3 alone stays unbound due to Vol+ quirk).
++  bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++  bool osd_combo = back_down && r3_down;
++  if (osd_combo && !prev_osd_combo) {
++    bool on = gfx::ToggleFpsOsd();
++    std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
++    std::fflush(stderr);
++  }
++  prev_osd_combo = osd_combo;
++
++  // Safe guest memory readers for WC3 1.26a UI detection.
++  auto safe_rd32 = [](uint32_t va, uint32_t& out) -> bool {
++    if (!g_proc || va < 0x10000u || (va & 3u) != 0) return false;
++    if (!g_proc->mem.IsCommitted(va) || !g_proc->mem.IsCommitted(va + 3u)) return false;
++    out = Rd32(va);
++    return true;
++  };
++  auto safe_rdf32 = [&](uint32_t va, float& out) -> bool {
++    uint32_t bits = 0;
++    if (!safe_rd32(va, bits)) return false;
++    std::memcpy(&out, &bits, sizeof(out));
++    return std::isfinite(out);
++  };
++  auto is_button_vtable = [](uint32_t vt) -> bool {
++    // Verified WC3 1.26a game.dll button/control vtables.
++    return vt == 0x6F95C92Cu ||  // CGlueButtonWar3
++           vt == 0x6F95A00Cu ||  // CGlueTextButtonWar3
++           vt == 0x6F96F6FCu ||  // CButtonFrame
++           vt == 0x6F96F114u ||  // CTextButtonFrame
++           vt == 0x6F96EB7Cu ||  // CPopupMenu (e.g. Difficulty dropdown)
++           vt == 0x6F95D4FCu ||  // CCampaignListBoxItem
++           vt == 0x6F95CBACu ||  // CListBoxItemWar3
++           vt == 0x6F96FF94u;    // CListBoxItem
++  };
++  auto is_listbox_vtable = [](uint32_t vt) -> bool {
++    // Verified WC3 1.26a game.dll listbox containers holding item frames at +0x224/+0x228.
++    return vt == 0x6F95D64Cu ||  // CCampaignListBox
++           vt == 0x6F95CCFCu;    // CListBoxWar3
++  };
++
++  // Detect active menu root frame (verified live on WC3 1.26a / R36H).
++  uint32_t menu_root = 0;
++  bool in_glue_menu = false;
++  uint32_t glue_screen_id = 0x11u;
++  uint32_t glue_mgr = 0;
++  if (safe_rd32(0x6FACCC44u, glue_mgr) && glue_mgr != 0 &&
++      safe_rd32(glue_mgr + 0x180u, glue_screen_id) && glue_screen_id != 0x11u) {
++    uint32_t cur_frame = 0;
++    if (safe_rd32(glue_mgr + 0x184u, cur_frame) && cur_frame != 0) {
++      menu_root = cur_frame;
++      in_glue_menu = true;
++    }
++  } else {
++    // In-game: check CGameUI (0x6FAB4F80) -> CEscMenu (+0x228).
++    // CEscMenu toggles +0x108 (m_visible) when the F10 pause menu opens/closes;
++    // its child EscMenuMainPanel (+0x18) stays m_visible=1 even while CEscMenu is hidden.
++    uint32_t game_ui = 0, esc_menu = 0, esc_vis = 0;
++    if (safe_rd32(0x6FAB4F80u, game_ui) && game_ui != 0 &&
++        safe_rd32(game_ui + 0x228u, esc_menu) && esc_menu != 0 &&
++        safe_rd32(esc_menu + 0x108u, esc_vis) && esc_vis != 0) {
++      uint32_t esc_panel = 0, panel_vis = 0;
++      if (safe_rd32(esc_menu + 0x18u, esc_panel) && esc_panel != 0 &&
++          safe_rd32(esc_panel + 0x108u, panel_vis) && panel_vis != 0) {
++        menu_root = esc_panel;
++      } else {
++        menu_root = esc_menu;
++      }
++    }
++  }
++
++  // Face buttons, shoulders, L3. (D-Pad & Back/Right-click handled separately; RIGHT_STICK / b15 ignored!)
+   struct BtnMap {
+     SDL_GamepadButton gb;
+     int kind;  // 0 = mouse, 1 = key
+     int code;
+   };
+-  const Uint8 south_mouse = swap_ab ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+-  const Uint8 east_mouse = swap_ab ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
++  const SDL_GamepadButton confirm_gb = swap_ab ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
++  const SDL_GamepadButton back_gb = swap_ab ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+   const BtnMap maps[] = {
+-      {SDL_GAMEPAD_BUTTON_SOUTH, 0, south_mouse},
+-      {SDL_GAMEPAD_BUTTON_EAST, 0, east_mouse},
++      {confirm_gb, 0, SDL_BUTTON_LEFT},
+       {SDL_GAMEPAD_BUTTON_NORTH, 1, SDL_SCANCODE_RETURN},
+       {SDL_GAMEPAD_BUTTON_WEST, 1, SDL_SCANCODE_ESCAPE},
+       {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1, SDL_SCANCODE_LSHIFT},
+       {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1, SDL_SCANCODE_LCTRL},
+-      {SDL_GAMEPAD_BUTTON_DPAD_UP, 1, SDL_SCANCODE_UP},
+-      {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 1, SDL_SCANCODE_DOWN},
+-      {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 1, SDL_SCANCODE_LEFT},
+-      {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 1, SDL_SCANCODE_RIGHT},
+       {SDL_GAMEPAD_BUTTON_LEFT_STICK, 1, SDL_SCANCODE_F1},
+   };
+   for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) {
+@@ -1492,6 +1602,341 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
++  // Context-aware Back / Right-click button (respects OS swap_ab):
++  //   - In Glue menus or F10 pause menu: sends Escape (Back/Cancel).
++  //   - In gameplay: sends Right Click (RTS move/attack).
++  bool back_btn_down = SDL_GetGamepadButton(gp, back_gb);
++  if (back_btn_down != prev_back_down) {
++    if (back_btn_down) {
++      prev_back_was_key = (menu_root != 0);
++      if (prev_back_was_key) post_key(SDL_SCANCODE_ESCAPE, true);
++      else post_btn(SDL_BUTTON_RIGHT, true);
++    } else {
++      if (prev_back_was_key) post_key(SDL_SCANCODE_ESCAPE, false);
++      else post_btn(SDL_BUTTON_RIGHT, false);
++    }
++    prev_back_down = back_btn_down;
++  }
++
++  // D-Pad: snap cursor between visible enabled buttons in WC3 1.26a Glue menus
++  // or the in-game F10 pause menu (EscMenuMainPanel). Outside those menus, keep
++  // forwarding D-Pad as arrow keys so gameplay controls stay untouched.
++
++  const SDL_GamepadButton dpad_gb[4] = {
++      SDL_GAMEPAD_BUTTON_DPAD_UP,
++      SDL_GAMEPAD_BUTTON_DPAD_DOWN,
++      SDL_GAMEPAD_BUTTON_DPAD_LEFT,
++      SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
++  };
++  const SDL_Scancode dpad_sc[4] = {
++      SDL_SCANCODE_UP,
++      SDL_SCANCODE_DOWN,
++      SDL_SCANCODE_LEFT,
++      SDL_SCANCODE_RIGHT,
++  };
++  bool dpad_down[4];
++  for (int i = 0; i < 4; i++) dpad_down[i] = SDL_GetGamepadButton(gp, dpad_gb[i]);
++
++  const bool want_auto_snap = (!did_initial_auto_snap && in_glue_menu && glue_screen_id == 0x02u);
++
++  if (menu_root != 0) {
++    // Release any previously held arrow keys when entering a menu.
++    for (int i = 0; i < 4; i++) {
++      if (prev_dpad_key[i]) {
++        prev_dpad_key[i] = false;
++        post_key(dpad_sc[i], false);
++      }
++    }
++
++    int active_dir = -1;
++    if (held_dpad_dir >= 0 && dpad_down[held_dpad_dir]) {
++      active_dir = held_dpad_dir;
++    } else {
++      for (int i = 0; i < 4; i++) {
++        if (dpad_down[i]) {
++          active_dir = i;
++          break;
++        }
++      }
++    }
++
++    bool do_step = false;
++    if (active_dir < 0) {
++      held_dpad_dir = -1;
++      dpad_repeat_ns = 0;
++    } else if (active_dir != held_dpad_dir) {
++      held_dpad_dir = active_dir;
++      dpad_repeat_ns = now + 350000000ULL;  // 350 ms initial hold delay
++      do_step = true;
++    } else if (now >= dpad_repeat_ns) {
++      dpad_repeat_ns = now + 150000000ULL;  // 150 ms repeat interval
++      do_step = true;
++    }
++
++    if (do_step || want_auto_snap) {
++      struct MenuBtn {
++        uint32_t va;
++        float x0, y0, x1, y1;
++        float cx, cy;
++      };
++      // Map WC3 4:3 UI space [0..0.8] x [0..0.6] (bottom-left origin) into guest pixels.
++      float ui_h = float(guest_h);
++      float ui_w = ui_h * (4.0f / 3.0f);
++      if (ui_w > float(guest_w)) {
++        ui_w = float(guest_w);
++        ui_h = ui_w * 0.75f;
++      }
++      const float ui_ox = (float(guest_w) - ui_w) * 0.5f;
++      const float ui_oy = (float(guest_h) - ui_h) * 0.5f;
++
++      std::vector<MenuBtn> btns;
++      std::set<uint32_t> visited;
++
++      auto is_frame_shown = [&](uint32_t va) -> bool {
++        // Verified from game.dll CFrame::Show (0x6F5FE690) / Hide (0x6F5FE6F0):
++        // +0xB0 bit 0 = hidden_self, bit 1 = hidden_by_parent; visible iff (flags & 3) == 0.
++        uint32_t vis = 0, hf = 0;
++        if (!safe_rd32(va + 0x108u, vis) || vis != 1u) return false;
++        if (!safe_rd32(va + 0xB0u, hf) || (hf & 3u) != 0u) return false;
++        return true;
++      };
++
++      auto try_add_button = [&](uint32_t va) {
++        uint32_t vt = 0, fl = 0, lk = 0;
++        if (!safe_rd32(va, vt)) return;
++        if (!is_frame_shown(va)) return;
++        if (!safe_rd32(va + 0x1D4u, fl) || !safe_rd32(va + 0x1D8u, lk)) return;
++        if (((fl | lk) & 1u) == 0) return;
++        // CCampaignListBoxItem::SetData (0x6F557ED0) hides spacer/locked slots (type == 6)
++        // by calling Hide() on its child widgets (+0x1F8/+0x1FC/+0x200) while leaving the
++        // item frame itself visible. Skip any item whose icon child (+0x1F8) is hidden.
++        if (vt == 0x6F95D4FCu) {
++          uint32_t child = 0, chf = 0;
++          if (!safe_rd32(va + 0x1F8u, child) || child < 0x100000u || (child & 3u) != 0) return;
++          if (!safe_rd32(child + 0xB0u, chf) || (chf & 3u) != 0u) return;
++        }
++        // Verified live on R36H: buttons that were never drawn/shown (e.g. hidden
++        // MainMenu edition buttons at +0x240/+0x244) have zero render bounds at
++        // +0x134/+0x138, whereas visible buttons carry the viewport (0.6, 0.8).
++        float vh = 0, vw = 0;
++        if (!safe_rdf32(va + 0x134u, vh) || !safe_rdf32(va + 0x138u, vw)) return;
++        if (vh <= 0.0f || vw <= 0.0f) return;
++        float b = 0, l = 0, t = 0, r = 0;
++        if (!safe_rdf32(va + 0xF8u, b) || !safe_rdf32(va + 0xFCu, l) ||
++            !safe_rdf32(va + 0x100u, t) || !safe_rdf32(va + 0x104u, r)) {
++          return;
++        }
++        const float w = r - l;
++        const float h = t - b;
++        if (l < -0.01f || r > 0.81f || b < -0.01f || t > 0.61f) return;
++        if (w <= 0.005f || h <= 0.005f || w >= 0.78f || h >= 0.58f) return;
++        MenuBtn mb;
++        mb.va = va;
++        mb.x0 = ui_ox + (l / 0.8f) * ui_w;
++        mb.x1 = ui_ox + (r / 0.8f) * ui_w;
++        mb.y0 = ui_oy + (1.0f - (t / 0.6f)) * ui_h;
++        mb.y1 = ui_oy + (1.0f - (b / 0.6f)) * ui_h;
++        mb.cx = (mb.x0 + mb.x1) * 0.5f;
++        mb.cy = (mb.y0 + mb.y1) * 0.5f;
++        for (const auto& existing : btns) {
++          if (std::fabs(existing.cx - mb.cx) < 2.0f &&
++              std::fabs(existing.cy - mb.cy) < 2.0f) {
++            return;
++          }
++        }
++        btns.push_back(mb);
++      };
++
++      auto scan_listbox = [&](uint32_t lb) {
++        uint32_t count = 0, data_count = 0, arr = 0;
++        if (!is_frame_shown(lb)) return;
++        if (!safe_rd32(lb + 0x224u, count) || count == 0 || count > 64u) return;
++        if (!safe_rd32(lb + 0x1F0u, data_count) || data_count == 0) return;
++        if (!safe_rd32(lb + 0x228u, arr) || arr < 0x100000u || (arr & 3u) != 0) return;
++        float lb_b = 0.0f, lb_t = 0.6f;
++        bool has_bounds = safe_rdf32(lb + 0xF8u, lb_b) && safe_rdf32(lb + 0x100u, lb_t) &&
++                          (lb_t > lb_b);
++        uint32_t n = std::min(count, data_count);
++        for (uint32_t i = 0; i < n; i++) {
++          uint32_t item = 0, ivt = 0;
++          if (!safe_rd32(arr + i * 4u, item) || item < 0x100000u || (item & 3u) != 0) continue;
++          if (!safe_rd32(item, ivt) || !is_button_vtable(ivt)) continue;
++          if (has_bounds) {
++            float ib = 0, it = 0;
++            if (safe_rdf32(item + 0xF8u, ib) && safe_rdf32(item + 0x100u, it)) {
++              float icy = (ib + it) * 0.5f;
++              if (icy < lb_b - 0.005f || icy > lb_t + 0.005f) continue;
++            }
++          }
++          if (visited.insert(item).second) try_add_button(item);
++        }
++      };
++
++      // Recursively inspect frame member pointers (and nested panels up to depth 3).
++      auto scan_frame = [&](auto&& self, uint32_t frame, int depth) -> void {
++        if (depth > 3 || visited.size() >= 256 || frame < 0x10000u || (frame & 3u) != 0) return;
++        if (!visited.insert(frame).second) return;
++        uint32_t vt = 0;
++        if (!safe_rd32(frame, vt)) return;
++        if (is_button_vtable(vt)) {
++          try_add_button(frame);
++          return;
++        }
++        if (is_listbox_vtable(vt)) {
++          scan_listbox(frame);
++          return;
++        }
++        // Only recurse into plausible game.dll CFrame-derived objects.
++        if (depth > 0 && (vt < 0x6F86D000u || vt >= 0x6FA4F000u)) return;
++        for (uint32_t off = 0x18u; off <= 0x480u; off += 4u) {
++          uint32_t p = 0;
++          if (!safe_rd32(frame + off, p)) continue;
++          if (p < 0x100000u || (p & 3u) != 0 || p == frame || p == glue_mgr) continue;
++          if (p >= 0x6F000000u && p < 0x70000000u) continue;
++          uint32_t pvt = 0;
++          if (!safe_rd32(p, pvt)) continue;
++          if (pvt == 0x6F965FFCu) continue;  // CGlueMgr back-pointer
++          if (is_button_vtable(pvt)) {
++            if (visited.insert(p).second) try_add_button(p);
++          } else if (is_listbox_vtable(pvt)) {
++            if (visited.insert(p).second) scan_listbox(p);
++          } else if (depth < 2 && pvt >= 0x6F930000u && pvt < 0x6F980000u) {
++            // Possible child container panel (e.g. EscMenu/Glue sub-panel).
++            if (is_frame_shown(p)) {
++              self(self, p, depth + 1);
++            }
++          }
++        }
++      };
++
++      scan_frame(scan_frame, menu_root, 0);
++
++      if (snap_debug) {
++        std::fprintf(stderr, "menu-snap: screen=0x%X glue=%d root=0x%08X btns=%zu dir=%d\n",
++                     glue_screen_id, in_glue_menu ? 1 : 0, menu_root, btns.size(), active_dir);
++        for (size_t i = 0; i < btns.size(); i++) {
++          std::fprintf(stderr, "  [%zu] 0x%08X center=(%.1f,%.1f) rect=(%.1f,%.1f)-(%.1f,%.1f)\n",
++                       i, btns[i].va, btns[i].cx, btns[i].cy,
++                       btns[i].x0, btns[i].y0, btns[i].x1, btns[i].y1);
++        }
++        std::fflush(stderr);
++      }
++
++      if (!btns.empty()) {
++        // Use the actual guest cursor position (g_mouse_x/y) as source of truth
++        // so SetCursorPos or fullscreen clamping can never cause snap drift.
++        const float real_x = float(g_mouse_x - win_ox);
++        const float real_y = float(g_mouse_y - win_oy);
++
++        int target_idx = -1;
++        if (want_auto_snap) {
++          // One-shot auto-snap only once on initial launch at Main Menu.
++          did_initial_auto_snap = true;
++          int best = 0;
++          for (size_t i = 1; i < btns.size(); i++) {
++            if (btns[i].y0 < btns[best].y0 - 6.0f ||
++                (std::fabs(btns[i].y0 - btns[best].y0) <= 6.0f &&
++                 btns[i].x0 < btns[best].x0)) {
++              best = int(i);
++            }
++          }
++          target_idx = best;
++        } else {
++          int cur_idx = -1;
++          for (size_t i = 0; i < btns.size(); i++) {
++            if (real_x >= btns[i].x0 - 2.0f && real_x <= btns[i].x1 + 2.0f &&
++                real_y >= btns[i].y0 - 2.0f && real_y <= btns[i].y1 + 2.0f) {
++              cur_idx = int(i);
++              break;
++            }
++          }
++
++          const float dx_dir[4] = {0.0f, 0.0f, -1.0f, 1.0f};
++          const float dy_dir[4] = {-1.0f, 1.0f, 0.0f, 0.0f};
++          const float ux = dx_dir[active_dir];
++          const float uy = dy_dir[active_dir];
++
++          if (cur_idx < 0) {
++            // Cursor not on any button: snap immediately to the nearest button.
++            float best_dist = 1e30f;
++            for (size_t i = 0; i < btns.size(); i++) {
++              float dx = btns[i].cx - real_x;
++              float dy = btns[i].cy - real_y;
++              float d2 = dx * dx + dy * dy;
++              if (d2 < best_dist) {
++                best_dist = d2;
++                target_idx = int(i);
++              }
++            }
++          } else {
++            // 2D spatial navigation from current button (NO wrap-around).
++            // Use edge-to-edge cross gap so overlapping columns/rows score cleanly,
++            // and a tiny tie-breaker on Up/Down so Single Player <-> Battle.net
++            // never jumps to the small Realm icon or skips a row.
++            const MenuBtn& cur = btns[cur_idx];
++            const bool vertical = (active_dir == 0 || active_dir == 1);
++            float best_score = 1e30f;
++            for (size_t i = 0; i < btns.size(); i++) {
++              if (int(i) == cur_idx) continue;
++              const MenuBtn& cand = btns[i];
++              float vx = cand.cx - cur.cx;
++              float vy = cand.cy - cur.cy;
++              float primary = vx * ux + vy * uy;
++              if (primary <= 2.0f) continue;
++              float cross_gap = 0.0f;
++              float score = 0.0f;
++              if (vertical) {
++                if (cand.x1 < cur.x0) cross_gap = cur.x0 - cand.x1;
++                else if (cand.x0 > cur.x1) cross_gap = cand.x0 - cur.x1;
++                if (cross_gap > primary * 1.5f + 16.0f) continue;
++                float ov = std::min(cur.x1, cand.x1) - std::max(cur.x0, cand.x0);
++                float cur_w = std::max(cur.x1 - cur.x0, 1.0f);
++                float cand_w = std::max(cand.x1 - cand.x0, 1.0f);
++                float ov_ratio = std::clamp(ov / cur_w, 0.0f, 1.0f);
++                score = primary + 2.5f * cross_gap - 1.0f * ov_ratio - 0.05f * cand_w;
++              } else {
++                if (cand.y1 < cur.y0) cross_gap = cur.y0 - cand.y1;
++                else if (cand.y0 > cur.y1) cross_gap = cand.y0 - cur.y1;
++                if (cross_gap > 6.0f && cross_gap > primary * 0.35f) continue;
++                score = primary + 2.5f * cross_gap;
++              }
++              if (score < best_score) {
++                best_score = score;
++                target_idx = int(i);
++              }
++            }
++          }
++        }
++
++        if (target_idx >= 0) {
++          const int tx = std::clamp(int(std::lround(btns[target_idx].cx)), 0, guest_w - 1);
++          const int ty = std::clamp(int(std::lround(btns[target_idx].cy)), 0, guest_h - 1);
++          g_mouse_x = win_ox + tx;
++          g_mouse_y = win_oy + ty;
++          cur_x = float(tx);
++          cur_y = float(ty);
++          g_pointer_inside = true;
++          Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(tx, ty));
++          if (snap_debug) {
++            std::fprintf(stderr, "menu-snap: (%.0f,%.0f) -> btn[%d] (%d,%d)\n",
++                         real_x, real_y, target_idx, tx, ty);
++            std::fflush(stderr);
++          }
++        }
++      }
++    }
++  } else {
++    // Outside Glue / F10 pause menus: normal arrow keys.
++    held_dpad_dir = -1;
++    dpad_repeat_ns = 0;
++    for (int i = 0; i < 4; i++) {
++      if (dpad_down[i] != prev_dpad_key[i]) {
++        prev_dpad_key[i] = dpad_down[i];
++        post_key(dpad_sc[i], dpad_down[i]);
++      }
++    }
++  }
++
+   // Triggers -> Attack-move (A) / Stop (S).
+   bool lt = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+   bool rt = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
+@@ -1648,6 +2093,17 @@ uint32_t RegisterWndClass(uint32_t wc) {
+   k.wnd_extra = Rd32(wc + 12);
+   k.background = Rd32(wc + 28);
+   k.name = ClassKey(Rd32(wc + 36));
++  if (k.name == "blizplay") {
++    // DirectShow (blizzard.ax) is not available, and game.dll's BlizPlay movie
++    // player dereferences NULL s_pGraph in WM_TIMER (0x6F52C3B0). Fail
++    // RegisterClassA so PlayMovie returns early, and mark s_movieDone (game.dll
++    // 0x6FACC6B4) = 1 so the caller's GetMessageA wait loop (0x6F52BAF0) exits
++    // cleanly into post-movie cleanup (0x6F52BB50) instead of stalling black.
++    WarnF("RegisterClassA(BlizPlay): skipping unsupported DirectShow movie\n");
++    Wr32(0x6FACC6B4u, 1u);
++    SetLastError(kErrorClassAlreadyExists);
++    return 0;
++  }
+   std::lock_guard<std::recursive_mutex> l(g_mu);
+   if (g_classes.count(k.name)) {
+     SetLastError(kErrorClassAlreadyExists);
