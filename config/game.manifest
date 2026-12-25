@@ -22,3 +22,6 @@ replace 6F533480  # hot CGxDeviceOpenGl::LoadModelViewNegZ render-only (src/repl
 replace 6F5336F0  # hot CGxDeviceOpenGl::LoadProjectionMatrix render-only (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 6F533A50  # hot Vec3*Mat3x4 transform (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 6F533BB0  # hot CPU skeletal skinning loop (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 6F4C85E0  # hot SLK/TXT/INI line splitter (src/replaced.cpp; 100% bit-exact integer)
+replace 6F5318F0  # hot CGxDeviceOpenGl texture pixel swizzle/4444 expand (src/replaced.cpp; 100% bit-exact NEON)
+replace 6F78AA10  # hot BLP1 palette+alpha texture unpacker (src/replaced.cpp; 100% bit-exact integer)

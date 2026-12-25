@@ -51,6 +51,10 @@ void f_6F533480_lifted(::recomp::Ctx& c);
 void f_6F5336F0_lifted(::recomp::Ctx& c);
 void f_6F533A50_lifted(::recomp::Ctx& c);
 void f_6F533BB0_lifted(::recomp::Ctx& c);
+void f_6F4C85E0_lifted(::recomp::Ctx& c);
+void f_6F5318F0_lifted(::recomp::Ctx& c);
+void f_6F78AA10_lifted(::recomp::Ctx& c);
+void f_6F6EB5B2(::recomp::Ctx& c);
 void f_78183BB0_lifted(::recomp::Ctx& c);
 void f_78183D00_lifted(::recomp::Ctx& c);
 void f_78183E50_lifted(::recomp::Ctx& c);
@@ -2034,6 +2038,284 @@ void f_26F01DD0(::recomp::Ctx& c) {  // ASI_stream_process(stream, buffer, buffe
 #else
   LIFT_MUSTTAIL return f_26F01DD0_lifted(c);
 #endif
+}
+
+// ---- Phase 8B: 100% bit-exact pure-integer / NEON replacements (Online-safe) ----
+
+// f_6F4C85E0: SLK/TXT/INI line splitter (__thiscall, ret).
+// ecx = parser (+0x04 cur_ptr, +0x08 line_start); returns eax = 1.
+void f_6F4C85E0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t parser = c.ecx;
+  uint32_t p = Rd<uint32_t>(B, parser + 4u);
+  if (VerifyReplacedEnabled()) {
+    static int verified = 0;
+    if (verified < 64) {
+      // Snapshot bytes up to 1024 bytes around p for bit-exact shadow verification.
+      const uint32_t snap_len = 512u;
+      std::vector<uint8_t> saved(snap_len);
+      std::memcpy(saved.data(), B + p, snap_len);
+      uint32_t saved_cur = p;
+      uint32_t saved_start = Rd<uint32_t>(B, parser + 8u);
+      ::recomp::Ctx ref = c;
+      f_6F4C85E0_lifted(ref);
+      uint32_t ref_cur = Rd<uint32_t>(B, parser + 4u);
+      uint32_t ref_start = Rd<uint32_t>(B, parser + 8u);
+      std::vector<uint8_t> ref_buf(snap_len);
+      std::memcpy(ref_buf.data(), B + p, snap_len);
+
+      // Restore and run native path.
+      std::memcpy(B + p, saved.data(), snap_len);
+      Wr<uint32_t>(B, parser + 4u, saved_cur);
+      Wr<uint32_t>(B, parser + 8u, saved_start);
+      Wr<uint32_t>(B, parser + 8u, p);
+      uint32_t q = p;
+      while (true) {
+        uint8_t ch = B[q];
+        if (ch == 0u || ch == 0x0Du || ch == 0x0Au) break;
+        q++;
+      }
+      if (B[q] != 0u) {
+        B[q] = 0u;
+        q++;
+      }
+      if (B[q] == 0x0Du) q++;
+      if (B[q] == 0x0Au) q++;
+      Wr<uint32_t>(B, parser + 4u, q);
+      if (q != ref_cur || p != ref_start || std::memcmp(B + p, ref_buf.data(), snap_len) != 0) {
+        std::fprintf(stderr, "verify: f_6F4C85E0 MISMATCH cur=%08X/%08X start=%08X/%08X\n",
+                     q, ref_cur, p, ref_start);
+      } else if (++verified == 64) {
+        std::fprintf(stderr, "verify: f_6F4C85E0 64/64 PASS (0 diff)\n");
+      }
+      c.eax = 1u;
+      c.esp += 4u;
+      return;
+    }
+  }
+
+  Wr<uint32_t>(B, parser + 8u, p);
+  uint8_t* ptr = B + p;
+#if defined(__aarch64__)
+  const uint8x16_t v0 = vdupq_n_u8(0x00u);
+  const uint8x16_t vcr = vdupq_n_u8(0x0Du);
+  const uint8x16_t vlf = vdupq_n_u8(0x0Au);
+  for (;;) {
+    // Guard page boundary so 16-byte load never crosses into an unmapped page.
+    if ((reinterpret_cast<uintptr_t>(ptr) & 0xFFFu) <= 0xFF0u) {
+      uint8x16_t v = vld1q_u8(ptr);
+      uint8x16_t m = vorrq_u8(vorrq_u8(vceqq_u8(v, v0), vceqq_u8(v, vcr)), vceqq_u8(v, vlf));
+      if (vmaxvq_u8(m) == 0) {
+        ptr += 16;
+        continue;
+      }
+    }
+    uint8_t ch = *ptr;
+    if (ch == 0u || ch == 0x0Du || ch == 0x0Au) break;
+    ptr++;
+  }
+#else
+  while (true) {
+    uint8_t ch = *ptr;
+    if (ch == 0u || ch == 0x0Du || ch == 0x0Au) break;
+    ptr++;
+  }
+#endif
+  if (*ptr != 0u) {
+    *ptr++ = 0u;
+  }
+  if (*ptr == 0x0Du) ptr++;
+  if (*ptr == 0x0Au) ptr++;
+  Wr<uint32_t>(B, parser + 4u, uint32_t(ptr - B));
+  c.eax = 1u;
+  c.esp += 4u;
+}
+
+// f_6F5318F0: CGxDeviceOpenGl texture pixel swizzle / 4444->8888 expand (ret 0x0C).
+// eax = src, ecx = src_pitch_bytes, edx = height,
+// [esp+4] = mode (0: RGBA<->BGRA swap; !=0: 16-bit 4444 expand),
+// [esp+8] = width, [esp+12] = dst.
+static void SwizzleTextureNative(const uint8_t* src, uint32_t pitch, uint32_t height,
+                                 uint32_t mode, uint32_t width, uint8_t* dst) {
+  if (!height) return;
+  if (mode == 0u) {
+    const uint32_t row_step = pitch & ~3u;
+    for (uint32_t y = 0; y < height; y++) {
+      const uint8_t* s = src + size_t(y) * row_step;
+      uint8_t* d = dst + size_t(y) * size_t(width) * 4u;
+      uint32_t x = 0;
+#if defined(__aarch64__)
+      for (; x + 16u <= width; x += 16u, s += 64, d += 64) {
+        uint8x16x4_t v = vld4q_u8(s);
+        uint8x16x4_t r;
+        r.val[0] = v.val[2];
+        r.val[1] = v.val[1];
+        r.val[2] = v.val[0];
+        r.val[3] = v.val[3];
+        vst4q_u8(d, r);
+      }
+#endif
+      for (; x < width; x++, s += 4, d += 4) {
+        d[0] = s[2];
+        d[1] = s[1];
+        d[2] = s[0];
+        d[3] = s[3];
+      }
+    }
+  } else {
+    const uint32_t row_step = pitch & ~1u;
+    for (uint32_t y = 0; y < height; y++) {
+      const uint8_t* s = src + size_t(y) * row_step;
+      uint8_t* d = dst + size_t(y) * size_t(width) * 4u;
+      uint32_t x = 0;
+#if defined(__aarch64__)
+      const uint8x8_t mhi = vdup_n_u8(0xF0u);
+      for (; x + 8u <= width; x += 8u, s += 16, d += 32) {
+        uint8x8x2_t b = vld2_u8(s);  // b.val[0]=lo byte, b.val[1]=hi byte
+        uint8x8x4_t out;
+        out.val[0] = vshl_n_u8(b.val[1], 4);       // (w16 >> 4) & 0xF0
+        out.val[1] = vand_u8(b.val[0], mhi);       // w16 & 0xF0
+        out.val[2] = vshl_n_u8(b.val[0], 4);       // (w16 << 4) & 0xF0
+        out.val[3] = vand_u8(b.val[1], mhi);       // (w16 >> 8) & 0xF0
+        vst4_u8(d, out);
+      }
+#endif
+      for (; x < width; x++, s += 2, d += 4) {
+        const uint8_t lo = s[0];
+        const uint8_t hi = s[1];
+        d[0] = uint8_t(hi << 4);
+        d[1] = uint8_t(lo & 0xF0u);
+        d[2] = uint8_t(lo << 4);
+        d[3] = uint8_t(hi & 0xF0u);
+      }
+    }
+  }
+}
+
+void f_6F5318F0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t src_va = c.eax;
+  const uint32_t pitch = c.ecx;
+  const uint32_t height = c.edx;
+  const uint32_t mode = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t width = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t dst_va = Rd<uint32_t>(B, c.esp + 12u);
+
+  if (VerifyReplacedEnabled()) {
+    static int verified_m0 = 0, verified_m1 = 0;
+    int& cnt = (mode == 0u) ? verified_m0 : verified_m1;
+    if (cnt < 32 && height > 0u && width > 0u) {
+      const size_t nbytes = size_t(width) * size_t(height) * 4u;
+      std::vector<uint8_t> ref_out(nbytes);
+      ::recomp::Ctx ref = c;
+      f_6F5318F0_lifted(ref);
+      std::memcpy(ref_out.data(), B + dst_va, nbytes);
+      std::memset(B + dst_va, 0xCC, nbytes);
+      SwizzleTextureNative(B + src_va, pitch, height, mode, width, B + dst_va);
+      if (std::memcmp(B + dst_va, ref_out.data(), nbytes) != 0) {
+        std::fprintf(stderr, "verify: f_6F5318F0 MISMATCH mode=%u %ux%u pitch=%u\n",
+                     mode, width, height, pitch);
+      } else if (++cnt == 32) {
+        std::fprintf(stderr, "verify: f_6F5318F0 mode=%u 32/32 PASS (0 diff)\n", mode);
+      }
+      c.esp += 16u;
+      return;
+    }
+  }
+
+  SwizzleTextureNative(B + src_va, pitch, height, mode, width, B + dst_va);
+  c.esp += 16u;
+}
+
+// f_6F78AA10: BLP1 paletted texture + alpha unpacker (__thiscall, ret 0x10).
+// ecx = this (+0x14 width, +0x18 height, +0xA4 palette[256]),
+// [esp+4] = mip, [esp+8] = out_buf_ptr_va, [esp+12] = src_va, [esp+16] = out_row_bytes_va.
+static void UnpackBlpPaletteNative(const uint32_t* pal, const uint8_t* idx, const uint8_t* alpha,
+                                   uint32_t* dst, uint32_t npix) {
+  uint32_t i = 0;
+  for (; i + 4u <= npix; i += 4u) {
+    uint32_t p0 = (pal[idx[i + 0]] & 0x00FFFFFFu) | (uint32_t(alpha[i + 0]) << 24);
+    uint32_t p1 = (pal[idx[i + 1]] & 0x00FFFFFFu) | (uint32_t(alpha[i + 1]) << 24);
+    uint32_t p2 = (pal[idx[i + 2]] & 0x00FFFFFFu) | (uint32_t(alpha[i + 2]) << 24);
+    uint32_t p3 = (pal[idx[i + 3]] & 0x00FFFFFFu) | (uint32_t(alpha[i + 3]) << 24);
+    dst[i + 0] = p0;
+    dst[i + 1] = p1;
+    dst[i + 2] = p2;
+    dst[i + 3] = p3;
+  }
+  for (; i < npix; i++) {
+    dst[i] = (pal[idx[i]] & 0x00FFFFFFu) | (uint32_t(alpha[i]) << 24);
+  }
+}
+
+void f_6F78AA10(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const uint32_t mip = Rd<uint32_t>(B, c.esp + 4u) & 31u;
+  const uint32_t out_ptr_va = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t src_va = Rd<uint32_t>(B, c.esp + 12u);
+  const uint32_t row_bytes_va = Rd<uint32_t>(B, c.esp + 16u);
+
+  uint32_t w = Rd<uint32_t>(B, self + 0x14u) >> mip;
+  if (w < 1u) w = 1u;
+  uint32_t h = Rd<uint32_t>(B, self + 0x18u) >> mip;
+  if (h < 1u) h = 1u;
+  const uint32_t npix = w * h;
+  Wr<uint32_t>(B, row_bytes_va, w * 4u);
+
+  uint32_t dst_va = Rd<uint32_t>(B, out_ptr_va);
+  if (dst_va == 0u) {
+    // Allocate via Storm SMemAlloc thunk (0x6F6EB5B2, __stdcall 4 args).
+    const uint32_t saved_esp = c.esp;
+    const uint32_t saved_ebx = c.ebx;
+    const uint32_t saved_ebp = c.ebp;
+    const uint32_t saved_esi = c.esi;
+    const uint32_t saved_edi = c.edi;
+    c.esp -= 20u;
+    Wr<uint32_t>(B, c.esp + 0u, 0x6F78AA66u);
+    Wr<uint32_t>(B, c.esp + 4u, npix * 4u);
+    Wr<uint32_t>(B, c.esp + 8u, 0x6F9831B0u);
+    Wr<uint32_t>(B, c.esp + 12u, 0x131u);
+    Wr<uint32_t>(B, c.esp + 16u, 0u);
+    f_6F6EB5B2(c);
+    dst_va = c.eax;
+    c.esp = saved_esp;
+    c.ebx = saved_ebx;
+    c.ebp = saved_ebp;
+    c.esi = saved_esi;
+    c.edi = saved_edi;
+    Wr<uint32_t>(B, out_ptr_va, dst_va);
+  }
+
+  const auto* pal = reinterpret_cast<const uint32_t*>(B + self + 0xA4u);
+  const uint8_t* idx = B + src_va;
+  const uint8_t* alpha = idx + npix;
+  auto* dst = reinterpret_cast<uint32_t*>(B + dst_va);
+
+  if (VerifyReplacedEnabled()) {
+    static int verified = 0;
+    if (verified < 32 && npix > 0u) {
+      std::vector<uint32_t> native_out(npix);
+      UnpackBlpPaletteNative(pal, idx, alpha, native_out.data(), npix);
+      // Run lifted with already-allocated *out_ptr_va so it skips alloc and writes directly.
+      ::recomp::Ctx ref = c;
+      f_6F78AA10_lifted(ref);
+      if (std::memcmp(dst, native_out.data(), size_t(npix) * 4u) != 0) {
+        std::fprintf(stderr, "verify: f_6F78AA10 MISMATCH mip=%u %ux%u\n", mip, w, h);
+      } else if (++verified == 32) {
+        std::fprintf(stderr, "verify: f_6F78AA10 32/32 PASS (0 diff)\n");
+      }
+      c.eax = 1u;
+      c.esp += 20u;
+      return;
+    }
+  }
+
+  if (npix > 0u) {
+    UnpackBlpPaletteNative(pal, idx, alpha, dst, npix);
+  }
+  c.eax = 1u;
+  c.esp += 20u;
 }
 
 }  // namespace recomp::gen

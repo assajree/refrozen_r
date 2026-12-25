@@ -1,0 +1,720 @@
+From 7f8856141b7dde5d9bb191e659d4a127198b78ce Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:14:46 +0700
+Subject: [PATCH] perf(r36h): fast Dispatch/CallThunk, RawPodBuf DrawElements,
+ and NEON ToArgb/PackPixels
+
+---
+ src/runtime/dispatch.cpp        |  69 +++++++++----
+ src/runtime/gfx/gles_device.cpp |  70 ++++++++++++-
+ src/runtime/gl/context.cpp      | 170 ++++++++++++++++++++++++++------
+ src/runtime/gl/context.h        |  44 ++++++++-
+ src/runtime/hle/hle.cpp         |  88 +++++++++++------
+ src/runtime/stall.h             |  19 ++--
+ 6 files changed, 365 insertions(+), 95 deletions(-)
+
+diff --git a/src/runtime/dispatch.cpp b/src/runtime/dispatch.cpp
+index 00a4af8..5d0d1c6 100644
+--- a/src/runtime/dispatch.cpp
++++ b/src/runtime/dispatch.cpp
+@@ -40,8 +40,14 @@ struct CodeRange {
+   uint32_t lo = 0, size = 0;
+   std::vector<GuestFn> table;  // by va - lo
+ };
++struct FastRange {
++  uint32_t lo = 0;
++  uint32_t size = 0;
++  const GuestFn* table = nullptr;
++};
+ CodeRange g_exe;
+ std::vector<CodeRange> g_dlls;
++FastRange g_primary;  // largest lifted module (.text) — game.dll (~98% of indirect calls)
+ const LiftedFn* g_lifted = nullptr;
+ uint32_t g_lifted_count = 0;
+ 
+@@ -374,6 +380,11 @@ void InitDispatch() {
+              "recomp_lift --module, at the same --base)",
+              m.name.c_str(), m.img.image_base, m.img.entry);
+   }
++  const CodeRange* best = &g_exe;
++  for (const CodeRange& d : g_dlls) {
++    if (d.size > best->size) best = &d;
++  }
++  g_primary = {best->lo, best->size, best->table.data()};
+ }
+ 
+ // "game.dll+0x52C3F8" for an address inside a mapped image, else the VA.
+@@ -391,29 +402,30 @@ static std::string Where(uint32_t va) {
+   return buf;
+ }
+ 
+-void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
+-  const CodeRange* r = &g_exe;
+-  if (target - r->lo >= r->size) {
+-    if (target - kThunkBase < kThunkRegionSize) {
+-      hle::CallThunk(c, target);
+-      return;
+-    }
+-    r = nullptr;
+-    for (const CodeRange& d : g_dlls)
+-      if (target - d.lo < d.size) r = &d;
+-    if (!r) {
+-      // Nothing there: Windows raises an access violation (execute), which
+-      // the guest's handlers (or the loader's frame) may take. Committed
+-      // memory outside the lifted code is data, which cannot be run.
+-      if (!g_proc->mem.IsCommitted(target)) {
+-        hle::RaiseExecuteViolation(c, target);
+-        FatalF("indirect branch from %s to %s: unhandled access violation (execute; "
+-               "nothing is mapped there)", Where(va).c_str(), Where(target).c_str());
++[[gnu::noinline, gnu::cold]] static void DispatchSlow(Ctx& c, uint32_t target, uint32_t va) {
++  const CodeRange* r = nullptr;
++  if (target - g_exe.lo < g_exe.size) {
++    r = &g_exe;
++  } else {
++    for (const CodeRange& d : g_dlls) {
++      if (target - d.lo < d.size) {
++        r = &d;
++        break;
+       }
+-      FatalF("indirect branch from %s to %s: not in any lifted module's code (data)",
+-             Where(va).c_str(), Where(target).c_str());
+     }
+   }
++  if (!r) {
++    // Nothing there: Windows raises an access violation (execute), which
++    // the guest's handlers (or the loader's frame) may take. Committed
++    // memory outside the lifted code is data, which cannot be run.
++    if (!g_proc->mem.IsCommitted(target)) {
++      hle::RaiseExecuteViolation(c, target);
++      FatalF("indirect branch from %s to %s: unhandled access violation (execute; "
++             "nothing is mapped there)", Where(va).c_str(), Where(target).c_str());
++    }
++    FatalF("indirect branch from %s to %s: not in any lifted module's code (data)",
++           Where(va).c_str(), Where(target).c_str());
++  }
+   if (GuestFn fn = r->table[target - r->lo]) {
+     fn(c);
+     return;
+@@ -432,6 +444,23 @@ void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
+          inside ? Where(inside).c_str() : "", target);
+ }
+ 
++void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
++  const uint32_t poff = target - g_primary.lo;
++  if (__builtin_expect(poff < g_primary.size, 1)) {
++    if (GuestFn fn = g_primary.table[poff]) {
++      fn(c);
++      return;
++    }
++    DispatchSlow(c, target, va);
++    return;
++  }
++  if (__builtin_expect(target - kThunkBase < kThunkRegionSize, 1)) {
++    hle::CallThunk(c, target);
++    return;
++  }
++  DispatchSlow(c, target, va);
++}
++
+ // The continuation runs in the owning function's catch handler, where a
+ // second throw would leave that function's try block: catch it here.
+ void Resume(Ctx& c, GuestResume r) {
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 8108283..9e70ff7 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -34,6 +34,10 @@
+ #include <sched.h>
+ #endif
+ 
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
++
+ #include "runtime/log.h"
+ 
+ namespace recomp::gfx {
+@@ -4153,19 +4157,77 @@ class GlesDevice final : public Device {
+         std::memcpy(buf.data() + off, px, bytes);
+       } else {
+         auto* out = reinterpret_cast<uint32_t*>(buf.data() + off);
+-        for (size_t i = 0; i < n; i++) out[i] = ArgbToRgba(px[i]);
++        size_t i = 0;
++#if defined(__aarch64__)
++        const auto* sb = reinterpret_cast<const uint8_t*>(px);
++        uint8_t* db = buf.data() + off;
++        for (; i + 16 <= n; i += 16, sb += 64, db += 64) {
++          uint8x16x4_t v = vld4q_u8(sb);
++          uint8x16x4_t r;
++          r.val[0] = v.val[2];
++          r.val[1] = v.val[1];
++          r.val[2] = v.val[0];
++          r.val[3] = v.val[3];
++          vst4q_u8(db, r);
++        }
++#endif
++        for (; i < n; i++) out[i] = ArgbToRgba(px[i]);
+       }
+       return bytes;
+     }
+     const uint32_t bytes = uint32_t(n * 2u);
+     buf.resize(off + bytes);
+     auto* out = reinterpret_cast<uint16_t*>(buf.data() + off);
++    size_t i = 0;
+     if (internal_fmt == GL_RGB565) {
+-      for (size_t i = 0; i < n; i++) out[i] = ArgbToRgb565(is_rgba ? RgbaToArgb(px[i]) : px[i]);
++#if defined(__aarch64__)
++      const auto* sb = reinterpret_cast<const uint8_t*>(px);
++      for (; i + 8 <= n; i += 8, sb += 32) {
++        uint8x8x4_t v = vld4_u8(sb);
++        uint8x8_t r8 = is_rgba ? v.val[0] : v.val[2];
++        uint8x8_t g8 = v.val[1];
++        uint8x8_t b8 = is_rgba ? v.val[2] : v.val[0];
++        uint16x8_t r5 = vshlq_n_u16(vmovl_u8(vshr_n_u8(r8, 3)), 11);
++        uint16x8_t g6 = vshlq_n_u16(vmovl_u8(vshr_n_u8(g8, 2)), 5);
++        uint16x8_t b5 = vmovl_u8(vshr_n_u8(b8, 3));
++        vst1q_u16(out + i, vorrq_u16(vorrq_u16(r5, g6), b5));
++      }
++#endif
++      for (; i < n; i++) out[i] = ArgbToRgb565(is_rgba ? RgbaToArgb(px[i]) : px[i]);
+     } else if (internal_fmt == GL_RGB5_A1) {
+-      for (size_t i = 0; i < n; i++) out[i] = ArgbToRgb5A1(is_rgba ? RgbaToArgb(px[i]) : px[i]);
++#if defined(__aarch64__)
++      const auto* sb = reinterpret_cast<const uint8_t*>(px);
++      for (; i + 8 <= n; i += 8, sb += 32) {
++        uint8x8x4_t v = vld4_u8(sb);
++        uint8x8_t r8 = is_rgba ? v.val[0] : v.val[2];
++        uint8x8_t g8 = v.val[1];
++        uint8x8_t b8 = is_rgba ? v.val[2] : v.val[0];
++        uint8x8_t a8 = v.val[3];
++        uint16x8_t r5 = vshlq_n_u16(vmovl_u8(vshr_n_u8(r8, 3)), 11);
++        uint16x8_t g5 = vshlq_n_u16(vmovl_u8(vshr_n_u8(g8, 3)), 6);
++        uint16x8_t b5 = vshlq_n_u16(vmovl_u8(vshr_n_u8(b8, 3)), 1);
++        uint16x8_t a1 = vmovl_u8(vshr_n_u8(a8, 7));
++        vst1q_u16(out + i, vorrq_u16(vorrq_u16(r5, g5), vorrq_u16(b5, a1)));
++      }
++#endif
++      for (; i < n; i++) out[i] = ArgbToRgb5A1(is_rgba ? RgbaToArgb(px[i]) : px[i]);
+     } else {
+-      for (size_t i = 0; i < n; i++) out[i] = ArgbToRgba4(is_rgba ? RgbaToArgb(px[i]) : px[i]);
++#if defined(__aarch64__)
++      const auto* sb = reinterpret_cast<const uint8_t*>(px);
++      for (; i + 8 <= n; i += 8, sb += 32) {
++        uint8x8x4_t v = vld4_u8(sb);
++        uint8x8_t r8 = is_rgba ? v.val[0] : v.val[2];
++        uint8x8_t g8 = v.val[1];
++        uint8x8_t b8 = is_rgba ? v.val[2] : v.val[0];
++        uint8x8_t a8 = v.val[3];
++        uint16x8_t r4 = vshlq_n_u16(vmovl_u8(vshr_n_u8(r8, 4)), 12);
++        uint16x8_t g4 = vshlq_n_u16(vmovl_u8(vshr_n_u8(g8, 4)), 8);
++        uint16x8_t b4 = vshlq_n_u16(vmovl_u8(vshr_n_u8(b8, 4)), 4);
++        uint16x8_t a4 = vmovl_u8(vshr_n_u8(a8, 4));
++        vst1q_u16(out + i, vorrq_u16(vorrq_u16(r4, g4), vorrq_u16(b4, a4)));
++      }
++#endif
++      for (; i < n; i++) out[i] = ArgbToRgba4(is_rgba ? RgbaToArgb(px[i]) : px[i]);
+     }
+     return bytes;
+   }
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index ba98106..5768b1e 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -35,6 +35,10 @@
+ #include <numeric>
+ #include <type_traits>
+ 
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
++
+ #include "runtime/log.h"
+ 
+ namespace recomp::gl {
+@@ -224,8 +228,8 @@ float ReadComponent(const uint8_t* p, Enum t, bool normalize) {
+ 
+ // Writes one attribute of each device vertex (`dstride` apart from `dst`)
+ // from source element vs[k] of an array: fn(element, out).
+-template <class Fn>
+-void Gather(const uint8_t* base, size_t stride, const std::vector<uint32_t>& vs,
++template <class Vec, class Fn>
++void Gather(const uint8_t* base, size_t stride, const Vec& vs,
+             uint8_t* dst, uint32_t dstride, Fn fn) {
+   for (uint32_t v : vs) {
+     fn(base + size_t(v) * stride, dst);
+@@ -257,7 +261,8 @@ size_t DeviceIndexCount(Enum mode, size_t n) {
+   return n;
+ }
+ 
+-void ExpandIndices(Enum mode, const std::vector<uint16_t>& seq, uint16_t* out) {
++template <class SeqVec>
++void ExpandIndices(Enum mode, const SeqVec& seq, uint16_t* out) {
+   if (mode == QUADS) {
+     const uint16_t* s = seq.data();
+     size_t n = seq.size();
+@@ -281,18 +286,15 @@ void ExpandIndices(Enum mode, const std::vector<uint16_t>& seq, uint16_t* out) {
+ // the vertices a draw uses are converted, however far apart they lie.
+ // remap holds epoch << 16 | position per element - lo. false: more than
+ // 65536 vertices.
+-template <class T>
++template <class T, class VertVec, class SeqVec>
+ bool Compact(const uint8_t* indices, size_t count, std::vector<uint32_t>& remap,
+-             uint32_t& epoch, std::vector<uint32_t>& verts, std::vector<uint16_t>& seq) {
++             uint32_t& epoch, VertVec& verts, SeqVec& seq) {
+   if constexpr (sizeof(T) == 2) {
+     // Fast path for tiny UI quads (count == 4, indices = {0,1,2,3}).
+     if (count == 4) {
+-      uint16_t i0, i1, i2, i3;
+-      std::memcpy(&i0, indices + 0, 2);
+-      std::memcpy(&i1, indices + 2, 2);
+-      std::memcpy(&i2, indices + 4, 2);
+-      std::memcpy(&i3, indices + 6, 2);
+-      if (i0 == 0 && i1 == 1 && i2 == 2 && i3 == 3) {
++      uint64_t raw;
++      std::memcpy(&raw, indices, 8);
++      if (raw == 0x0003000200010000ull) {
+         verts.resize(4);
+         verts[0] = 0; verts[1] = 1; verts[2] = 2; verts[3] = 3;
+         seq.resize(4);
+@@ -1524,10 +1526,35 @@ uint8_t Quantize(uint8_t c, int bits) {
+   return uint8_t((2 * v * 255 + max) / (2 * max));
+ }
+ 
++// Precomputed quantization LUTs (exact match to Quantize() for bits = 0,1,4,5).
++struct QuantLuts {
++  uint8_t id[256];
++  uint8_t b1[256];
++  uint8_t b4[256];
++  uint8_t b5[256];
++  QuantLuts() {
++    for (int i = 0; i < 256; i++) {
++      id[i] = uint8_t(i);
++      b1[i] = Quantize(uint8_t(i), 1);
++      b4[i] = Quantize(uint8_t(i), 4);
++      b5[i] = Quantize(uint8_t(i), 5);
++    }
++  }
++  const uint8_t* For(int bits) const {
++    if (bits == 0) return id;
++    if (bits == 4) return b4;
++    if (bits == 5) return b5;
++    if (bits == 1) return b1;
++    return nullptr;
++  }
++};
++const QuantLuts kQuantLuts{};
++
+ // Converts w x h pixels of `format` (GL_UNSIGNED_BYTE) into A8R8G8B8 as
+ // the internal format stores them; false if the format is not handled.
++template <class OutBuf>
+ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignment,
+-            const uint8_t* src, std::vector<uint8_t>* out) {
++            const uint8_t* src, OutBuf* out) {
+   int comps;
+   switch (format) {
+     case RGBA: case BGRA_EXT: comps = 4; break;
+@@ -1541,8 +1568,100 @@ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignm
+   stride = (stride + size_t(alignment) - 1) / size_t(alignment) * size_t(alignment);
+   BaseFormat base = BaseOf(internal);
+   bool intensity = internal == INTENSITY || internal == INTENSITY8;
++  bool lum = internal == 1 || internal == LUMINANCE || internal == LUMINANCE8 ||
++             internal == 2 || internal == LUMINANCE_ALPHA || internal == LUMINANCE8_ALPHA8;
+   const std::array<int, 4> bits = StoredBits(internal);
++  const bool no_quant = (bits[0] == 0 && bits[1] == 0 && bits[2] == 0 && bits[3] == 0);
+   out->resize(size_t(w) * size_t(h) * 4);
++
++  // NEON / bulk fast paths for the dominant WC3 color texture uploads (no quantization, RGB/RGBA).
++  if (no_quant && !intensity && base.has_color && !lum) {
++    const bool keep_a = base.has_alpha;
++    if (format == RGBA) {
++      for (int y = 0; y < h; y++) {
++        const uint8_t* s = src + size_t(y) * stride;
++        uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++        int x = 0;
++#if defined(__aarch64__)
++        const uint8x16_t v255 = vdupq_n_u8(255);
++        for (; x + 16 <= w; x += 16, s += 64, d += 64) {
++          uint8x16x4_t px = vld4q_u8(s);
++          uint8x16x4_t res;
++          res.val[0] = px.val[2];  // B
++          res.val[1] = px.val[1];  // G
++          res.val[2] = px.val[0];  // R
++          res.val[3] = keep_a ? px.val[3] : v255;
++          vst4q_u8(d, res);
++        }
++#endif
++        for (; x < w; x++, s += 4, d += 4) {
++          d[0] = s[2];
++          d[1] = s[1];
++          d[2] = s[0];
++          d[3] = keep_a ? s[3] : 255;
++        }
++      }
++      return true;
++    }
++    if (format == BGRA_EXT) {
++      for (int y = 0; y < h; y++) {
++        const uint8_t* s = src + size_t(y) * stride;
++        uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++        if (keep_a) {
++          std::memcpy(d, s, size_t(w) * 4);
++        } else {
++          int x = 0;
++#if defined(__aarch64__)
++          const uint32x4_t alpha_mask = vdupq_n_u32(0xFF000000u);
++          for (; x + 4 <= w; x += 4, s += 16, d += 16) {
++            uint32x4_t v = vld1q_u32(reinterpret_cast<const uint32_t*>(s));
++            vst1q_u32(reinterpret_cast<uint32_t*>(d), vorrq_u32(v, alpha_mask));
++          }
++#endif
++          for (; x < w; x++, s += 4, d += 4) {
++            d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
++          }
++        }
++      }
++      return true;
++    }
++    if (format == RGB || format == BGR_EXT) {
++      const bool swap_rb = (format == RGB);
++      for (int y = 0; y < h; y++) {
++        const uint8_t* s = src + size_t(y) * stride;
++        uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++        int x = 0;
++#if defined(__aarch64__)
++        const uint8x16_t v255 = vdupq_n_u8(255);
++        for (; x + 16 <= w; x += 16, s += 48, d += 64) {
++          uint8x16x3_t px = vld3q_u8(s);
++          uint8x16x4_t res;
++          res.val[0] = swap_rb ? px.val[2] : px.val[0];
++          res.val[1] = px.val[1];
++          res.val[2] = swap_rb ? px.val[0] : px.val[2];
++          res.val[3] = v255;
++          vst4q_u8(d, res);
++        }
++#endif
++        for (; x < w; x++, s += 3, d += 4) {
++          d[0] = swap_rb ? s[2] : s[0];
++          d[1] = s[1];
++          d[2] = swap_rb ? s[0] : s[2];
++          d[3] = 255;
++        }
++      }
++      return true;
++    }
++  }
++
++  // Fast LUT-backed general path (eliminates 8 integer divisions per pixel).
++  const uint8_t* lut_r = kQuantLuts.For(bits[0]);
++  const uint8_t* lut_g = kQuantLuts.For(bits[1]);
++  const uint8_t* lut_b = kQuantLuts.For(bits[2]);
++  const uint8_t* lut_a = kQuantLuts.For(bits[3]);
++  auto q = [](uint8_t v, const uint8_t* lut, int b) -> uint8_t {
++    return lut ? lut[v] : Quantize(v, b);
++  };
+   for (int y = 0; y < h; y++) {
+     const uint8_t* s = src + size_t(y) * stride;
+     uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
+@@ -1557,21 +1676,18 @@ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignm
+         case LUMINANCE: r = g = b = s[0]; a = 255; break;
+         default: r = g = b = 0; a = s[0]; break;  // ALPHA
+       }
+-      // What the internal (base) format keeps of it.
+       if (intensity) {
+         r = g = b = a = r;
+       } else if (!base.has_color) {
+-        r = g = b = 255;  // only alpha is stored; colour reads as 1
+-      } else if (internal == 1 || internal == LUMINANCE || internal == LUMINANCE8 ||
+-                 internal == 2 || internal == LUMINANCE_ALPHA ||
+-                 internal == LUMINANCE8_ALPHA8) {
++        r = g = b = 255;
++      } else if (lum) {
+         g = b = r;
+       }
+       if (!base.has_alpha) a = 255;
+-      d[0] = Quantize(b, bits[2]);
+-      d[1] = Quantize(g, bits[1]);
+-      d[2] = Quantize(r, bits[0]);
+-      d[3] = Quantize(a, bits[3]);
++      d[0] = q(b, lut_b, bits[2]);
++      d[1] = q(g, lut_g, bits[1]);
++      d[2] = q(r, lut_r, bits[0]);
++      d[3] = q(a, lut_a, bits[3]);
+     }
+   }
+   return true;
+@@ -1609,11 +1725,10 @@ void Context::TexImage2D(Enum target, int level, Enum internal, int w, int h, in
+   t->UpdateComplete();
+   tex_dirty_ = true;
+   if (!pixels) return;
+-  std::vector<uint8_t> argb;
+   if (!ToArgb(internal, format, w, h, unpack_row_length_, unpack_alignment_,
+-              static_cast<const uint8_t*>(pixels), &argb))
++              static_cast<const uint8_t*>(pixels), &tex_argb_scratch_))
+     return Unsupported("glTexImage2D format", format);
+-  dev_->UpdateTexture(t->id, level, {0, 0, w, h}, argb.data(), uint32_t(w) * 4);
++  dev_->UpdateTexture(t->id, level, {0, 0, w, h}, tex_argb_scratch_.data(), uint32_t(w) * 4);
+ }
+ 
+ void Context::TexSubImage2D(Enum target, int level, int x, int y, int w, int h,
+@@ -1625,11 +1740,10 @@ void Context::TexSubImage2D(Enum target, int level, int x, int y, int w, int h,
+     return Error(INVALID_OPERATION, "glTexSubImage2D");
+   // The internal format of the existing image decides what is kept.
+   Enum internal = t->internal;
+-  std::vector<uint8_t> argb;
+   if (!ToArgb(internal, format, w, h, unpack_row_length_, unpack_alignment_,
+-              static_cast<const uint8_t*>(pixels), &argb))
++              static_cast<const uint8_t*>(pixels), &tex_argb_scratch_))
+     return Unsupported("glTexSubImage2D format", format);
+-  dev_->UpdateTexture(t->id, level, {x, y, x + w, y + h}, argb.data(), uint32_t(w) * 4);
++  dev_->UpdateTexture(t->id, level, {x, y, x + w, y + h}, tex_argb_scratch_.data(), uint32_t(w) * 4);
+ }
+ 
+ void Context::CompressedTexImage2D(Enum target, int level, Enum internal, int w, int h,
+@@ -1959,7 +2073,7 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+   // texture coordinates ApplyTextures' stages read. Each attribute is
+   // written for all vertices at once, with its array's type and size
+   // resolved first.
+-  const std::vector<uint32_t>& vs = draw_verts_;
++  const RawPodBuf<uint32_t>& vs = draw_verts_;
+   auto on = [](const Array& a) { return a.enabled && a.ptr; };
+   auto stride_of = [](const Array& a) {
+     return size_t(a.stride ? a.stride : a.size * TypeSize(a.type));
+diff --git a/src/runtime/gl/context.h b/src/runtime/gl/context.h
+index d995015..ffe2497 100644
+--- a/src/runtime/gl/context.h
++++ b/src/runtime/gl/context.h
+@@ -15,9 +15,11 @@
+ #include <array>
+ #include <chrono>
+ #include <cstdint>
++#include <cstdlib>
+ #include <map>
+ #include <set>
+ #include <string>
++#include <type_traits>
+ #include <vector>
+ 
+ #include "runtime/gfx/device.h"
+@@ -347,9 +349,47 @@ class Context {
+   Enum begin_mode_ = POINTS;
+   std::vector<Vtx> immediate_;
+   Vtx current_{};
++  // Uninitialized POD buffer: avoids std::vector::_M_default_append memset(0)
++  // on hot per-draw vertex/index compaction and texture upload scratch buffers.
++  template <typename T>
++  struct RawPodBuf {
++    static_assert(std::is_trivially_copyable_v<T>);
++    T* ptr = nullptr;
++    size_t len = 0;
++    size_t cap = 0;
++    RawPodBuf() = default;
++    ~RawPodBuf() { std::free(ptr); }
++    RawPodBuf(const RawPodBuf&) = delete;
++    RawPodBuf& operator=(const RawPodBuf&) = delete;
++    bool empty() const { return len == 0; }
++    size_t size() const { return len; }
++    T* data() { return ptr; }
++    const T* data() const { return ptr; }
++    T& operator[](size_t i) { return ptr[i]; }
++    const T& operator[](size_t i) const { return ptr[i]; }
++    T* begin() { return ptr; }
++    T* end() { return ptr + len; }
++    const T* begin() const { return ptr; }
++    const T* end() const { return ptr + len; }
++    void reserve(size_t n) {
++      if (n <= cap) return;
++      size_t nc = cap ? cap : 64u;
++      while (nc < n) nc *= 2u;
++      T* np = static_cast<T*>(std::realloc(ptr, nc * sizeof(T)));
++      if (!np) std::abort();
++      ptr = np;
++      cap = nc;
++    }
++    void resize(size_t n) {
++      if (n > cap) reserve(n);
++      len = n;
++    }
++  };
++
+   // per-draw scratch, kept between draws
+-  std::vector<uint32_t> draw_verts_;
+-  std::vector<uint16_t> draw_seq_;
++  RawPodBuf<uint32_t> draw_verts_;
++  RawPodBuf<uint16_t> draw_seq_;
++  RawPodBuf<uint8_t> tex_argb_scratch_;
+   std::vector<uint32_t> remap_;  // DrawElements: epoch << 16 | device vertex
+   uint32_t remap_epoch_ = 0;
+ 
+diff --git a/src/runtime/hle/hle.cpp b/src/runtime/hle/hle.cpp
+index baa3952..f3f41d7 100644
+--- a/src/runtime/hle/hle.cpp
++++ b/src/runtime/hle/hle.cpp
+@@ -107,53 +107,77 @@ uint32_t ImportThunk(const std::string& dll, const std::string& name) {
+   return AddSlot(n, name);
+ }
+ 
++namespace {
++
++[[gnu::noinline, gnu::cold]] bool TraceMatches(const Slot* s) {
++  static const char* filter = Env("TRACE_FILTER");
++  return !filter || (s->dll + "!" + s->name).find(filter) != std::string::npos;
++}
++
++[[gnu::noinline, gnu::cold]] void TraceCallEntry(Ctx& c, const Slot* s, const Def& d) {
++  std::string args;
++  for (int i = 0; i < std::max(d.nargs, 0) && i < 8; i++) {
++    char buf[16];
++    std::snprintf(buf, sizeof buf, i ? ", %X" : "%X", Arg(c, i));
++    args += buf;
++  }
++  TraceF("[%04X] %s!%s(%s) from %08X\n", CurrentThread()->tid,
++         s->dll.c_str(), s->name.c_str(), args.c_str(), Rd32(c.esp));
++}
++
++[[gnu::noinline, gnu::cold]] uint32_t InvokeThunkSlow(Ctx& c, const Slot* s, const Def& d,
++                                                      uint32_t guest_ret) {
++  stall::ImportScope timing(s->name.c_str(), s->stall_cat, guest_ret);
++  static std::recursive_mutex graphics_mu;
++  std::unique_lock<std::recursive_mutex> gl;
++  if (s->graphics) {
++    stall::Scope lock(stall::kLock);
++    gl = std::unique_lock<std::recursive_mutex>(graphics_mu);
++  }
++  return d.fn(c);
++}
++
++[[gnu::noinline, gnu::cold]] [[noreturn]] void FatalBadThunk(Ctx& c, uint32_t thunk,
++                                                             const Slot* s) {
++  if (!s)
++    FatalF("call to unknown thunk %08X (return address %08X)", thunk, Rd32(c.esp));
++  FatalF("unimplemented import %s!%s called (return address %08X)",
++         s->dll.c_str(), s->name.c_str(), Rd32(c.esp));
++}
++
++}  // namespace
++
+ void CallThunk(Ctx& c, uint32_t thunk) {
+-  size_t idx = (thunk - kThunkBase) / kThunkStride;
++  const uint32_t delta = thunk - kThunkBase;
++  const size_t idx = delta / kThunkStride;
+   const Slot* s = nullptr;
+-  if ((thunk - kThunkBase) % kThunkStride == 0 && idx < kMaxSlots)
++  if (__builtin_expect((delta & (kThunkStride - 1u)) == 0 && idx < kMaxSlots, 1)) {
+     s = g_slot_table[idx].load(std::memory_order_acquire);
+-  if (!s)
+-    FatalF("call to unknown thunk %08X (return address %08X)", thunk,
+-           Rd32(c.esp));
+-  if (!s->def)
+-    FatalF("unimplemented import %s!%s called (return address %08X)",
+-           s->dll.c_str(), s->name.c_str(), Rd32(c.esp));
+-  const Def& d = *s->def;
+-  // <ID>_TRACE_FILTER=mss32 (substring of "dll!name") narrows the trace.
+-  static const char* filter = Env("TRACE_FILTER");
+-  const bool trace = g_trace && (!filter || (s->dll + "!" + s->name).find(filter) !=
+-                                                std::string::npos);
+-  if (trace) {
+-    std::string args;
+-    for (int i = 0; i < std::max(d.nargs, 0) && i < 8; i++) {
+-      char buf[16];
+-      std::snprintf(buf, sizeof buf, i ? ", %X" : "%X", Arg(c, i));
+-      args += buf;
+-    }
+-    TraceF("[%04X] %s!%s(%s) from %08X\n", CurrentThread()->tid,
+-           s->dll.c_str(), s->name.c_str(), args.c_str(), Rd32(c.esp));
+   }
++  if (__builtin_expect(!s || !s->def, 0)) {
++    FatalBadThunk(c, thunk, s);
++  }
++  const Def& d = *s->def;
++  const bool trace = __builtin_expect(g_trace, 0) && TraceMatches(s);
++  if (__builtin_expect(trace, 0)) TraceCallEntry(c, s, d);
++
+   // For hang dumps: which import this thread is inside (innermost).
+   const char* saved_name = t_wd_hle_name;
+   uint32_t saved_ret = t_wd_hle_ret;
++  const uint32_t cur_ret = Rd32(c.esp);
+   t_wd_hle_name = s->name.c_str();
+-  t_wd_hle_ret = Rd32(c.esp);
++  t_wd_hle_ret = cur_ret;
+   ++t_hle_depth;
+   uint32_t r;
+-  {
+-    stall::ImportScope timing(s->name.c_str(), s->stall_cat, t_wd_hle_ret);
+-    static std::recursive_mutex graphics_mu;
+-    std::unique_lock<std::recursive_mutex> gl;
+-    if (s->graphics) {
+-      stall::Scope lock(stall::kLock);
+-      gl = std::unique_lock<std::recursive_mutex>(graphics_mu);
+-    }
++  if (__builtin_expect(!stall::g_on && !s->graphics, 1)) {
+     r = d.fn(c);
++  } else {
++    r = InvokeThunkSlow(c, s, d, cur_ret);
+   }
+   --t_hle_depth;
+   t_wd_hle_name = saved_name;
+   t_wd_hle_ret = saved_ret;
+-  if (trace) TraceF("[%04X]   -> %X\n", CurrentThread()->tid, r);
++  if (__builtin_expect(trace, 0)) TraceF("[%04X]   -> %X\n", CurrentThread()->tid, r);
+   c.eax = r;
+   c.esp += 4 + (d.nargs > 0 ? 4 * uint32_t(d.nargs) : 0);
+ }
+diff --git a/src/runtime/stall.h b/src/runtime/stall.h
+index a8fe061..042312f 100644
+--- a/src/runtime/stall.h
++++ b/src/runtime/stall.h
+@@ -69,8 +69,9 @@ void FrameEndSlow();
+ // An import call (CallThunk), innermost.
+ struct ImportScope {
+   bool on;
+-  ImportScope(const char* name, Cat cat, uint32_t guest_ret) : on(g_on && t_main) {
+-    if (!on) return;
++  ImportScope(const char* name, Cat cat, uint32_t guest_ret)
++      : on(__builtin_expect(g_on, 0) && t_main) {
++    if (__builtin_expect(!on, 1)) return;
+     if (cat == kUntimed) {
+       CountImportSlow(name);
+       on = false;
+@@ -79,32 +80,32 @@ struct ImportScope {
+     EnterImportSlow(name, cat, guest_ret);
+   }
+   ~ImportScope() {
+-    if (on) LeaveImportSlow();
++    if (__builtin_expect(on, 0)) LeaveImportSlow();
+   }
+ };
+ 
+ // Guest code called from the host (CallGuest), or host work of category c.
+ struct Scope {
+   bool on;
+-  explicit Scope(Cat c) : on(g_on && t_main) {
+-    if (on) EnterSlow(c);
++  explicit Scope(Cat c) : on(__builtin_expect(g_on, 0) && t_main) {
++    if (__builtin_expect(on, 0)) EnterSlow(c);
+   }
+   ~Scope() {
+-    if (on) LeaveSlow();
++    if (__builtin_expect(on, 0)) LeaveSlow();
+   }
+ };
+ 
+ // Bytes moved by a file read or write on the main thread.
+ inline void FileBytes(uint64_t n) {
+-  if (g_on && t_main) FileBytesSlow(n);
++  if (__builtin_expect(g_on, 0) && t_main) FileBytesSlow(n);
+ }
+ // The guest pumped its message queue (PeekMessage/GetMessage).
+ inline void Pumped() {
+-  if (g_on && t_main) PumpedSlow();
++  if (__builtin_expect(g_on, 0) && t_main) PumpedSlow();
+ }
+ // A frame was presented (end of PresentFrame).
+ inline void FrameEnd() {
+-  if (g_on && t_main) FrameEndSlow();
++  if (__builtin_expect(g_on, 0) && t_main) FrameEndSlow();
+ }
+ 
+ }  // namespace recomp::stall
+-- 
+2.43.0
+
