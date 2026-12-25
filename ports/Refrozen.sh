@@ -40,6 +40,15 @@ if [ -r "$PLAYFE_CFG" ]; then
     fi
 fi
 
+# Read fps_osd preference from refrozen.cfg if REFROZEN_FPS_OSD is not already set.
+FPS_OSD="0"
+REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
+if [ -r "$REFROZEN_CFG" ]; then
+    if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
+        FPS_OSD="1"
+    fi
+fi
+
 export LD_LIBRARY_PATH="$PORT_DIR:/usr/lib/aarch64-linux-gnu"
 export LD_PRELOAD="$PORT_DIR/libmali_gbm_shim.so"
 export SDL_VIDEODRIVER="KMSDRM"
@@ -47,6 +56,7 @@ export SDL_AUDIODRIVER="alsa"
 export REFROZEN_GFX="gles"
 export REFROZEN_GLES_TEX16="1"
 export REFROZEN_FAST_FP="1"
+export REFROZEN_FPS_OSD="${REFROZEN_FPS_OSD:-$FPS_OSD}"
 export REFROZEN_RES_W="640"
 export REFROZEN_RES_H="480"
 export REFROZEN_RES_BPP="32"

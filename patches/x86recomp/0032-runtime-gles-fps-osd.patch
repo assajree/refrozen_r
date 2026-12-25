@@ -1,0 +1,324 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 0e46e0b..c318ccd 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -3,7 +3,10 @@
+ #include "runtime/gfx/device.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
++#include <cstdlib>
++#include <cstring>
+ #include <mutex>
+ 
+ namespace recomp::gfx {
+@@ -14,8 +17,39 @@ void (*g_work_end)() = nullptr;
+ namespace {
+ std::mutex g_present_mu;
+ Presentation g_present{};
++
++std::atomic<bool> g_fps_osd{false};
++std::once_flag g_fps_osd_once;
++
++void InitFpsOsdFromEnv() {
++  std::call_once(g_fps_osd_once, [] {
++    const char* e = std::getenv("REFROZEN_FPS_OSD");
++    if (!e || !*e) return;
++    bool on = (e[0] == '1') || (std::strcmp(e, "true") == 0) || (std::strcmp(e, "yes") == 0) ||
++              (std::strcmp(e, "TRUE") == 0) || (std::strcmp(e, "YES") == 0);
++    g_fps_osd.store(on, std::memory_order_relaxed);
++  });
++}
+ }  // namespace
+ 
++bool IsFpsOsdEnabled() {
++  InitFpsOsdFromEnv();
++  return g_fps_osd.load(std::memory_order_relaxed);
++}
++
++void SetFpsOsdEnabled(bool enabled) {
++  InitFpsOsdFromEnv();
++  g_fps_osd.store(enabled, std::memory_order_relaxed);
++}
++
++bool ToggleFpsOsd() {
++  InitFpsOsdFromEnv();
++  bool prev = g_fps_osd.load(std::memory_order_relaxed);
++  while (!g_fps_osd.compare_exchange_weak(prev, !prev, std::memory_order_relaxed)) {
++  }
++  return !prev;
++}
++
+ Rect FitRect(int src_w, int src_h, int dst_w, int dst_h) {
+   if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return {0, 0, dst_w, dst_h};
+   int64_t w = dst_w, h = dst_h;
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 5201c96..0424c79 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -289,6 +289,11 @@ struct Presentation {
+ void NotePresentation(const Presentation& p);
+ Presentation LastPresentation();
+ 
++// FPS / draw-call OSD overlay toggle (session-only; initialized from REFROZEN_FPS_OSD).
++bool IsFpsOsdEnabled();
++void SetFpsOsdEnabled(bool enabled);
++bool ToggleFpsOsd();
++
+ // Vertex size in bytes for a D3D7 FVF code.
+ uint32_t FvfStride(uint32_t fvf);
+ uint32_t PrimitiveCountFromVertices(uint32_t prim_type, uint32_t verts);
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index ffafa2f..a9e6e95 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -957,6 +957,58 @@ void main() {
+ }
+ )";
+ 
++static const char* kOsdFs = R"(#version 320 es
++precision mediump float;
++layout(binding = 0) uniform sampler2D u_tex;
++layout(location = 0) in vec2 v_uv;
++layout(location = 0) out vec4 o_color;
++void main() {
++  o_color = texture(u_tex, v_uv);
++}
++)";
++
++// Minimal 5x7 bitmap font (5 columns, MSB=top or LSB=top: bit 0=top row, bit 6=bottom row).
++// Each glyph stores 5 bytes (columns left to right).
++static const uint8_t* OsdGlyph5x7(char c) {
++  static const uint8_t kSpace[5] = {0x00, 0x00, 0x00, 0x00, 0x00};
++  static const uint8_t kDash[5]  = {0x08, 0x08, 0x08, 0x08, 0x08};
++  static const uint8_t kDot[5]   = {0x00, 0x60, 0x60, 0x00, 0x00};
++  static const uint8_t kSlash[5] = {0x20, 0x10, 0x08, 0x04, 0x02};
++  static const uint8_t kColon[5] = {0x00, 0x36, 0x36, 0x00, 0x00};
++  static const uint8_t kGt[5]    = {0x41, 0x22, 0x14, 0x08, 0x00};
++  static const uint8_t kDigits[10][5] = {
++      {0x3E, 0x51, 0x49, 0x45, 0x3E},  // 0
++      {0x00, 0x42, 0x7F, 0x40, 0x00},  // 1
++      {0x42, 0x61, 0x51, 0x49, 0x46},  // 2
++      {0x21, 0x41, 0x45, 0x4B, 0x31},  // 3
++      {0x18, 0x14, 0x12, 0x7F, 0x10},  // 4
++      {0x27, 0x45, 0x45, 0x45, 0x39},  // 5
++      {0x3C, 0x4A, 0x49, 0x49, 0x30},  // 6
++      {0x01, 0x71, 0x09, 0x05, 0x03},  // 7
++      {0x36, 0x49, 0x49, 0x49, 0x36},  // 8
++      {0x06, 0x49, 0x49, 0x29, 0x1E},  // 9
++  };
++  static const uint8_t kF[5] = {0x7F, 0x09, 0x09, 0x09, 0x01};
++  static const uint8_t kP[5] = {0x7F, 0x09, 0x09, 0x09, 0x06};
++  static const uint8_t kS[5] = {0x46, 0x49, 0x49, 0x49, 0x31};
++  static const uint8_t kD[5] = {0x7F, 0x41, 0x41, 0x22, 0x1C};
++  static const uint8_t kB[5] = {0x7F, 0x49, 0x49, 0x49, 0x36};
++  if (c >= '0' && c <= '9') return kDigits[c - '0'];
++  switch (c) {
++    case 'F': case 'f': return kF;
++    case 'P': case 'p': return kP;
++    case 'S': case 's': return kS;
++    case 'D': case 'd': return kD;
++    case 'B': case 'b': return kB;
++    case '-': return kDash;
++    case '>': return kGt;
++    case '.': return kDot;
++    case '/': return kSlash;
++    case ':': return kColon;
++    default: return kSpace;
++  }
++}
++
+ // ---- uniform blocks (exact std140 mirror of shaders above and gpu_device.cpp)
+ 
+ struct GpuLight {
+@@ -1524,6 +1576,8 @@ class GlesDevice final : public Device {
+     if (fast1_nofog_prog_) glDeleteProgram(fast1_nofog_prog_);
+     if (fast1_opaque_nofog_prog_) glDeleteProgram(fast1_opaque_nofog_prog_);
+     if (present_prog_) glDeleteProgram(present_prog_);
++    if (osd_prog_) glDeleteProgram(osd_prog_);
++    if (osd_tex_) glDeleteTextures(1, &osd_tex_);
+     SDL_GL_DestroyContext(ctx_);
+     ctx_ = nullptr;
+   }
+@@ -2296,8 +2350,11 @@ class GlesDevice final : public Device {
+     if (!ctx_) return;
+     FlushBatch();
+     front_dirty_ = true;
++    osd_last_draws_ = draws_in_frame_;
++    osd_last_batches_ = batches_in_frame_;
+     ShowTex(bb_tex_);
+     frame_count_++;
++    osd_frames_++;
+     if (frame_count_ <= 12 || (frame_count_ % 30) == 0) {
+       GLenum err = glGetError();
+       std::fprintf(stderr,
+@@ -2832,6 +2889,8 @@ class GlesDevice final : public Device {
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GLint(filt));
+     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+ 
++    if (IsFpsOsdEnabled()) DrawFpsOsd(r, win_w_, win_h_);
++
+     InvalidateState();
+     BindTarget();
+     NotePresentation({logical_w_, logical_h_, win_w_, win_h_, r});
+@@ -2840,6 +2899,92 @@ class GlesDevice final : public Device {
+     acc_swap_ms_ += (SDL_GetTicksNS() - swap_t0) / 1e6;
+   }
+ 
++  void DrawFpsOsd(const Rect& dst_rect, int win_w, int win_h) {
++    if (!osd_prog_) {
++      GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "osd.vert");
++      GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kOsdFs, "osd.frag");
++      if (vs && fs) osd_prog_ = LinkProgram(vs, fs, "osd");
++      if (vs) glDeleteShader(vs);
++      if (fs) glDeleteShader(fs);
++      if (!osd_prog_) return;
++      glUseProgram(osd_prog_);
++      GLint loc = glGetUniformLocation(osd_prog_, "u_tex");
++      if (loc >= 0) glUniform1i(loc, 0);
++      bound_prog_ = osd_prog_;
++    }
++    if (!osd_tex_) {
++      glGenTextures(1, &osd_tex_);
++      glBindTexture(GL_TEXTURE_2D, osd_tex_);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    }
++
++    uint64_t now = SDL_GetTicksNS();
++    if (!osd_t0_ns_) osd_t0_ns_ = now;
++    uint64_t dt_ns = now - osd_t0_ns_;
++    if (dt_ns >= 500000000ull || osd_text_.empty()) {
++      if (dt_ns >= 500000000ull && osd_frames_ > 0) {
++        osd_fps_ = int(std::lround(double(osd_frames_) * 1e9 / double(dt_ns)));
++        osd_frames_ = 0;
++        osd_t0_ns_ = now;
++      }
++      char buf[64];
++      std::snprintf(buf, sizeof buf, "%d FPS  %u->%u", osd_fps_, osd_last_draws_, osd_last_batches_);
++      if (osd_text_ != buf) {
++        osd_text_ = buf;
++        const int len = int(osd_text_.size());
++        const int pad_x = 3, pad_y = 2;
++        const int cw = 6;  // 5px glyph + 1px spacing
++        osd_tex_w_ = pad_x * 2 + len * cw - 1;
++        osd_tex_h_ = pad_y * 2 + 7;
++        std::vector<uint32_t> px(size_t(osd_tex_w_) * size_t(osd_tex_h_), 0xAA000000u);  // RGBA: dark bg ~67% alpha
++        // Locate split point between "FPS" and draw counts so FPS is warm yellow and draws are white.
++        const size_t split_pos = osd_text_.find("  ");
++        for (int i = 0; i < len; i++) {
++          const uint8_t* g = OsdGlyph5x7(osd_text_[i]);
++          const uint32_t col_rgba = (split_pos != std::string::npos && size_t(i) > split_pos)
++                                        ? 0xFFF5F0EBu   // soft white (ABGR little-endian: R=EB,G=F0,B=F5,A=FF)
++                                        : 0xFF50E6FFu;  // warm yellow (ABGR: R=FF,G=E6,B=50,A=FF)
++          for (int col = 0; col < 5; col++) {
++            uint8_t bits = g[col];
++            for (int row = 0; row < 7; row++) {
++              if (bits & (1u << row)) {
++                int x = pad_x + i * cw + col;
++                int y = pad_y + row;
++                px[size_t(y) * size_t(osd_tex_w_) + size_t(x)] = col_rgba;
++              }
++            }
++          }
++        }
++        glActiveTexture(GL_TEXTURE0);
++        glBindTexture(GL_TEXTURE_2D, osd_tex_);
++        glBindSampler(0, 0);
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, osd_tex_w_, osd_tex_h_, 0,
++                     GL_RGBA, GL_UNSIGNED_BYTE, px.data());
++      }
++    }
++    if (osd_tex_w_ <= 0 || osd_tex_h_ <= 0) return;
++
++    const int scale = (win_w >= 960) ? 3 : 2;
++    const int ow = osd_tex_w_ * scale;
++    const int oh = osd_tex_h_ * scale;
++    const int margin = 6;
++    const int ox = dst_rect.left + margin;
++    const int oy = win_h - dst_rect.top - margin - oh;
++
++    glEnable(GL_BLEND);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    glViewport(ox, oy, ow, oh);
++    UseProgram(osd_prog_);
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, osd_tex_);
++    glBindSampler(0, 0);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    glDisable(GL_BLEND);
++  }
++
+   void ReadFbo(GLuint fbo, int tw, int th, const Rect& r, void* dst, uint32_t pitch, Format fmt) {
+     uint64_t t0 = SDL_GetTicksNS();
+     if (!dst || !fbo) return;
+@@ -3600,6 +3745,14 @@ class GlesDevice final : public Device {
+   GLenum c_df_ = GL_LEQUAL;
+   float c_po_slope_ = 0.0f, c_po_const_ = 0.0f;
+   uint64_t last_present_ns_ = 0;
++  uint64_t osd_t0_ns_ = 0;
++  uint32_t osd_frames_ = 0;
++  uint32_t osd_last_draws_ = 0;
++  uint32_t osd_last_batches_ = 0;
++  int osd_fps_ = 0;
++  int osd_tex_w_ = 0, osd_tex_h_ = 0;
++  GLuint osd_prog_ = 0, osd_tex_ = 0;
++  std::string osd_text_;
+   double acc_draw_ms_ = 0.0, acc_vb_ms_ = 0.0, acc_ubo_ms_ = 0.0, acc_st_ms_ = 0.0, acc_gl_ms_ = 0.0;
+   double acc_tex_ms_ = 0.0, acc_blit_ms_ = 0.0, acc_read_ms_ = 0.0, acc_swap_ms_ = 0.0;
+ 
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 847f0b4..917c707 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -25,6 +25,7 @@
+ #include <vector>
+ 
+ #include "runtime/display.h"
++#include "runtime/gfx/device.h"
+ #include "runtime/hle/gdi32.h"
+ #include "runtime/hle/hle.h"
+ #include "runtime/hle/input_state.h"
+@@ -559,6 +560,14 @@ void HandleSdlEvent(const SDL_Event& e) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) ToggleFullscreen();
+         break;
+       }
++      if (e.key.scancode == SDL_SCANCODE_F12) {
++        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++          bool on = gfx::ToggleFpsOsd();
++          std::fprintf(stderr, "fps-osd: %s (F12)\n", on ? "on" : "off");
++          std::fflush(stderr);
++        }
++        break;
++      }
+       bool down = e.type == SDL_EVENT_KEY_DOWN;
+       bool was_down = g_key_down[GenericVk(vk)];
+       SetKey(vk, down);
+@@ -1317,6 +1326,7 @@ void PumpGamepadBridge() {
+   static bool prev_btn[16] = {};
+   static bool prev_lt = false, prev_rt = false;
+   static bool prev_pan[4] = {};  // left, right, up, down
++  static bool prev_osd_combo = false;
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -1462,6 +1472,16 @@ void PumpGamepadBridge() {
+     return;
+   }
+ 
++  // Select + R3 -> toggle FPS OSD (edge-triggered; R3 alone stays unbound due to Vol+ quirk).
++  bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++  bool osd_combo = back_down && r3_down;
++  if (osd_combo && !prev_osd_combo) {
++    bool on = gfx::ToggleFpsOsd();
++    std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
++    std::fflush(stderr);
++  }
++  prev_osd_combo = osd_combo;
++
+   // Face buttons, shoulders, dpad, L3. (RIGHT_STICK / b15 intentionally ignored!)
+   struct BtnMap {
+     SDL_GamepadButton gb;
