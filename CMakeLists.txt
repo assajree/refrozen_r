@@ -41,7 +41,29 @@ else()
   endif()
   # Game functions reFrozen replaces (config/game.manifest).
   target_sources(war3_lifted PRIVATE src/replaced.cpp)
+  if(RECOMP_GFX_GLES_ONLY)
+    set_source_files_properties(src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections;-ffp-contract=fast")
+    set(_r36h_hot_gen
+      gen_game_114.cpp gen_game_135.cpp gen_game_116.cpp gen_game_118.cpp
+      gen_game_109.cpp gen_game_112.cpp gen_game_140.cpp gen_game_137.cpp
+      gen_game_138.cpp gen_game_174.cpp gen_game_173.cpp gen_game_117.cpp
+      gen_game_115.cpp gen_game_139.cpp gen_game_170.cpp gen_game_175.cpp
+      gen_game_107.cpp gen_game_110.cpp gen_game_178.cpp gen_000.cpp
+      gen_game_001.cpp)
+    foreach(_hf IN LISTS _r36h_hot_gen)
+      if(EXISTS "${REFROZEN_GENERATED}/${_hf}")
+        set_source_files_properties("${REFROZEN_GENERATED}/${_hf}" TARGET_DIRECTORY war3_lifted
+          PROPERTIES COMPILE_OPTIONS "-O3;-ffunction-sections")
+      endif()
+    endforeach()
+  endif()
   add_executable(refrozen src/main.cpp $<TARGET_OBJECTS:war3_lifted>)
+  if(RECOMP_GFX_GLES_ONLY AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt")
+    target_link_options(refrozen PRIVATE
+      "LINKER:--symbol-ordering-file=${CMAKE_CURRENT_SOURCE_DIR}/config/r36h_hot_order.txt"
+      "LINKER:--no-warn-symbol-ordering")
+  endif()
 endif()
 target_compile_features(refrozen PRIVATE cxx_std_20)
 target_include_directories(refrozen PRIVATE "${X86RECOMP_DIR}/src")

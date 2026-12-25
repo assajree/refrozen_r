@@ -202,6 +202,10 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
 * **Phase 2 NEON 3D Math & Skinning Replacements (`src/replaced.cpp`, `config/game.manifest`):**
   * Replaced 11 pure x87 3D math functions (`f_6F4B6B30` `Mat3x4*Mat3x4` #1 self hotspot, `f_6F508EA0` `MatStack::Translate`, `f_6F4B15E0` `Quat::ToMat3x3`, `f_6F521950` `Quat*Quat`, `f_6F4B6D50`/`6E10`/`6EF0`/`6F70`/`68E0`/`67F0`/`70D0`) and upgraded `f_6F533BB0`/`f_6F533A50` to ARM64 NEON (`vfmaq_n_f32` + bone-matrix cache), all shadow-verified (`10/12` at `max_err=0`) and gated by `REFROZEN_FAST_FP=1`.
   * Median steady menu frame time dropped **`58.9 ms → 54.5 ms`** (**`18.3–18.5 FPS`**, intro **`26.4 FPS`**). Remaining `game_cpu` (`~28.5 ms`) is a flat profile across ~50–100 lifted functions spread over `110.7 MiB` `.text` (Cortex-A35 32 KB L1 I-cache bound → high ROI for PGO + ThinLTO).
+* **Phase 3 Compiler & I-Cache Code Layout (`0037-runtime-r36h-o3-fastmath.patch`, `CMakeLists.txt`, `config/r36h_hot_order.txt`):**
+  * Upgraded R36H GLES-only runtime libraries from forced `-O2` to `-O3` (+ `-ffast-math -fno-finite-math-only -fno-math-errno` on Online-safe `recomp_gfx`, `recomp_opengl`, `recomp_audio`), enabled `-O3 -ffunction-sections` on the top 21 Main-Thread hot TUs + `src/replaced.cpp` (`-ffp-contract=fast`), and linked with `lld --symbol-ordering-file=config/r36h_hot_order.txt` (packing 127 hot functions into `~196 KB` at the front of `.text`).
+  * Steady `640×480` Main Menu reached **`18.0–19.0 FPS`** (`52.7–55.6 ms`, `gl_tot=6.3 ms`, `swap=11.0–11.2 ms`).
+  * **Key Finding for 30+ FPS:** Before the 6-button UI panel appears (`f=11`), full 3D Icecrown + snow + aura runs at **`26.4 FPS` (`37.9 ms`, `49→42` draws, `16.4k` verts)**. Adding the 6 UI buttons adds only `~650` triangles (`1.4k` verts) yet triggers **+95 draw calls** (`144→125` batches) and **+10 ms `game_cpu`** (`CGxDeviceOpenGl` `f_6F532FB0` state/light flush: `f_6F532430` `x87=765` + `f_6F5320F0` `x87=243` + `f_6F533480` `x87=145` + `f_6F5FD650` `x87=452`) plus **+5 ms `gles draw`/`swap`**.
 
 ---
 

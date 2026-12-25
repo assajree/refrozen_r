@@ -1,0 +1,107 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d4f0b03..f12f456 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -63,6 +63,7 @@ target_compile_features(recomp_image PUBLIC cxx_std_20)
+ 
+ # --- x87 and SSE models (SoftFloat 3e) ---------------------------------
+ option(RECOMP_FAST_FP_INLINE "Use fast hardware FP64/FP32 in inline x87 runs (non-bit-exact)" OFF)
++option(RECOMP_GFX_GLES_ONLY "Build only OpenGL ES 3.2 gfx backend (no Vulkan/glslang)" OFF)
+ include(cmake/softfloat.cmake)  # defines target `softfloat`
+ add_library(recomp_x87 SHARED src/runtime/x87.cpp src/runtime/sse.cpp)
+ target_include_directories(recomp_x87 PUBLIC src)
+@@ -77,9 +78,15 @@ endif()
+ # Code that runs the x87 model's host-double paths (x87.h) is built with
+ # RECOMP_X87_FP_FLAGS: binary64 as written, never contracted into FMA.
+ set(RECOMP_X87_FP_FLAGS -ffp-contract=off -fno-fast-math CACHE INTERNAL "")
+-target_compile_options(recomp_x87 PRIVATE -O2 -fno-stack-protector
+-                       ${RECOMP_X87_FP_FLAGS} ${RECOMP_FAULT_FRAME_FLAGS})
+-target_compile_options(softfloat PRIVATE -O2)
++if(RECOMP_GFX_GLES_ONLY)
++  target_compile_options(recomp_x87 PRIVATE -O3 -fno-stack-protector
++                         ${RECOMP_X87_FP_FLAGS} ${RECOMP_FAULT_FRAME_FLAGS})
++  target_compile_options(softfloat PRIVATE -O3)
++else()
++  target_compile_options(recomp_x87 PRIVATE -O2 -fno-stack-protector
++                         ${RECOMP_X87_FP_FLAGS} ${RECOMP_FAULT_FRAME_FLAGS})
++  target_compile_options(softfloat PRIVATE -O2)
++endif()
+ # ----------------------------------------------------------------------
+ 
+ # Lifter (build-time tool): x86-32 machine code -> C++.
+@@ -123,15 +130,20 @@ target_link_libraries(recomp_runtime PUBLIC recomp_image recomp_x87
+ # optimised in every build type (at -O0 its image lookup was a third of
+ # the main thread while a large map loaded). The stall recorder, when on,
+ # runs on every import call: optimised too.
++if(RECOMP_GFX_GLES_ONLY)
++  set(_rt_opt "-O3")
++else()
++  set(_rt_opt "-O2")
++endif()
+ set_source_files_properties(src/runtime/dispatch.cpp src/runtime/stall.cpp TARGET_DIRECTORY recomp_runtime
+-  PROPERTIES COMPILE_OPTIONS "-O2")
++  PROPERTIES COMPILE_OPTIONS "${_rt_opt}")
+ # The import path runs on every import call: CallThunk, CurrentThread and
+ # kernel32's handlers (TlsGetValue, GetLastError and SetLastError 22
+ # million times in one frame while the AI map loads; at -O0 the frame took
+ # 5.7 s on an M1, over the watchdog): optimised too.
+ set_source_files_properties(src/runtime/hle/hle.cpp src/runtime/hle/kernel32.cpp
+   src/runtime/process.cpp TARGET_DIRECTORY recomp_runtime
+-  PROPERTIES COMPILE_OPTIONS "-O2")
++  PROPERTIES COMPILE_OPTIONS "${_rt_opt}")
+ # Nothing in a game refers to an HLE module's symbols: keep the linker
+ # from dropping them where it links --as-needed (ld64 keeps every dylib).
+ if(NOT APPLE)
+@@ -153,9 +165,15 @@ if(FFMPEG_FOUND)
+   target_link_libraries(recomp_audio PUBLIC SDL3::SDL3 PkgConfig::FFMPEG
+                         PRIVATE recomp_runtime)
+   # Per-sample host paths: optimised in every build type.
+-  set_source_files_properties(src/runtime/audio/mixer.cpp
+-    src/runtime/audio/source.cpp TARGET_DIRECTORY recomp_audio
+-    PROPERTIES COMPILE_OPTIONS "-O2")
++  if(RECOMP_GFX_GLES_ONLY)
++    set_source_files_properties(src/runtime/audio/mixer.cpp
++      src/runtime/audio/source.cpp TARGET_DIRECTORY recomp_audio
++      PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only;-fno-math-errno")
++  else()
++    set_source_files_properties(src/runtime/audio/mixer.cpp
++      src/runtime/audio/source.cpp TARGET_DIRECTORY recomp_audio
++      PROPERTIES COMPILE_OPTIONS "-O2")
++  endif()
+   # The digital reverb and Miles 6.5's levels round like the original
+   # only without contraction into FMA.
+   set_source_files_properties(src/runtime/audio/digital_reverb.cpp
+@@ -190,8 +208,6 @@ if(NOT CMAKE_CROSSCOMPILING)
+   add_subdirectory(tools/hlslc)
+ endif()
+ 
+-option(RECOMP_GFX_GLES_ONLY "Build only OpenGL ES 3.2 gfx backend (no Vulkan/glslang)" OFF)
+-
+ # gfx::Device and its backends; no HLE in it, shared by the graphics API
+ # modules below. Backends:
+ # - SDL_GPU (gfx/gpu_device.cpp): Vulkan, or Metal on macOS (unless RECOMP_GFX_GLES_ONLY);
+@@ -210,7 +226,7 @@ if(RECOMP_GFX_GLES_ONLY)
+   target_link_libraries(recomp_gfx PUBLIC SDL3::SDL3 recomp_hlsl
+     PRIVATE recomp_image GLESv2 EGL)
+   set_source_files_properties(src/runtime/gfx/format.cpp src/runtime/gfx/gles_device.cpp
+-    TARGET_DIRECTORY recomp_gfx PROPERTIES COMPILE_OPTIONS "-O2")
++    TARGET_DIRECTORY recomp_gfx PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only;-fno-math-errno")
+ else()
+ add_library(recomp_gfx SHARED
+   src/runtime/gfx/format.cpp
+@@ -315,8 +331,13 @@ add_library(recomp_opengl SHARED
+   src/runtime/hle/opengl32.cpp)
+ target_link_libraries(recomp_opengl PUBLIC recomp_runtime recomp_gfx)
+ # Per-vertex host paths (immediate mode, matrices): optimised in every build type.
+-set_source_files_properties(src/runtime/gl/context.cpp TARGET_DIRECTORY recomp_opengl
+-  PROPERTIES COMPILE_OPTIONS "-O2")
++if(RECOMP_GFX_GLES_ONLY)
++  set_source_files_properties(src/runtime/gl/context.cpp TARGET_DIRECTORY recomp_opengl
++    PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math;-fno-finite-math-only;-fno-math-errno")
++else()
++  set_source_files_properties(src/runtime/gl/context.cpp TARGET_DIRECTORY recomp_opengl
++    PROPERTIES COMPILE_OPTIONS "-O2")
++endif()
+ 
+ # dbghelp (UnDecorateSymbolName) on LLVM's Microsoft demangler.
+ find_library(RECOMP_LLVM_DEMANGLE libLLVMDemangle.a
