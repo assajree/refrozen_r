@@ -50,7 +50,7 @@ else()
       gen_game_138.cpp gen_game_174.cpp gen_game_173.cpp gen_game_117.cpp
       gen_game_115.cpp gen_game_139.cpp gen_game_170.cpp gen_game_175.cpp
       gen_game_107.cpp gen_game_110.cpp gen_game_178.cpp gen_000.cpp
-      gen_game_001.cpp)
+      gen_game_001.cpp gen_mp3dec_000.cpp gen_msvcr80_009.cpp gen_msvcr80_010.cpp)
     foreach(_hf IN LISTS _r36h_hot_gen)
       if(EXISTS "${REFROZEN_GENERATED}/${_hf}")
         set_source_files_properties("${REFROZEN_GENERATED}/${_hf}" TARGET_DIRECTORY war3_lifted

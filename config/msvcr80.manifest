@@ -1,1 +1,18 @@
-# recomp_lift manifest for msvcr80.dll (Visual C++ 2005 CRT 8.0.50727, shipped with 1.26a). No overrides needed yet.
+# recomp_lift manifest for msvcr80.dll (Visual C++ 2005 CRT 8.0.50727, shipped with 1.26a).
+# Hot CRT math transcendentals replaced under REFROZEN_FAST_FP=1 (src/replaced.cpp) to avoid
+# out-of-line SoftFloat/SSE2 polynomial calls; REFROZEN_FAST_FP=0 keeps bit-exact lifted CRT.
+replace 78183BB0  # _CIacos (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78183D00  # _CIasin (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78183E50  # _CIatan (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78183F3A  # _CIatan2 (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78183F90  # _CIcos (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 781840EC  # _CIexp (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 7818414A  # _CIfmod (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 781841C0  # _CIlog (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78184310  # _CIlog10 (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 78184460  # _CIpow (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 781846F0  # _CIsin (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 781847E0  # _CIsqrt (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 781848E0  # _CItan (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 7818B0F0  # ceil (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 7818B2D0  # floor (src/replaced.cpp; active under REFROZEN_FAST_FP=1)

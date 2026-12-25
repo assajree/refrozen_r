@@ -1,0 +1,308 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index d0360f4..1a49348 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2499,19 +2499,33 @@ class GlesDevice final : public Device {
+     if (lay.pos_kind == 1) sc = Intersect(sc, ViewportRect());
+     if (sc.right <= sc.left || sc.bottom <= sc.top) return;
+ 
++    // Expand TRIANGLE_STRIP (5) and TRIANGLE_FAN (6) into indexed GL_TRIANGLES (4)
++    // so consecutive UI quads/borders with identical state coalesce into a single draw.
++    const bool expand_strip = (prim == 5 && nv <= 65535u);
++    const bool expand_fan = (prim == 6 && nv <= 65535u);
++    const bool as_triangles = (prim == 4 && indices != nullptr) || expand_strip || expand_fan;
++    const uint32_t out_ni = (expand_strip || expand_fan) ? (count * 3u) : n;
++    if (expand_strip || expand_fan) {
++      mode = GL_TRIANGLES;
++    }
++
+     // Flush before queuing if staging buffers approach ring capacity.
+     const size_t add_vbytes = size_t(nv) * size_t(stride);
+     if (!q_cmds_.empty() &&
+         (q_cmds_.size() >= 2048u || q_verts_.size() + add_vbytes + stride > (3u << 20) ||
+-         q_indices_.size() + n > 400000u ||
++         q_indices_.size() + out_ni > 400000u ||
+          q_vs_ubos_.size() + AlignUp(uint32_t(sizeof(VsUniforms)), ubo_align_) > (1536u << 10) ||
+          q_fs_ubos_.size() + AlignUp(uint32_t(sizeof(FsUniforms)), ubo_align_) > (768u << 10))) {
+       FlushPass();
+     }
+ 
+     BuildUniforms();
+-    VsUniforms vu = vs_cur_;
+-    PatchLayout(vu, lay, 0);
++    if (fvf != last_patched_fvf_ || stride != last_patched_stride_) {
++      PatchLayout(vs_cur_, lay, 0);
++      last_patched_fvf_ = fvf;
++      last_patched_stride_ = stride;
++      vs_gen_++;
++    }
+ 
+     bool use_fast1 = CanUseFast1(fs_cur_);
+     bool needs_fs_ubo = true;
+@@ -2583,28 +2597,33 @@ class GlesDevice final : public Device {
+     }
+     draws_in_frame_++;
+ 
+-    // Deduplicate VS / FS UBOs within the queued pass.
++    // Deduplicate VS / FS UBOs within the queued pass (generation fast-path avoids 2KB memcmp).
+     uint32_t vs_off = q_last_vs_off_;
+-    if (!q_has_last_vs_ || std::memcmp(&vu, &q_last_vs_, sizeof(VsUniforms)) != 0) {
++    if (!q_has_last_vs_ ||
++        (q_last_vs_gen_ != vs_gen_ && std::memcmp(&vs_cur_, &q_last_vs_, sizeof(VsUniforms)) != 0)) {
+       vs_off = uint32_t(q_vs_ubos_.size());
+       const uint32_t slot = AlignUp(uint32_t(sizeof(VsUniforms)), ubo_align_);
+       q_vs_ubos_.resize(vs_off + slot);
+-      std::memcpy(q_vs_ubos_.data() + vs_off, &vu, sizeof(VsUniforms));
+-      q_last_vs_ = vu;
++      std::memcpy(q_vs_ubos_.data() + vs_off, &vs_cur_, sizeof(VsUniforms));
++      q_last_vs_ = vs_cur_;
+       q_last_vs_off_ = vs_off;
+       q_has_last_vs_ = true;
+     }
++    q_last_vs_gen_ = vs_gen_;
+ 
+     uint32_t fs_off = q_last_fs_off_;
+-    if (needs_fs_ubo &&
+-        (!q_has_last_fs_ || std::memcmp(&fs_cur_, &q_last_fs_, sizeof(FsUniforms)) != 0)) {
+-      fs_off = uint32_t(q_fs_ubos_.size());
+-      const uint32_t slot = AlignUp(uint32_t(sizeof(FsUniforms)), ubo_align_);
+-      q_fs_ubos_.resize(fs_off + slot);
+-      std::memcpy(q_fs_ubos_.data() + fs_off, &fs_cur_, sizeof(FsUniforms));
+-      q_last_fs_ = fs_cur_;
+-      q_last_fs_off_ = fs_off;
+-      q_has_last_fs_ = true;
++    if (needs_fs_ubo) {
++      if (!q_has_last_fs_ ||
++          (q_last_fs_gen_ != fs_gen_ && std::memcmp(&fs_cur_, &q_last_fs_, sizeof(FsUniforms)) != 0)) {
++        fs_off = uint32_t(q_fs_ubos_.size());
++        const uint32_t slot = AlignUp(uint32_t(sizeof(FsUniforms)), ubo_align_);
++        q_fs_ubos_.resize(fs_off + slot);
++        std::memcpy(q_fs_ubos_.data() + fs_off, &fs_cur_, sizeof(FsUniforms));
++        q_last_fs_ = fs_cur_;
++        q_last_fs_off_ = fs_off;
++        q_has_last_fs_ = true;
++      }
++      q_last_fs_gen_ = fs_gen_;
+     }
+ 
+     RenderStateSnap rs_snap = SnapshotRenderState(mode, lay.pos_kind == 1, sc);
+@@ -2614,8 +2633,42 @@ class GlesDevice final : public Device {
+     GLuint smps[8]{};
+     ResolveStageTextures(tex_count, texs, targets, smps);
+ 
+-    // Coalesce consecutive indexed triangle lists that share identical pipeline state/uniforms.
+-    if (prim == 4 && indices && nv <= 65535 && !q_cmds_.empty()) {
++    auto emit_indices = [&](uint16_t* idst, uint16_t bv16) {
++      const uint16_t max_v = uint16_t(nv - 1);
++      auto idx_at = [&](uint32_t k) -> uint16_t {
++        uint16_t v = indices ? indices[k] : uint16_t(k);
++        return uint16_t(bv16 + (v < nv ? v : max_v));
++      };
++      if (expand_strip) {
++        for (uint32_t t = 0; t < count; t++) {
++          uint16_t a = idx_at(t);
++          uint16_t b = idx_at(t + 1);
++          uint16_t c = idx_at(t + 2);
++          if (t & 1u) {
++            idst[0] = b; idst[1] = a; idst[2] = c;
++          } else {
++            idst[0] = a; idst[1] = b; idst[2] = c;
++          }
++          idst += 3;
++        }
++      } else if (expand_fan) {
++        uint16_t v0 = idx_at(0);
++        for (uint32_t t = 0; t < count; t++) {
++          idst[0] = v0;
++          idst[1] = idx_at(t + 1);
++          idst[2] = idx_at(t + 2);
++          idst += 3;
++        }
++      } else {
++        for (uint32_t i = 0; i < n; i++) {
++          uint16_t v = indices[i];
++          idst[i] = uint16_t(bv16 + (v < nv ? v : max_v));
++        }
++      }
++    };
++
++    // Coalesce consecutive indexed triangle lists (incl. expanded strips/fans) sharing state.
++    if (as_triangles && nv <= 65535 && !q_cmds_.empty()) {
+       QueuedDraw& prev = q_cmds_.back();
+       if (prev.mode == GL_TRIANGLES && prev.indexed && prev.prog == prog && prev.fvf == fvf &&
+           prev.lay.stride == stride && prev.needs_fs_ubo == needs_fs_ubo &&
+@@ -2629,16 +2682,10 @@ class GlesDevice final : public Device {
+         q_verts_.resize(old_vb + add_vbytes);
+         std::memcpy(q_verts_.data() + old_vb, vertices, add_vbytes);
+         const size_t old_ib = q_indices_.size();
+-        q_indices_.resize(old_ib + n);
+-        uint16_t* idst = q_indices_.data() + old_ib;
+-        const uint16_t bv16 = uint16_t(base_v);
+-        const uint16_t max_v = uint16_t(nv - 1);
+-        for (uint32_t i = 0; i < n; i++) {
+-          uint16_t v = indices[i];
+-          idst[i] = uint16_t(bv16 + (v < nv ? v : max_v));
+-        }
++        q_indices_.resize(old_ib + out_ni);
++        emit_indices(q_indices_.data() + old_ib, uint16_t(base_v));
+         prev.nv += nv;
+-        prev.ni += n;
++        prev.ni += out_ni;
+         if (prof) acc_st_ms_ += (SDL_GetTicksNS() - t0) / 1e6;
+         return;
+       }
+@@ -2659,7 +2706,7 @@ class GlesDevice final : public Device {
+     cmd.rs = rs_snap;
+     cmd.tex_count = tex_count;
+     cmd.needs_fs_ubo = needs_fs_ubo;
+-    cmd.indexed = (indices != nullptr);
++    cmd.indexed = as_triangles;
+     for (uint8_t s = 0; s < tex_count; s++) {
+       cmd.tex[s] = texs[s];
+       cmd.target[s] = targets[s];
+@@ -2669,17 +2716,12 @@ class GlesDevice final : public Device {
+     cmd.fs_ubo_off = fs_off;
+     cmd.base_vertex = int32_t(aligned_vb / stride);
+     cmd.nv = nv;
+-    if (indices) {
++    if (as_triangles) {
+       const size_t old_ib = q_indices_.size();
+       cmd.ib_start = uint32_t(old_ib);
+-      cmd.ni = n;
+-      q_indices_.resize(old_ib + n);
+-      uint16_t* idst = q_indices_.data() + old_ib;
+-      const uint16_t max_v = uint16_t(nv - 1);
+-      for (uint32_t i = 0; i < n; i++) {
+-        uint16_t v = indices[i];
+-        idst[i] = v < nv ? v : max_v;
+-      }
++      cmd.ni = out_ni;
++      q_indices_.resize(old_ib + out_ni);
++      emit_indices(q_indices_.data() + old_ib, 0u);
+     } else {
+       cmd.ib_start = 0;
+       cmd.ni = std::min(n, nv);
+@@ -4320,6 +4362,7 @@ class GlesDevice final : public Device {
+       }
+       u.point[0] = AsFloat(rs_[154]);
+       vs_dirty_ = false;
++      vs_gen_++;
+     }
+     if (fs_dirty_) {
+       FsUniforms& u = fs_cur_;
+@@ -4366,6 +4409,7 @@ class GlesDevice final : public Device {
+       u.mode2[1] = rs_[29] ? 1 : 0;
+       u.mode2[2] = int(rs_[152] & 0xFF);
+       fs_dirty_ = false;
++      fs_gen_++;
+     }
+     vs_cur_.target[0] = float(pass_w_);
+     vs_cur_.target[1] = float(pass_h_);
+@@ -4480,6 +4524,10 @@ class GlesDevice final : public Device {
+   VsUniforms last_vs_u_{};
+   bool fs_ubo_valid_ = false;
+   FsUniforms last_fs_u_{};
++  uint64_t vs_gen_ = 1, fs_gen_ = 1;
++  uint64_t q_last_vs_gen_ = 0, q_last_fs_gen_ = 0;
++  uint32_t last_patched_fvf_ = 0xFFFFFFFFu;
++  uint32_t last_patched_stride_ = 0;
+ 
+   std::vector<QueuedDraw> q_cmds_;
+   std::vector<uint8_t> q_verts_;
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 70e91ef..fd1ec8e 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -1984,32 +1984,69 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+     const bool has_tc0 = ntex == 1 && on(src.tc[0]);
+     const uint8_t* tc0_ptr = has_tc0 ? src.tc[0].ptr : nullptr;
+     const size_t tc0_st = has_tc0 ? stride_of(src.tc[0]) : 0;
+-    uint8_t* o = d;
+-    for (size_t k = 0; k < nv; k++, o += stride) {
+-      size_t v = vptr[k];
+-      std::memcpy(o, pos_ptr + v * pos_st, 12);
+-      if (normals) {
+-        if (has_nrm)
+-          std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
+-        else
+-          std::memcpy(o + 12, current_.normal, 12);
++    uint8_t* __restrict o = d;
++    if (normals && has_nrm && !has_col && has_tc0) {
++      // Dominant WC3 3D lit-mesh path: pos(12) + nrm(12) + const_col(4) + tc0(8), stride=36.
++      for (size_t k = 0; k < nv; k++, o += 36) {
++        const size_t v = vptr[k];
++        std::memcpy(o, pos_ptr + v * pos_st, 12);
++        std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
++        std::memcpy(o + 24, &const_col, 4);
++        std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
+       }
+-      uint32_t c;
+-      if (!has_col) {
+-        c = const_col;
+-      } else if (col_d3d) {
+-        std::memcpy(&c, col_ptr + v * col_st, 4);
+-      } else {
++    } else if (!normals && has_col && !col_d3d && col_rgba && has_tc0) {
++      // Dominant WC3 unlit/UI/particle path: pos(12) + rgba8->argb(4) + tc0(8), stride=24.
++      for (size_t k = 0; k < nv; k++, o += 24) {
++        const size_t v = vptr[k];
++        std::memcpy(o, pos_ptr + v * pos_st, 12);
+         const uint8_t* cp = col_ptr + v * col_st;
+-        c = uint32_t(cp[2]) | (uint32_t(cp[1]) << 8) | (uint32_t(cp[0]) << 16) |
+-            (uint32_t(col_rgba ? cp[3] : 0xFF) << 24);
++        uint32_t c = uint32_t(cp[2]) | (uint32_t(cp[1]) << 8) | (uint32_t(cp[0]) << 16) |
++                     (uint32_t(cp[3]) << 24);
++        std::memcpy(o + 12, &c, 4);
++        std::memcpy(o + 16, tc0_ptr + v * tc0_st, 8);
+       }
+-      std::memcpy(o + nofs, &c, 4);
+-      if (ntex == 1) {
+-        if (has_tc0)
+-          std::memcpy(o + nofs + 4, tc0_ptr + v * tc0_st, 8);
+-        else
+-          std::memcpy(o + nofs + 4, current_.tc[0], 8);
++    } else if (normals && !has_nrm && has_col && !col_d3d && col_rgba && has_tc0) {
++      // WC3 UI button quads with lighting on + constant normal + per-vertex color + tc0.
++      const float cn0 = current_.normal[0], cn1 = current_.normal[1], cn2 = current_.normal[2];
++      for (size_t k = 0; k < nv; k++, o += 36) {
++        const size_t v = vptr[k];
++        std::memcpy(o, pos_ptr + v * pos_st, 12);
++        std::memcpy(o + 12, &cn0, 4);
++        std::memcpy(o + 16, &cn1, 4);
++        std::memcpy(o + 20, &cn2, 4);
++        const uint8_t* cp = col_ptr + v * col_st;
++        uint32_t c = uint32_t(cp[2]) | (uint32_t(cp[1]) << 8) | (uint32_t(cp[0]) << 16) |
++                     (uint32_t(cp[3]) << 24);
++        std::memcpy(o + 24, &c, 4);
++        std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
++      }
++    } else {
++      for (size_t k = 0; k < nv; k++, o += stride) {
++        size_t v = vptr[k];
++        std::memcpy(o, pos_ptr + v * pos_st, 12);
++        if (normals) {
++          if (has_nrm)
++            std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
++          else
++            std::memcpy(o + 12, current_.normal, 12);
++        }
++        uint32_t c;
++        if (!has_col) {
++          c = const_col;
++        } else if (col_d3d) {
++          std::memcpy(&c, col_ptr + v * col_st, 4);
++        } else {
++          const uint8_t* cp = col_ptr + v * col_st;
++          c = uint32_t(cp[2]) | (uint32_t(cp[1]) << 8) | (uint32_t(cp[0]) << 16) |
++              (uint32_t(col_rgba ? cp[3] : 0xFF) << 24);
++        }
++        std::memcpy(o + nofs, &c, 4);
++        if (ntex == 1) {
++          if (has_tc0)
++            std::memcpy(o + nofs + 4, tc0_ptr + v * tc0_st, 8);
++          else
++            std::memcpy(o + nofs + 4, current_.tc[0], 8);
++        }
+       }
+     }
+   } else {

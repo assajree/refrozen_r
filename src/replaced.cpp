@@ -27,10 +27,30 @@ void f_6F4B6E10_lifted(::recomp::Ctx& c);
 void f_6F4B6EF0_lifted(::recomp::Ctx& c);
 void f_6F4B6F70_lifted(::recomp::Ctx& c);
 void f_6F4B70D0_lifted(::recomp::Ctx& c);
+void f_6F4B7150_lifted(::recomp::Ctx& c);
 void f_6F508EA0_lifted(::recomp::Ctx& c);
+void f_6F5138B0_lifted(::recomp::Ctx& c);
 void f_6F521950_lifted(::recomp::Ctx& c);
+void f_6F5320F0_lifted(::recomp::Ctx& c);
+void f_6F532430_lifted(::recomp::Ctx& c);
+void f_6F533480_lifted(::recomp::Ctx& c);
 void f_6F533A50_lifted(::recomp::Ctx& c);
 void f_6F533BB0_lifted(::recomp::Ctx& c);
+void f_78183BB0_lifted(::recomp::Ctx& c);
+void f_78183D00_lifted(::recomp::Ctx& c);
+void f_78183E50_lifted(::recomp::Ctx& c);
+void f_78183F3A_lifted(::recomp::Ctx& c);
+void f_78183F90_lifted(::recomp::Ctx& c);
+void f_781840EC_lifted(::recomp::Ctx& c);
+void f_7818414A_lifted(::recomp::Ctx& c);
+void f_781841C0_lifted(::recomp::Ctx& c);
+void f_78184310_lifted(::recomp::Ctx& c);
+void f_78184460_lifted(::recomp::Ctx& c);
+void f_781846F0_lifted(::recomp::Ctx& c);
+void f_781847E0_lifted(::recomp::Ctx& c);
+void f_781848E0_lifted(::recomp::Ctx& c);
+void f_7818B0F0_lifted(::recomp::Ctx& c);
+void f_7818B2D0_lifted(::recomp::Ctx& c);
 
 namespace {
 
@@ -761,6 +781,621 @@ void f_6F533BB0(::recomp::Ctx& c) {
   Wr<uint32_t>(B, 0x6FACC8B0u, 0u);
   f_6F533BB0_lifted(c);
   Wr<uint32_t>(B, 0x6FACC8B0u, count);
+}
+
+namespace {
+
+inline void MulMat3x4Neon(const float b[12], const float a[12], float out[12]) {
+#if defined(__aarch64__)
+  const float32x4_t bc0 = {b[0], b[1], b[2], 0.0f};
+  const float32x4_t bc1 = {b[3], b[4], b[5], 0.0f};
+  const float32x4_t bc2 = {b[6], b[7], b[8], 0.0f};
+  const float32x4_t bc3 = {b[9], b[10], b[11], 0.0f};
+  for (int col = 0; col < 3; ++col) {
+    float32x4_t r = vmulq_n_f32(bc0, a[col * 3 + 0]);
+    r = vfmaq_n_f32(r, bc1, a[col * 3 + 1]);
+    r = vfmaq_n_f32(r, bc2, a[col * 3 + 2]);
+    out[col * 3 + 0] = vgetq_lane_f32(r, 0);
+    out[col * 3 + 1] = vgetq_lane_f32(r, 1);
+    out[col * 3 + 2] = vgetq_lane_f32(r, 2);
+  }
+  float32x4_t r3 = vfmaq_n_f32(bc3, bc0, a[9]);
+  r3 = vfmaq_n_f32(r3, bc1, a[10]);
+  r3 = vfmaq_n_f32(r3, bc2, a[11]);
+  out[9] = vgetq_lane_f32(r3, 0);
+  out[10] = vgetq_lane_f32(r3, 1);
+  out[11] = vgetq_lane_f32(r3, 2);
+#else
+  for (int col = 0; col < 3; ++col) {
+    const float x = a[col * 3 + 0], y = a[col * 3 + 1], z = a[col * 3 + 2];
+    out[col * 3 + 0] = b[0] * x + b[3] * y + b[6] * z;
+    out[col * 3 + 1] = b[1] * x + b[4] * y + b[7] * z;
+    out[col * 3 + 2] = b[2] * x + b[5] * y + b[8] * z;
+  }
+  out[9] = b[0] * a[9] + b[3] * a[10] + b[6] * a[11] + b[9];
+  out[10] = b[1] * a[9] + b[4] * a[10] + b[7] * a[11] + b[10];
+  out[11] = b[2] * a[9] + b[5] * a[10] + b[8] * a[11] + b[11];
+#endif
+}
+
+inline float RdF32(const uint8_t* B, uint32_t va) {
+  float v;
+  std::memcpy(&v, B + va, 4u);
+  return v;
+}
+
+inline void WrF32(uint8_t* B, uint32_t va, float v) {
+  std::memcpy(B + va, &v, 4u);
+}
+
+inline uint32_t F32Bits(float v) {
+  uint32_t u;
+  std::memcpy(&u, &v, 4u);
+  return u;
+}
+
+inline void CallGl1(::recomp::Ctx& c, uint32_t iat_va, uint32_t a0, uint32_t call_va) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t t = Rd<uint32_t>(B, iat_va);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+  ::recomp::Dispatch(c, t, call_va);
+}
+
+inline void CallGl2(::recomp::Ctx& c, uint32_t iat_va, uint32_t a0, uint32_t a1, uint32_t call_va) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t t = Rd<uint32_t>(B, iat_va);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a1);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+  ::recomp::Dispatch(c, t, call_va);
+}
+
+inline void CallGl3(::recomp::Ctx& c, uint32_t iat_va, uint32_t a0, uint32_t a1, uint32_t a2,
+                    uint32_t call_va) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t t = Rd<uint32_t>(B, iat_va);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a2);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a1);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, a0);
+  c.esp -= 4u; Wr<uint32_t>(B, c.esp, call_va + 6u);
+  ::recomp::Dispatch(c, t, call_va);
+}
+
+inline void LoadModelViewNegZ(::recomp::Ctx& c, const float m[12]) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const float gl_mat[16] = {
+      m[0], m[1], -m[2], 0.0f,
+      m[3], m[4], -m[5], 0.0f,
+      m[6], m[7], -m[8], 0.0f,
+      m[9], m[10], -m[11], 1.0f,
+  };
+  c.esp -= 64u;
+  const uint32_t buf_va = c.esp;
+  std::memcpy(B + buf_va, gl_mat, 64u);
+  CallGl1(c, 0x6F86D440u, 0x1700u, 0x6F5334FBu);  // glMatrixMode(GL_MODELVIEW)
+  CallGl1(c, 0x6F86D444u, buf_va, 0x6F533505u);   // glLoadMatrixf(gl_mat)
+  c.esp += 64u;
+}
+
+inline bool FastX87Ready(const ::recomp::x87::State& s) {
+  return (s.cw & 0x0C3Fu) == 0x003Fu;  // RN rounding, all exceptions masked
+}
+
+template <typename Fn>
+inline bool TryCiUnary(::recomp::Ctx& c, Fn&& fn, const char* name, int& checks,
+                       void (*lifted)(::recomp::Ctx&)) {
+  if (!FastHotspotsEnabled() || !FastX87Ready(c.fpu)) return false;
+  const uint32_t top = c.fpu.top;
+  if (c.fpu.empty & (1u << top)) return false;
+  double x = 0.0;
+  if (!::recomp::x87::run::ToD(::recomp::x87::run::ToV(c.fpu.r[top]), &x) || !std::isfinite(x))
+    return false;
+  const double r = fn(x);
+  if (!std::isfinite(r)) return false;
+
+  if (VerifyReplacedEnabled() && checks < 20) {
+    ++checks;
+    ::recomp::Ctx ref = c;
+    lifted(ref);
+    double rr = 0.0;
+    bool ok = ::recomp::x87::run::ToD(::recomp::x87::run::ToV(ref.fpu.r[ref.fpu.top]), &rr);
+    double err = ok ? std::fabs(r - rr) : 1e30;
+    double tol = 1e-6 * (1.0 + std::fabs(rr));
+    if (!ok || err > tol || ref.fpu.top != top || ref.fpu.empty != c.fpu.empty ||
+        ref.esp != c.esp + 4u) {
+      ::recomp::WarnF("verify %s MISMATCH #%d: x=%g got=%g ref=%g err=%g top=%u/%u empty=%02X/%02X\n",
+                      name, checks, x, r, rr, err, top, ref.fpu.top, c.fpu.empty, ref.fpu.empty);
+    } else if (checks == 20) {
+      ::recomp::WarnF("verify %s: 20/20 PASS (last_err=%g)\n", name, err);
+    }
+    c = ref;
+    return true;
+  }
+
+  c.fpu.r[top] = ::recomp::x87::run::ToF80(::recomp::x87::run::FromD(r));
+  c.esp += 4u;
+  return true;
+}
+
+template <typename Fn>
+inline bool TryCiBinary(::recomp::Ctx& c, Fn&& fn, const char* name, int& checks,
+                        void (*lifted)(::recomp::Ctx&)) {
+  if (!FastHotspotsEnabled() || !FastX87Ready(c.fpu)) return false;
+  const uint32_t top = c.fpu.top;
+  const uint32_t st1 = (top + 1u) & 7u;
+  if ((c.fpu.empty & ((1u << top) | (1u << st1))) != 0u) return false;
+  double a = 0.0, b = 0.0;  // ST(1)=arg0, ST(0)=arg1
+  if (!::recomp::x87::run::ToD(::recomp::x87::run::ToV(c.fpu.r[st1]), &a) || !std::isfinite(a) ||
+      !::recomp::x87::run::ToD(::recomp::x87::run::ToV(c.fpu.r[top]), &b) || !std::isfinite(b))
+    return false;
+  const double r = fn(a, b);
+  if (!std::isfinite(r)) return false;
+
+  const uint8_t new_empty = uint8_t(c.fpu.empty | (1u << top));
+  if (VerifyReplacedEnabled() && checks < 20) {
+    ++checks;
+    ::recomp::Ctx ref = c;
+    lifted(ref);
+    double rr = 0.0;
+    bool ok = ::recomp::x87::run::ToD(::recomp::x87::run::ToV(ref.fpu.r[ref.fpu.top]), &rr);
+    double err = ok ? std::fabs(r - rr) : 1e30;
+    double tol = 1e-6 * (1.0 + std::fabs(rr));
+    if (!ok || err > tol || ref.fpu.top != st1 || ref.fpu.empty != new_empty ||
+        ref.esp != c.esp + 4u) {
+      ::recomp::WarnF("verify %s MISMATCH #%d: a=%g b=%g got=%g ref=%g err=%g top=%u/%u empty=%02X/%02X\n",
+                      name, checks, a, b, r, rr, err, st1, ref.fpu.top, new_empty, ref.fpu.empty);
+    } else if (checks == 20) {
+      ::recomp::WarnF("verify %s: 20/20 PASS (last_err=%g)\n", name, err);
+    }
+    c = ref;
+    return true;
+  }
+
+  c.fpu.empty = new_empty;
+  c.fpu.top = uint8_t(st1);
+  c.fpu.r[st1] = ::recomp::x87::run::ToF80(::recomp::x87::run::FromD(r));
+  c.esp += 4u;
+  return true;
+}
+
+template <typename Fn>
+inline bool TryCdeclF64(::recomp::Ctx& c, Fn&& fn, const char* name, int& checks,
+                        void (*lifted)(::recomp::Ctx&)) {
+  if (!FastHotspotsEnabled() || !FastX87Ready(c.fpu)) return false;
+  const uint32_t new_top = (c.fpu.top - 1u) & 7u;
+  if ((c.fpu.empty & (1u << new_top)) == 0u) return false;  // x87 stack full
+  double x = 0.0;
+  std::memcpy(&x, ::recomp::g_guest_base + c.esp + 4u, 8u);
+  if (!std::isfinite(x)) return false;
+  const double r = fn(x);
+  if (!std::isfinite(r)) return false;
+
+  const uint8_t new_empty = uint8_t(c.fpu.empty & ~(1u << new_top));
+  if (VerifyReplacedEnabled() && checks < 20) {
+    ++checks;
+    ::recomp::Ctx ref = c;
+    lifted(ref);
+    double rr = 0.0;
+    bool ok = ::recomp::x87::run::ToD(::recomp::x87::run::ToV(ref.fpu.r[ref.fpu.top]), &rr);
+    double err = ok ? std::fabs(r - rr) : 1e30;
+    if (!ok || err > 1e-12 || ref.fpu.top != new_top || ref.fpu.empty != new_empty ||
+        ref.esp != c.esp + 4u) {
+      ::recomp::WarnF("verify %s MISMATCH #%d: x=%g got=%g ref=%g err=%g top=%u/%u empty=%02X/%02X\n",
+                      name, checks, x, r, rr, err, new_top, ref.fpu.top, new_empty, ref.fpu.empty);
+    } else if (checks == 20) {
+      ::recomp::WarnF("verify %s: 20/20 PASS (last_err=%g)\n", name, err);
+    }
+    c = ref;
+    return true;
+  }
+
+  c.fpu.top = uint8_t(new_top);
+  c.fpu.empty = new_empty;
+  c.fpu.r[new_top] = ::recomp::x87::run::ToF80(::recomp::x87::run::FromD(r));
+  c.esp += 4u;
+  return true;
+}
+
+}  // namespace
+
+// Mat3x4::RotateByQuat (__thiscall: ecx=mat3x4*, [esp+4]=quat*, ret 4).
+void f_6F4B7150(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F4B7150_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t m_va = c.ecx;
+  const uint32_t q_va = Rd<uint32_t>(B, c.esp + 4u);
+  float q[4], m[12], out[12];
+  std::memcpy(q, B + q_va, 16u);
+  LoadMat3x4(B, m_va, m);
+  const float x2 = 2.0f * q[0], y2 = 2.0f * q[1], z2 = 2.0f * q[2];
+  const float xx = q[0] * x2, xy = q[0] * y2, xz = q[0] * z2;
+  const float yy = q[1] * y2, yz = q[1] * z2, zz = q[2] * z2;
+  const float wx = q[3] * x2, wy = q[3] * y2, wz = q[3] * z2;
+  const float rot[12] = {
+      1.0f - (yy + zz), xy + wz,          xz - wy,
+      xy - wz,          1.0f - (xx + zz), yz + wx,
+      xz + wy,          yz - wx,          1.0f - (xx + yy),
+      0.0f,             0.0f,             0.0f,
+  };
+  MulMat3x4Neon(m, rot, out);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4B7150_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, m_va, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4B7150 MISMATCH #%d: err=%g esp=%08X/%08X\n",
+                        checks, err, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F4B7150: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, m_va, out);
+  c.esp += 8u;
+}
+
+// MatStack::MulBasis (__fastcall: ecx=vec3* c0, edx=vec3* c1, [esp+4]=vec3* c2, ret 4).
+void f_6F5138B0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F5138B0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t c2_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t top_va = Rd<uint32_t>(B, 0x6FACBCCCu);
+  float basis[12], cur[12], out[12];
+  std::memcpy(basis + 0, B + c.ecx, 12u);
+  std::memcpy(basis + 3, B + c.edx, 12u);
+  std::memcpy(basis + 6, B + c2_va, 12u);
+  basis[9] = basis[10] = basis[11] = 0.0f;
+  LoadMat3x4(B, top_va, cur);
+  MulMat3x4Neon(cur, basis, out);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 20) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F5138B0_lifted(ref);
+      float ro[12];
+      LoadMat3x4(B, top_va, ro);
+      float err = MaxDiff(out, ro, 12);
+      if (err > 1e-4f || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F5138B0 MISMATCH #%d: err=%g esp=%08X/%08X\n",
+                        checks, err, c.esp + 8u, ref.esp);
+      } else if (checks == 20) {
+        ::recomp::WarnF("verify f_6F5138B0: 20/20 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  StoreMat3x4(B, top_va, out);
+  c.esp += 8u;
+}
+
+// CGxDeviceOpenGl::LoadModelViewNegZ (__thiscall: [esp+4]=mat3x4*, ret 4). Render-only.
+void f_6F533480(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F533480_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t mat_va = Rd<uint32_t>(B, c.esp + 4u);
+  float m[12];
+  LoadMat3x4(B, mat_va, m);
+  c.esp += 8u;
+  LoadModelViewNegZ(c, m);
+}
+
+// CGxDeviceOpenGl::SyncFog (__thiscall: ecx=this, ret). Render-only.
+void f_6F5320F0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F5320F0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const uint32_t mode = Rd<uint32_t>(B, self + 0x374u);
+  const float fstart = RdF32(B, self + 0x378u);
+  const float fend = RdF32(B, self + 0x37Cu);
+  const float fdens = RdF32(B, self + 0x380u);
+  const uint32_t fcol = Rd<uint32_t>(B, self + 0x384u);
+
+  const bool mode_chg = (mode != Rd<uint32_t>(B, self + 0x4F0u));
+  const bool start_chg = !(fstart == RdF32(B, self + 0x4F4u));
+  const bool end_chg = !(fend == RdF32(B, self + 0x4F8u));
+  const bool dens_chg = !(fdens == RdF32(B, self + 0x4FCu));
+  const bool col_chg = (fcol != Rd<uint32_t>(B, self + 0x500u));
+
+  if (!mode_chg && !start_chg && !end_chg && !dens_chg && !col_chg) {
+    c.esp += 4u;
+    return;
+  }
+
+  c.esp += 4u;
+  if (mode_chg) {
+    const uint32_t gl_mode = Rd<uint32_t>(B, 0x6FA8902Cu + mode * 4u);
+    CallGl2(c, 0x6F86D484u, 0xB65u, gl_mode, 0x6F532111u);  // glFogi(GL_FOG_MODE, ...)
+    Wr<uint32_t>(B, self + 0x4F0u, mode);
+  }
+  if (start_chg) {
+    CallGl2(c, 0x6F86D488u, 0xB63u, F32Bits(fstart), 0x6F53214Eu);  // glFogf(GL_FOG_START, ...)
+    WrF32(B, self + 0x4F4u, fstart);
+  }
+  if (end_chg) {
+    CallGl2(c, 0x6F86D488u, 0xB64u, F32Bits(fend), 0x6F532180u);  // glFogf(GL_FOG_END, ...)
+    WrF32(B, self + 0x4F8u, fend);
+  }
+  if (dens_chg) {
+    CallGl2(c, 0x6F86D488u, 0xB62u, F32Bits(fdens), 0x6F5321B2u);  // glFogf(GL_FOG_DENSITY, ...)
+    WrF32(B, self + 0x4FCu, fdens);
+  }
+  if (col_chg) {
+    constexpr double kInv255 = 0.003921568859368563;  // exact game.dll [0x6F957630]
+    const float rgba[4] = {
+        float(double(Rd<uint8_t>(B, self + 0x386u)) * kInv255),
+        float(double(Rd<uint8_t>(B, self + 0x385u)) * kInv255),
+        float(double(Rd<uint8_t>(B, self + 0x384u)) * kInv255),
+        float(double(Rd<uint8_t>(B, self + 0x387u)) * kInv255),
+    };
+    c.esp -= 16u;
+    const uint32_t ptr = c.esp;
+    std::memcpy(B + ptr, rgba, 16u);
+    CallGl2(c, 0x6F86D48Cu, 0xB66u, ptr, 0x6F532231u);  // glFogfv(GL_FOG_COLOR, rgba)
+    c.esp += 16u;
+    Wr<uint32_t>(B, self + 0x500u, fcol);
+  }
+}
+
+// CGxDeviceOpenGl::SyncLights (__thiscall: ecx=this, ret). Render-only.
+void f_6F532430(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F532430_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const float a0 = RdF32(B, self + 0x36Cu);
+  const float a1 = RdF32(B, self + 0x370u);
+  const bool atten_dirty = !(a0 == RdF32(B, self + 0x4E8u)) || !(a1 == RdF32(B, self + 0x4ECu));
+  const uint32_t view_dirty = Rd<uint32_t>(B, self + 0xBE0u);
+
+  uint32_t any_light_dirty = 0u;
+  for (uint32_t i = 0; i < 8u; ++i) {
+    any_light_dirty |= Rd<uint32_t>(B, self + 0x4C8u + i * 4u);
+  }
+
+  if (!atten_dirty && !view_dirty && !any_light_dirty) {
+    c.esp += 4u;
+    return;
+  }
+
+  if (atten_dirty) {
+    WrF32(B, self + 0x4E8u, a0);
+    WrF32(B, self + 0x4ECu, a1);
+  }
+
+  c.esp += 4u;
+  bool loaded_view = false;
+  constexpr double kInv255 = 0.003921568859368563;  // exact game.dll [0x6F957630]
+
+  c.esp -= 16u;
+  const uint32_t vec_va = c.esp;
+
+  for (uint32_t i = 0; i < 8u; ++i) {
+    const uint32_t gl_light = 0x4000u + i;
+    const uint32_t ebp = self + 0x4C8u + i * 4u;
+    const uint32_t esi = self + 0x238u + i * 0x24u;
+    const uint32_t dirty = Rd<uint32_t>(B, ebp);
+    const uint32_t vdirty_now = Rd<uint32_t>(B, self + 0xBE0u);
+
+    const uint32_t ltype = Rd<uint32_t>(B, esi - 0x08u);
+    const float lx = RdF32(B, esi - 0x04u);
+    const float ly = RdF32(B, esi + 0x00u);
+    const float lz = RdF32(B, esi + 0x04u);
+
+    bool update_pos = false;
+    if (dirty == 0u) {
+      update_pos = (vdirty_now != 0u);
+    } else {
+      update_pos = (vdirty_now != 0u) || (ltype != Rd<uint32_t>(B, esi + 0x174u)) ||
+                   !(lx == RdF32(B, esi + 0x178u)) || !(ly == RdF32(B, esi + 0x17Cu)) ||
+                   !(lz == RdF32(B, esi + 0x180u));
+    }
+
+    if (update_pos) {
+      if (!loaded_view) {
+        float vm[12];
+        LoadMat3x4(B, self + 0x13Cu, vm);
+        LoadModelViewNegZ(c, vm);
+        loaded_view = true;
+      }
+      float pos[4];
+      if (ltype != 0u) {
+        pos[0] = lx; pos[1] = ly; pos[2] = lz; pos[3] = 1.0f;
+      } else {
+        pos[0] = -lx; pos[1] = -ly; pos[2] = -lz; pos[3] = 0.0f;
+        const float len2 = pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2];
+        if (std::fabs(len2) > 2.384185791015625e-07f) {
+          const float inv = 1.0f / std::sqrt(len2);
+          pos[0] *= inv; pos[1] *= inv; pos[2] *= inv;
+        }
+      }
+      std::memcpy(B + vec_va, pos, 16u);
+      CallGl3(c, 0x6F86D474u, gl_light, 0x1203u, vec_va, 0x6F532622u);  // glLightfv(GL_POSITION)
+    }
+
+    if (dirty != 0u) {
+      const uint32_t en = Rd<uint32_t>(B, esi - 0x0Cu);
+      if (en != Rd<uint32_t>(B, esi + 0x170u)) {
+        CallGl1(c, en ? 0x6F86D4A0u : 0x6F86D498u, gl_light, en ? 0x6F532642u : 0x6F53264Au);
+      }
+      const uint32_t amb_c = Rd<uint32_t>(B, esi + 0x08u);
+      const float amb_i = RdF32(B, esi + 0x10u);
+      if (amb_c != Rd<uint32_t>(B, esi + 0x184u) || !(amb_i == RdF32(B, esi + 0x18Cu))) {
+        const double sc = double(amb_i) * kInv255;
+        const float rgba[4] = {
+            float(double(Rd<uint8_t>(B, esi + 0x0Au)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x09u)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x08u)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x0Bu)) * sc),
+        };
+        std::memcpy(B + vec_va, rgba, 16u);
+        CallGl3(c, 0x6F86D474u, gl_light, 0x1200u, vec_va, 0x6F5326F9u);  // glLightfv(GL_AMBIENT)
+      }
+      const uint32_t dif_c = Rd<uint32_t>(B, esi + 0x0Cu);
+      const float dif_i = RdF32(B, esi + 0x14u);
+      if (dif_c != Rd<uint32_t>(B, esi + 0x188u) || !(dif_i == RdF32(B, esi + 0x190u))) {
+        const double sc = double(dif_i) * kInv255;
+        const float rgba[4] = {
+            float(double(Rd<uint8_t>(B, esi + 0x0Eu)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x0Du)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x0Cu)) * sc),
+            float(double(Rd<uint8_t>(B, esi + 0x0Fu)) * sc),
+        };
+        std::memcpy(B + vec_va, rgba, 16u);
+        CallGl3(c, 0x6F86D474u, gl_light, 0x1201u, vec_va, 0x6F5327A8u);  // glLightfv(GL_DIFFUSE)
+      }
+      std::memcpy(B + esi + 0x170u, B + esi - 0x0Cu, 36u);
+      Wr<uint32_t>(B, ebp, 0u);
+    }
+
+    if (atten_dirty) {
+      CallGl3(c, 0x6F86D478u, gl_light, 0x1208u, F32Bits(a0), 0x6F53281Cu);
+      CallGl3(c, 0x6F86D478u, gl_light, 0x1209u, F32Bits(a1), 0x6F532832u);
+    }
+  }
+
+  c.esp += 16u;
+
+  if (Rd<uint32_t>(B, self + 0xBE0u) != 0u || loaded_view) {
+    float view_m[12], world_m[12], mv[12];
+    LoadMat3x4(B, self + 0x13Cu, view_m);
+    LoadMat3x4(B, self + 0x16Cu, world_m);
+    MulMat3x4Neon(view_m, world_m, mv);
+    LoadModelViewNegZ(c, mv);
+    Wr<uint32_t>(B, self + 0xBE0u, 0u);
+  }
+}
+
+// ---- msvcr80.dll hot math transcendentals (REFROZEN_FAST_FP=1) ----
+
+void f_78183BB0(::recomp::Ctx& c) {  // _CIacos
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::acos(x); }, "_CIacos", checks, f_78183BB0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78183BB0_lifted(c);
+}
+
+void f_78183D00(::recomp::Ctx& c) {  // _CIasin
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::asin(x); }, "_CIasin", checks, f_78183D00_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78183D00_lifted(c);
+}
+
+void f_78183E50(::recomp::Ctx& c) {  // _CIatan
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::atan(x); }, "_CIatan", checks, f_78183E50_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78183E50_lifted(c);
+}
+
+void f_78183F3A(::recomp::Ctx& c) {  // _CIatan2
+  static int checks = 0;
+  if (TryCiBinary(c, [](double y, double x) { return std::atan2(y, x); }, "_CIatan2", checks,
+                  f_78183F3A_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78183F3A_lifted(c);
+}
+
+void f_78183F90(::recomp::Ctx& c) {  // _CIcos
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::cos(x); }, "_CIcos", checks, f_78183F90_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78183F90_lifted(c);
+}
+
+void f_781840EC(::recomp::Ctx& c) {  // _CIexp
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::exp(x); }, "_CIexp", checks, f_781840EC_lifted))
+    return;
+  LIFT_MUSTTAIL return f_781840EC_lifted(c);
+}
+
+void f_7818414A(::recomp::Ctx& c) {  // _CIfmod
+  static int checks = 0;
+  if (TryCiBinary(c, [](double x, double y) { return std::fmod(x, y); }, "_CIfmod", checks,
+                  f_7818414A_lifted))
+    return;
+  LIFT_MUSTTAIL return f_7818414A_lifted(c);
+}
+
+void f_781841C0(::recomp::Ctx& c) {  // _CIlog
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::log(x); }, "_CIlog", checks, f_781841C0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_781841C0_lifted(c);
+}
+
+void f_78184310(::recomp::Ctx& c) {  // _CIlog10
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::log10(x); }, "_CIlog10", checks, f_78184310_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78184310_lifted(c);
+}
+
+void f_78184460(::recomp::Ctx& c) {  // _CIpow
+  static int checks = 0;
+  if (TryCiBinary(c, [](double x, double y) { return std::pow(x, y); }, "_CIpow", checks,
+                  f_78184460_lifted))
+    return;
+  LIFT_MUSTTAIL return f_78184460_lifted(c);
+}
+
+void f_781846F0(::recomp::Ctx& c) {  // _CIsin
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::sin(x); }, "_CIsin", checks, f_781846F0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_781846F0_lifted(c);
+}
+
+void f_781847E0(::recomp::Ctx& c) {  // _CIsqrt
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::sqrt(x); }, "_CIsqrt", checks, f_781847E0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_781847E0_lifted(c);
+}
+
+void f_781848E0(::recomp::Ctx& c) {  // _CItan
+  static int checks = 0;
+  if (TryCiUnary(c, [](double x) { return std::tan(x); }, "_CItan", checks, f_781848E0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_781848E0_lifted(c);
+}
+
+void f_7818B0F0(::recomp::Ctx& c) {  // ceil
+  static int checks = 0;
+  if (TryCdeclF64(c, [](double x) { return std::ceil(x); }, "ceil", checks, f_7818B0F0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_7818B0F0_lifted(c);
+}
+
+void f_7818B2D0(::recomp::Ctx& c) {  // floor
+  static int checks = 0;
+  if (TryCdeclF64(c, [](double x) { return std::floor(x); }, "floor", checks, f_7818B2D0_lifted))
+    return;
+  LIFT_MUSTTAIL return f_7818B2D0_lifted(c);
 }
 
 }  // namespace recomp::gen
