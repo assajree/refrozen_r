@@ -1,0 +1,406 @@
+From 275a94bf7a892f14e3c2dc1468af83d65dca28f9 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 16:37:34 +0700
+Subject: [PATCH] perf(r36h): add gl::Context dirty-light/matrix early-outs,
+ fast ReadFv, and flat GlesDevice lights
+
+---
+ src/runtime/gfx/gles_device.cpp |  89 +++++++++++++++---
+ src/runtime/gl/context.cpp      | 156 +++++++++++++++++++++-----------
+ src/runtime/gl/context.h        |   3 +
+ src/runtime/hle/opengl32.cpp    |  21 ++++-
+ 4 files changed, 198 insertions(+), 71 deletions(-)
+
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 1272cd7..58d44ff 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2570,6 +2570,15 @@ class GlesDevice final : public Device {
+ 
+   void SetLight(uint32_t i, const Light& li) override {
+     std::lock_guard<std::recursive_mutex> l(mu_);
++    if (i < 8u) {
++      const uint8_t bit = uint8_t(1u << i);
++      if ((lights_fast_valid_ & bit) && std::memcmp(&lights_fast_[i], &li, sizeof(li)) == 0) return;
++      lights_fast_[i] = li;
++      lights_fast_valid_ |= bit;
++      xform_dirty_ = true;
++      vs_dirty_ = true;
++      return;
++    }
+     auto it = lights_.find(i);
+     if (it != lights_.end() && std::memcmp(&it->second, &li, sizeof(li)) == 0) return;
+     lights_[i] = li;
+@@ -2579,6 +2588,23 @@ class GlesDevice final : public Device {
+ 
+   void LightEnable(uint32_t i, bool e) override {
+     std::lock_guard<std::recursive_mutex> l(mu_);
++    if (i < 8u) {
++      const uint8_t bit = uint8_t(1u << i);
++      const bool was_on = (lights_fast_on_ & bit) != 0;
++      if (was_on == e) return;
++      if (e) {
++        lights_fast_on_ |= bit;
++        if (!(lights_fast_valid_ & bit)) {
++          lights_fast_[i] = DefaultLight();
++          lights_fast_valid_ |= bit;
++        }
++      } else {
++        lights_fast_on_ &= uint8_t(~bit);
++      }
++      xform_dirty_ = true;
++      vs_dirty_ = true;
++      return;
++    }
+     bool was_on = lights_on_.count(i) != 0;
+     if (was_on == e) return;
+     if (e) {
+@@ -6367,31 +6393,61 @@ class GlesDevice final : public Device {
+           }
+       }
+       int n = 0;
+-      for (uint32_t idx : lights_on_) {
+-        if (n == 8) break;
+-        const Light& l = lights_[idx];
++      auto emit_light = [&](const Light& l) {
++        if (n == 8) return;
+         GpuLight& g = u.lights[n++];
+         Vec4(g.diffuse, l.diffuse);
+         Vec4(g.specular, l.specular);
+         Vec4(g.ambient, l.ambient);
+-        float p[4] = {l.position[0], l.position[1], l.position[2], 1};
+-        float d[4] = {l.direction[0], l.direction[1], l.direction[2], 0};
+-        for (int c = 0; c < 3; c++) {
+-          g.position[c] = p[0] * view_[c] + p[1] * view_[4 + c] + p[2] * view_[8 + c] + view_[12 + c];
+-          g.direction[c] = -(d[0] * view_[c] + d[1] * view_[4 + c] + d[2] * view_[8 + c]);
++        if (l.type != 3) {
++          for (int c = 0; c < 3; c++) {
++            g.position[c] = l.position[0] * view_[c] + l.position[1] * view_[4 + c] +
++                            l.position[2] * view_[8 + c] + view_[12 + c];
++          }
++          g.position[3] = l.range > 0 ? l.range : 1e30f;
++        } else {
++          g.position[0] = g.position[1] = g.position[2] = 0.0f;
++          g.position[3] = l.range > 0 ? l.range : 1e30f;
++        }
++        if (l.type != 1) {
++          for (int c = 0; c < 3; c++) {
++            g.direction[c] = -(l.direction[0] * view_[c] + l.direction[1] * view_[4 + c] +
++                               l.direction[2] * view_[8 + c]);
++          }
++          float len = std::sqrt(g.direction[0] * g.direction[0] + g.direction[1] * g.direction[1] +
++                                g.direction[2] * g.direction[2]);
++          if (len > 0) {
++            float inv = 1.0f / len;
++            g.direction[0] *= inv;
++            g.direction[1] *= inv;
++            g.direction[2] *= inv;
++          }
++        } else {
++          g.direction[0] = g.direction[1] = g.direction[2] = 0.0f;
+         }
+-        float len = std::sqrt(g.direction[0] * g.direction[0] + g.direction[1] * g.direction[1] +
+-                              g.direction[2] * g.direction[2]);
+-        if (len > 0)
+-          for (int c = 0; c < 3; c++) g.direction[c] /= len;
+-        g.position[3] = l.range > 0 ? l.range : 1e30f;
+         g.direction[3] = l.falloff;
+         g.atten[0] = l.attenuation0;
+         g.atten[1] = l.attenuation1;
+         g.atten[2] = l.attenuation2;
+         g.atten[3] = float(l.type);
+-        g.spot[0] = std::cos(l.theta / 2);
+-        g.spot[1] = std::cos(l.phi / 2);
++        if (l.type == 2) {
++          g.spot[0] = std::cos(l.theta / 2);
++          g.spot[1] = std::cos(l.phi / 2);
++        } else {
++          g.spot[0] = g.spot[1] = 1.0f;
++        }
++      };
++      uint8_t mask = lights_fast_on_;
++      while (mask != 0u) {
++        uint32_t idx = uint32_t(__builtin_ctz(mask));
++        mask &= uint8_t(mask - 1u);
++        emit_light(lights_fast_[idx]);
++      }
++      if (!lights_on_.empty()) {
++        for (uint32_t idx : lights_on_) {
++          if (n == 8) break;
++          emit_light(lights_[idx]);
++        }
+       }
+       u.mode4[3] = n;
+       xform_dirty_ = false;
+@@ -6705,6 +6761,9 @@ class GlesDevice final : public Device {
+   Viewport viewport_{};
+   Rect scissor_{};
+   Material material_{};
++  std::array<Light, 8> lights_fast_{};
++  uint8_t lights_fast_valid_ = 0;
++  uint8_t lights_fast_on_ = 0;
+   std::map<uint32_t, Light> lights_;
+   std::set<uint32_t> lights_on_;
+   bool vs_dirty_ = true, fs_dirty_ = true;
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 293bd9d..7c4d07a 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -935,25 +935,40 @@ void Context::Light(Enum light, Enum pname, const float* v) {
+   if (i < 0 || i >= 8) return Error(INVALID_ENUM, "glLight");
+   LightState& L = lights_[i];
+   const float* mv = stacks_[0].back().data();
++  bool changed = false;
+   switch (pname) {
+-    case AMBIENT: std::copy_n(v, 4, L.ambient); break;
+-    case DIFFUSE: std::copy_n(v, 4, L.diffuse); break;
+-    case SPECULAR: std::copy_n(v, 4, L.specular); break;
+-    case POSITION:  // stored in eye space: transformed by the modelview now
++    case AMBIENT:
++      if (std::memcmp(L.ambient, v, 16u) != 0) { std::memcpy(L.ambient, v, 16u); changed = true; }
++      break;
++    case DIFFUSE:
++      if (std::memcmp(L.diffuse, v, 16u) != 0) { std::memcpy(L.diffuse, v, 16u); changed = true; }
++      break;
++    case SPECULAR:
++      if (std::memcmp(L.specular, v, 16u) != 0) { std::memcpy(L.specular, v, 16u); changed = true; }
++      break;
++    case POSITION: {  // stored in eye space: transformed by the modelview now
++      float pos[4];
+       for (int r = 0; r < 4; r++)
+-        L.position[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2] + mv[12 + r] * v[3];
++        pos[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2] + mv[12 + r] * v[3];
++      if (std::memcmp(L.position, pos, 16u) != 0) { std::memcpy(L.position, pos, 16u); changed = true; }
+       break;
+-    case SPOT_DIRECTION:
++    }
++    case SPOT_DIRECTION: {
++      float dir[3];
+       for (int r = 0; r < 3; r++)
+-        L.spot_dir[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2];
++        dir[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2];
++      if (std::memcmp(L.spot_dir, dir, 12u) != 0) { std::memcpy(L.spot_dir, dir, 12u); changed = true; }
+       break;
+-    case SPOT_EXPONENT: L.spot_exp = v[0]; break;
+-    case SPOT_CUTOFF: L.spot_cutoff = v[0]; break;
+-    case CONSTANT_ATTENUATION: L.att[0] = v[0]; break;
+-    case LINEAR_ATTENUATION: L.att[1] = v[0]; break;
+-    case QUADRATIC_ATTENUATION: L.att[2] = v[0]; break;
++    }
++    case SPOT_EXPONENT: if (L.spot_exp != v[0]) { L.spot_exp = v[0]; changed = true; } break;
++    case SPOT_CUTOFF: if (L.spot_cutoff != v[0]) { L.spot_cutoff = v[0]; changed = true; } break;
++    case CONSTANT_ATTENUATION: if (L.att[0] != v[0]) { L.att[0] = v[0]; changed = true; } break;
++    case LINEAR_ATTENUATION: if (L.att[1] != v[0]) { L.att[1] = v[0]; changed = true; } break;
++    case QUADRATIC_ATTENUATION: if (L.att[2] != v[0]) { L.att[2] = v[0]; changed = true; } break;
+     default: Unsupported("glLight", pname); return;
+   }
++  if (!changed) return;
++  light_dirty_mask_ |= uint8_t(1u << i);
+   lighting_dirty_ = true;
+   state_dirty_ = true;
+ }
+@@ -961,9 +976,11 @@ void Context::Light(Enum light, Enum pname, const float* v) {
+ void Context::LightModel(Enum pname, const float* v) {
+   switch (pname) {
+     case LIGHT_MODEL_AMBIENT:
+-      std::copy_n(v, 4, model_ambient_);
+-      lighting_dirty_ = true;
+-      state_dirty_ = true;
++      if (std::memcmp(model_ambient_, v, 16u) != 0) {
++        std::memcpy(model_ambient_, v, 16u);
++        lighting_dirty_ = true;
++        state_dirty_ = true;
++      }
+       break;
+     case LIGHT_MODEL_LOCAL_VIEWER:
+     case LIGHT_MODEL_TWO_SIDE:
+@@ -975,18 +992,31 @@ void Context::LightModel(Enum pname, const float* v) {
+ 
+ void Context::Material(Enum face, Enum pname, const float* v) {
+   if (face == BACK) return;  // one-sided lighting: back materials unused
++  bool changed = false;
+   switch (pname) {
+-    case AMBIENT: std::copy_n(v, 4, mat_ambient_); break;
+-    case DIFFUSE: std::copy_n(v, 4, mat_diffuse_); break;
++    case AMBIENT:
++      if (std::memcmp(mat_ambient_, v, 16u) != 0) { std::memcpy(mat_ambient_, v, 16u); changed = true; }
++      break;
++    case DIFFUSE:
++      if (std::memcmp(mat_diffuse_, v, 16u) != 0) { std::memcpy(mat_diffuse_, v, 16u); changed = true; }
++      break;
+     case AMBIENT_AND_DIFFUSE:
+-      std::copy_n(v, 4, mat_ambient_);
+-      std::copy_n(v, 4, mat_diffuse_);
++      if (std::memcmp(mat_ambient_, v, 16u) != 0) { std::memcpy(mat_ambient_, v, 16u); changed = true; }
++      if (std::memcmp(mat_diffuse_, v, 16u) != 0) { std::memcpy(mat_diffuse_, v, 16u); changed = true; }
++      break;
++    case SPECULAR:
++      if (std::memcmp(mat_specular_, v, 16u) != 0) { std::memcpy(mat_specular_, v, 16u); changed = true; }
++      break;
++    case EMISSION:
++      if (std::memcmp(mat_emission_, v, 16u) != 0) { std::memcpy(mat_emission_, v, 16u); changed = true; }
++      break;
++    case SHININESS:
++      if (mat_shininess_ != v[0]) { mat_shininess_ = v[0]; changed = true; }
+       break;
+-    case SPECULAR: std::copy_n(v, 4, mat_specular_); break;
+-    case EMISSION: std::copy_n(v, 4, mat_emission_); break;
+-    case SHININESS: mat_shininess_ = v[0]; break;
+     default: Unsupported("glMaterial", pname); return;
+   }
++  if (!changed) return;
++  mat_dirty_flag_ = true;
+   lighting_dirty_ = true;
+   state_dirty_ = true;
+ }
+@@ -1019,13 +1049,17 @@ void Context::MatrixMode(Enum mode) {
+ }
+ 
+ void Context::LoadIdentity() {
+-  auto id = Identity();
+-  std::copy(id.begin(), id.end(), Top());
++  static constexpr std::array<float, 16> id = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
++  float* top = Top();
++  if (std::memcmp(top, id.data(), 64u) == 0) return;
++  std::memcpy(top, id.data(), 64u);
+   MarkMatrix();
+ }
+ 
+ void Context::LoadMatrix(const float m[16]) {
+-  std::copy_n(m, 16, Top());
++  float* top = Top();
++  if (std::memcmp(top, m, 64u) == 0) return;
++  std::memcpy(top, m, 64u);
+   MarkMatrix();
+ }
+ 
+@@ -1239,37 +1273,51 @@ void Context::ApplyState() {
+       RS(RS_SPECULARMATERIALSOURCE, src(SPECULAR));
+       RS(RS_EMISSIVEMATERIALSOURCE, src(EMISSION));
+       auto col = [](const float* f) { return gfx::Color{f[0], f[1], f[2], f[3]}; };
+-      dev_->SetMaterial({col(mat_diffuse_), col(mat_ambient_), col(mat_specular_),
+-                         col(mat_emission_), mat_shininess_});
+-      for (int i = 0; i < 8; i++) {
+-        bool on = HasCap(1u << (kCapLightShift + i));
+-        dev_->LightEnable(uint32_t(i), on);
+-        if (!on) continue;
+-        const LightState& L = lights_[i];
+-        gfx::Light d{};
+-        d.diffuse = col(L.diffuse);
+-        d.specular = col(L.specular);
+-        d.ambient = col(L.ambient);
+-        d.attenuation0 = L.att[0];
+-        d.attenuation1 = L.att[1];
+-        d.attenuation2 = L.att[2];
+-        d.range = 1e15f;  // GL lights reach everywhere
+-        if (L.position[3] == 0) {
+-          d.type = 3;  // directional: travels away from the given position
+-          for (int k = 0; k < 3; k++) d.direction[k] = -L.position[k];
+-        } else {
+-          for (int k = 0; k < 3; k++) d.position[k] = L.position[k] / L.position[3];
+-          d.type = 1;  // point
+-          if (L.spot_cutoff != 180) {
+-            Unsupported("spot light", Enum(i));
+-            d.type = 2;
+-            std::copy_n(L.spot_dir, 3, d.direction);
+-            d.phi = 2 * L.spot_cutoff * float(std::numbers::pi) / 180;
+-            d.theta = 0;
+-            d.falloff = 1;
++      if (mat_dirty_flag_) {
++        mat_dirty_flag_ = false;
++        dev_->SetMaterial({col(mat_diffuse_), col(mat_ambient_), col(mat_specular_),
++                           col(mat_emission_), mat_shininess_});
++      }
++      const uint8_t cur_en = uint8_t((enabled_bits_ >> kCapLightShift) & 0xFFu);
++      const uint8_t en_diff = uint8_t(cur_en ^ last_light_en_);
++      if (en_diff != 0u) {
++        for (int i = 0; i < 8; i++) {
++          if (en_diff & (1u << i)) dev_->LightEnable(uint32_t(i), (cur_en & (1u << i)) != 0);
++        }
++        last_light_en_ = cur_en;
++      }
++      const uint8_t upload = uint8_t((light_dirty_mask_ | en_diff) & cur_en);
++      if (upload != 0u) {
++        light_dirty_mask_ &= uint8_t(~upload);
++        for (int i = 0; i < 8; i++) {
++          if (!(upload & (1u << i))) continue;
++          const LightState& L = lights_[i];
++          gfx::Light d{};
++          d.diffuse = col(L.diffuse);
++          d.specular = col(L.specular);
++          d.ambient = col(L.ambient);
++          d.attenuation0 = L.att[0];
++          d.attenuation1 = L.att[1];
++          d.attenuation2 = L.att[2];
++          d.range = 1e15f;  // GL lights reach everywhere
++          if (L.position[3] == 0) {
++            d.type = 3;  // directional: travels away from the given position
++            for (int k = 0; k < 3; k++) d.direction[k] = -L.position[k];
++          } else {
++            const float inv_w = (L.position[3] == 1.0f) ? 1.0f : (1.0f / L.position[3]);
++            for (int k = 0; k < 3; k++) d.position[k] = L.position[k] * inv_w;
++            d.type = 1;  // point
++            if (L.spot_cutoff != 180) {
++              Unsupported("spot light", Enum(i));
++              d.type = 2;
++              std::copy_n(L.spot_dir, 3, d.direction);
++              d.phi = 2 * L.spot_cutoff * float(std::numbers::pi) / 180;
++              d.theta = 0;
++              d.falloff = 1;
++            }
+           }
++          dev_->SetLight(uint32_t(i), d);
+         }
+-        dev_->SetLight(uint32_t(i), d);
+       }
+     }
+   }
+diff --git a/src/runtime/gl/context.h b/src/runtime/gl/context.h
+index ffe2497..4d10b2c 100644
+--- a/src/runtime/gl/context.h
++++ b/src/runtime/gl/context.h
+@@ -286,6 +286,9 @@ class Context {
+   uint32_t enabled_bits_ = 0;
+   bool state_dirty_ = true;
+   bool lighting_dirty_ = true;
++  uint8_t light_dirty_mask_ = 0xFFu;
++  uint8_t last_light_en_ = 0xFFu;
++  bool mat_dirty_flag_ = true;
+   bool clip_dirty_ = true;
+   bool scissor_dirty_ = true;
+   Enum blend_src_ = ONE, blend_dst_ = ZERO;
+diff --git a/src/runtime/hle/opengl32.cpp b/src/runtime/hle/opengl32.cpp
+index 3dc057d..aeee68b 100644
+--- a/src/runtime/hle/opengl32.cpp
++++ b/src/runtime/hle/opengl32.cpp
+@@ -449,8 +449,25 @@ int LightComponents(gl::Enum pname) {
+   }
+ }
+ void ReadFv(uint32_t va, gl::Enum pname, float v[4]) {
+-  int n = LightComponents(pname);
+-  for (int i = 0; i < 4; i++) v[i] = i < n ? Fv(va, i) : 0;
++  switch (pname) {
++    case gl::AMBIENT:
++    case gl::DIFFUSE:
++    case gl::SPECULAR:
++    case gl::POSITION:
++    case gl::EMISSION:
++    case gl::AMBIENT_AND_DIFFUSE:
++    case gl::LIGHT_MODEL_AMBIENT:
++      std::memcpy(v, GPtr(va), 16u);
++      return;
++    case gl::SPOT_DIRECTION:
++      std::memcpy(v, GPtr(va), 12u);
++      v[3] = 0.0f;
++      return;
++    default:
++      std::memcpy(v, GPtr(va), 4u);
++      v[1] = v[2] = v[3] = 0.0f;
++      return;
++  }
+ }
+ 
+ HLE("opengl32.dll", glLightf, 3) {
+-- 
+2.43.0
+

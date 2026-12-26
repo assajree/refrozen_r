@@ -1,0 +1,145 @@
+From f525485aa608914e055fa6e85153163b2bd108a0 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 16:37:34 +0700
+Subject: [PATCH] perf(r36h): inline recomp::Dispatch primary fast path and
+ x87::run::ConstValue
+
+---
+ src/runtime/dispatch.cpp | 20 +++-----------------
+ src/runtime/lifted.h     | 18 +++++++++++++++++-
+ src/runtime/x87.cpp      |  2 +-
+ src/runtime/x87.h        | 22 +++++++++++++++++++++-
+ 4 files changed, 42 insertions(+), 20 deletions(-)
+
+diff --git a/src/runtime/dispatch.cpp b/src/runtime/dispatch.cpp
+index 5d0d1c6..40bf99e 100644
+--- a/src/runtime/dispatch.cpp
++++ b/src/runtime/dispatch.cpp
+@@ -31,6 +31,7 @@
+ namespace recomp {
+ 
+ uint8_t* g_guest_base = nullptr;
++FastRange g_primary_dispatch;  // largest lifted module (.text) — game.dll (~95% of indirect calls)
+ 
+ namespace {
+ 
+@@ -40,14 +41,8 @@ struct CodeRange {
+   uint32_t lo = 0, size = 0;
+   std::vector<GuestFn> table;  // by va - lo
+ };
+-struct FastRange {
+-  uint32_t lo = 0;
+-  uint32_t size = 0;
+-  const GuestFn* table = nullptr;
+-};
+ CodeRange g_exe;
+ std::vector<CodeRange> g_dlls;
+-FastRange g_primary;  // largest lifted module (.text) — game.dll (~98% of indirect calls)
+ const LiftedFn* g_lifted = nullptr;
+ uint32_t g_lifted_count = 0;
+ 
+@@ -384,7 +379,7 @@ void InitDispatch() {
+   for (const CodeRange& d : g_dlls) {
+     if (d.size > best->size) best = &d;
+   }
+-  g_primary = {best->lo, best->size, best->table.data()};
++  g_primary_dispatch = {best->lo, best->size, best->table.data()};
+ }
+ 
+ // "game.dll+0x52C3F8" for an address inside a mapped image, else the VA.
+@@ -444,16 +439,7 @@ static std::string Where(uint32_t va) {
+          inside ? Where(inside).c_str() : "", target);
+ }
+ 
+-void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
+-  const uint32_t poff = target - g_primary.lo;
+-  if (__builtin_expect(poff < g_primary.size, 1)) {
+-    if (GuestFn fn = g_primary.table[poff]) {
+-      fn(c);
+-      return;
+-    }
+-    DispatchSlow(c, target, va);
+-    return;
+-  }
++void DispatchFallback(Ctx& c, uint32_t target, uint32_t va) {
+   if (__builtin_expect(target - kThunkBase < kThunkRegionSize, 1)) {
+     hle::CallThunk(c, target);
+     return;
+diff --git a/src/runtime/lifted.h b/src/runtime/lifted.h
+index 645290f..e4d7688 100644
+--- a/src/runtime/lifted.h
++++ b/src/runtime/lifted.h
+@@ -41,7 +41,23 @@ struct GuestResume {
+ // Runtime services called from lifted code (runtime/dispatch.cpp).
+ // `va` is always the guest address of the instruction doing the call, for
+ // diagnostics.
+-void Dispatch(Ctx& c, uint32_t target, uint32_t va);
++struct FastRange {
++  uint32_t lo = 0;
++  uint32_t size = 0;
++  const GuestFn* table = nullptr;
++};
++extern FastRange g_primary_dispatch;
++void DispatchFallback(Ctx& c, uint32_t target, uint32_t va);
++inline void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
++  const uint32_t poff = target - g_primary_dispatch.lo;
++  if (__builtin_expect(poff < g_primary_dispatch.size, 1)) {
++    if (GuestFn fn = g_primary_dispatch.table[poff]) {
++      fn(c);
++      return;
++    }
++  }
++  DispatchFallback(c, target, va);
++}
+ // Dispatches to r.target, and again for each later GuestResume into the
+ // same frame (r.ebp) thrown while that continuation runs.
+ void Resume(Ctx& c, GuestResume r);
+diff --git a/src/runtime/x87.cpp b/src/runtime/x87.cpp
+index 0432297..3897a2a 100644
+--- a/src/runtime/x87.cpp
++++ b/src/runtime/x87.cpp
+@@ -2653,7 +2653,7 @@ RV LoadF64(uint64_t bits) {
+   return Loaded(v, den);
+ }
+ V FromInt(int64_t v) { return ToV(::recomp::x87::FromInt(v)); }
+-V ConstValue(uint32_t cw, Const k) { return ToV(ConstOf(cw, k)); }
++// ConstValue is now inline in x87.h to eliminate 12.8M+ PLT calls/min on lifted code.
+ 
+ SV StoreF32(uint32_t cw, V v) { return Pack(StoreFloat(cw, ToF80(v), true)); }
+ SV StoreF64(uint32_t cw, V v) { return Pack(StoreFloat(cw, ToF80(v), false)); }
+diff --git a/src/runtime/x87.h b/src/runtime/x87.h
+index 1867ab0..47fd0c4 100644
+--- a/src/runtime/x87.h
++++ b/src/runtime/x87.h
+@@ -205,7 +205,27 @@ RV Sqrt(uint32_t cw, V v);
+ RV LoadF32(uint32_t bits);
+ RV LoadF64(uint64_t bits);
+ V FromInt(int64_t v);                // FILD (exact)
+-V ConstValue(uint32_t cw, Const k);    // FLD1/FLDZ/FLDPI/...
++[[gnu::always_inline]] inline V ConstValue(uint32_t cw, Const k) {  // FLD1/FLDZ/FLDPI/...
++  switch (k) {
++    case Const::Zero: return {0ull, 0ull};
++    case Const::One:  return {0x8000000000000000ull, 0x3FFFull};
++    default: break;
++  }
++  uint64_t sig = 0;
++  uint16_t exp = 0;
++  bool rn_up = false;
++  switch (k) {
++    case Const::L2T: sig = 0xd49a784bcd1b8afeull; exp = 0x4000u; rn_up = false; break;
++    case Const::L2E: sig = 0xb8aa3b295c17f0bbull; exp = 0x3FFFu; rn_up = true; break;
++    case Const::Pi:  sig = 0xc90fdaa22168c234ull; exp = 0x4000u; rn_up = true; break;
++    case Const::LG2: sig = 0x9a209a84fbcff798ull; exp = 0x3FFDu; rn_up = true; break;
++    case Const::LN2: sig = 0xb17217f7d1cf79abull; exp = 0x3FFEu; rn_up = true; break;
++    default: return {0ull, 0ull};
++  }
++  const uint32_t rc = (cw >> 10) & 3u;
++  const uint64_t up = (rc == 2u || (rc == 0u && rn_up)) ? 1ull : 0ull;
++  return {sig + up, exp};
++}
+ 
+ SV StoreF32(uint32_t cw, V v);
+ SV StoreF64(uint32_t cw, V v);
+-- 
+2.43.0
+
