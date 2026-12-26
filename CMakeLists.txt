@@ -87,7 +87,8 @@ else()
       target_compile_definitions(refrozen PRIVATE REFROZEN_PGO_GENERATE=1)
       target_compile_options(refrozen PRIVATE -fprofile-generate)
       target_link_options(refrozen PRIVATE -fprofile-generate
-        "LINKER:--export-dynamic-symbol=recomp_pgo_write_exe")
+        "LINKER:--export-dynamic-symbol=recomp_pgo_write_exe"
+        "LINKER:--export-dynamic-symbol=recomp_pgo_reset_exe")
     elseif(REFROZEN_PGO_PROFILE AND EXISTS "${REFROZEN_PGO_PROFILE}")
       target_compile_options(refrozen PRIVATE
         "-fprofile-use=${REFROZEN_PGO_PROFILE}"

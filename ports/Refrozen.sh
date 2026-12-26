@@ -74,6 +74,9 @@ export REFROZEN_RES_W="640"
 export REFROZEN_RES_H="480"
 export REFROZEN_RES_BPP="32"
 export REFROZEN_GAMEPAD="1"
+# Disable 5s hang-dump SIGUSR2 watchdog on RK3326 (large custom maps like DotA
+# take >60s to compile JASS and async-signal backtrace() can fault libgcc_s).
+export REFROZEN_WATCHDOG_SECS="${REFROZEN_WATCHDOG_SECS:-0}"
 export REFROZEN_SWAP_AB="$SWAP_AB"
 export REFROZEN_CURSOR_SPEED="${REFROZEN_CURSOR_SPEED:-$CURSOR_SPEED}"
 export REFROZEN_CURSOR_DEADZONE="${REFROZEN_CURSOR_DEADZONE:-$CURSOR_DEADZONE}"

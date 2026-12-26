@@ -1,52 +1,57 @@
-# Auto-selected Top 48 hot lifted TUs from R36H Main Menu + Gameplay LLVM PGO profile.
-# Covers 97.76% of total lifted execution weight across 26881 active functions.
+# Auto-selected Top 52 hot lifted TUs from R36H Gameplay-Only LLVM IR PGO profile
+# (LostTemple + DotA AI v6.90G, counters reset after map load).
+# Covers 93.79% of total gameplay lifted execution weight across 7891 active functions.
 set(_r36h_hot_gen
-  gen_storm_006.cpp
-  gen_ijl15_003.cpp
   gen_mss32_006.cpp
-  gen_game_117.cpp
-  gen_storm_005.cpp
-  gen_game_170.cpp
-  gen_game_108.cpp
-  gen_ijl15_004.cpp
-  gen_storm_002.cpp
-  gen_ijl15_006.cpp
-  gen_game_118.cpp
-  gen_storm_003.cpp
-  gen_storm_001.cpp
-  gen_msvcr80_002.cpp
-  gen_game_134.cpp
-  gen_game_116.cpp
-  gen_mss32_003.cpp
-  gen_game_114.cpp
-  gen_mss32_005.cpp
-  gen_game_178.cpp
-  gen_game_172.cpp
-  gen_msvcr80_009.cpp
-  gen_000.cpp
-  gen_msvcr80_011.cpp
-  gen_game_175.cpp
-  gen_msvcr80_004.cpp
-  gen_msvcr80_003.cpp
-  gen_ijl15_005.cpp
-  gen_game_112.cpp
-  gen_game_109.cpp
-  gen_game_115.cpp
-  gen_ijl15_001.cpp
   gen_game_174.cpp
-  gen_game_000.cpp
-  gen_msvcr80_007.cpp
-  gen_game_169.cpp
-  gen_game_160.cpp
-  gen_game_135.cpp
-  gen_game_100.cpp
-  gen_msvcr80_008.cpp
-  gen_game_179.cpp
-  gen_game_072.cpp
-  gen_game_132.cpp
-  gen_game_159.cpp
-  gen_mss32_004.cpp
-  gen_mp3dec_000.cpp
+  gen_game_116.cpp
+  gen_game_114.cpp
+  gen_ijl15_003.cpp
   gen_game_167.cpp
-  gen_game_098.cpp
+  gen_game_109.cpp
+  gen_game_169.cpp
+  gen_game_137.cpp
+  gen_game_106.cpp
+  gen_game_118.cpp
+  gen_game_102.cpp
+  gen_game_164.cpp
+  gen_game_165.cpp
+  gen_game_077.cpp
+  gen_ijl15_006.cpp
+  gen_game_099.cpp
+  gen_game_168.cpp
+  gen_game_001.cpp
+  gen_game_178.cpp
+  gen_storm_005.cpp
+  gen_mss32_003.cpp
+  gen_game_100.cpp
+  gen_game_163.cpp
+  gen_game_115.cpp
+  gen_game_082.cpp
+  gen_game_105.cpp
+  gen_storm_006.cpp
+  gen_game_103.cpp
+  gen_game_157.cpp
+  gen_game_101.cpp
+  gen_game_117.cpp
+  gen_mss32_005.cpp
+  gen_game_184.cpp
+  gen_game_175.cpp
+  gen_game_112.cpp
+  gen_game_091.cpp
+  gen_storm_001.cpp
+  gen_game_083.cpp
+  gen_game_166.cpp
+  gen_storm_002.cpp
+  gen_msvcr80_002.cpp
+  gen_msvcr80_007.cpp
+  gen_game_054.cpp
+  gen_game_188.cpp
+  gen_game_093.cpp
+  gen_game_111.cpp
+  gen_game_172.cpp
+  gen_ijl15_004.cpp
+  gen_game_170.cpp
+  gen_game_107.cpp
+  gen_game_104.cpp
 )

@@ -1,0 +1,122 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 553d621..1272cd7 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -33,6 +33,10 @@
+ #include <pthread.h>
+ #include <sched.h>
+ #endif
++#ifdef REFROZEN_PGO_GENERATE
++#include <dlfcn.h>
++#include <unistd.h>
++#endif
+ 
+ #if defined(__aarch64__)
+ #include <arm_neon.h>
+@@ -3797,6 +3801,28 @@ class GlesDevice final : public Device {
+     mt_acc_tex_ms_ = 0.0;
+ 
+     SubmitCurrentSlot(true);
++#ifdef REFROZEN_PGO_GENERATE
++    {
++      static uint32_t pgo_poll_frames = 0;
++      if ((++pgo_poll_frames & 7u) == 0u) {
++        if (const char* rf = std::getenv("REFROZEN_PGO_RESET_FILE"); rf && *rf && access(rf, F_OK) == 0) {
++          unlink(rf);
++          RunOnRenderThread([] {});
++          if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "recomp_reset_pgo_profiles"))) {
++            fn();
++          }
++        }
++        if (const char* ff = std::getenv("REFROZEN_PGO_FLUSH_FILE"); ff && *ff && access(ff, F_OK) == 0) {
++          unlink(ff);
++          RunOnRenderThread([] {});
++          if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "recomp_flush_pgo_profiles"))) {
++            fn();
++          }
++          std::_Exit(0);
++        }
++      }
++    }
++#endif
+   }
+ 
+   // ---- programmable shaders (not used by Warcraft III 1.26a)
+@@ -6698,7 +6724,11 @@ std::unique_ptr<Device> CreateGlesDevice(SDL_Window* window) {
+ 
+ #ifdef REFROZEN_PGO_GENERATE
+ extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_reset_counters(void);
+ extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_gfx(void) {
+   __llvm_profile_write_file();
+ }
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_reset_gfx(void) {
++  __llvm_profile_reset_counters();
++}
+ #endif
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index cf8d38f..293bd9d 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -2402,7 +2402,11 @@ void Context::ReadPixels(int x, int y, int w, int h, Enum format, Enum type, voi
+ 
+ #ifdef REFROZEN_PGO_GENERATE
+ extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_reset_counters(void);
+ extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_opengl(void) {
+   __llvm_profile_write_file();
+ }
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_reset_opengl(void) {
++  __llvm_profile_reset_counters();
++}
+ #endif
+diff --git a/src/runtime/hle/kernel32.cpp b/src/runtime/hle/kernel32.cpp
+index 3dd63df..eed132f 100644
+--- a/src/runtime/hle/kernel32.cpp
++++ b/src/runtime/hle/kernel32.cpp
+@@ -19,6 +19,7 @@
+ #ifdef REFROZEN_PGO_GENERATE
+ #include <dlfcn.h>
+ extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_reset_counters(void);
+ #endif
+ 
+ #include "runtime/hle/hle.h"
+@@ -434,6 +435,19 @@ HLE("kernel32.dll", GetCurrentThread, 0) { return 0xFFFFFFFE; }
+ HLE("kernel32.dll", GetCurrentThreadId, 0) { return CurrentThread()->tid; }
+ 
+ #ifdef REFROZEN_PGO_GENERATE
++extern "C" __attribute__((visibility("default"))) void recomp_reset_pgo_profiles(void) {
++  int found = 0;
++  for (const char* sym : {"recomp_pgo_reset_exe", "recomp_pgo_reset_gfx",
++                          "recomp_pgo_reset_opengl", "recomp_pgo_reset_x87"}) {
++    if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, sym))) {
++      fn();
++      found++;
++    }
++  }
++  __llvm_profile_reset_counters();
++  std::fprintf(stderr, "pgo: reset LLVM profile counters (dso_found=%d)\n", found);
++  std::fflush(stderr);
++}
+ extern "C" __attribute__((visibility("default"))) void recomp_flush_pgo_profiles(void) {
+   int found = 0;
+   for (const char* sym : {"recomp_pgo_write_exe", "recomp_pgo_write_gfx",
+diff --git a/src/runtime/x87.cpp b/src/runtime/x87.cpp
+index 3b1f9fd..0432297 100644
+--- a/src/runtime/x87.cpp
++++ b/src/runtime/x87.cpp
+@@ -39,9 +39,13 @@ bool g_softfloat_only = false;
+ 
+ #ifdef REFROZEN_PGO_GENERATE
+ extern "C" int __llvm_profile_write_file(void);
++extern "C" void __llvm_profile_reset_counters(void);
+ extern "C" __attribute__((visibility("default"))) void recomp_pgo_write_x87(void) {
+   __llvm_profile_write_file();
+ }
++extern "C" __attribute__((visibility("default"))) void recomp_pgo_reset_x87(void) {
++  __llvm_profile_reset_counters();
++}
+ #endif
+ 
+ namespace {
