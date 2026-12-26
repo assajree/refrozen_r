@@ -1,1 +1,6 @@
-# recomp_lift manifest for storm (1.26a). No overrides needed yet.
+# recomp_lift manifest for storm (1.26a).
+# Phase 12B: Bit-exact Storm string/hash loading hotspots (src/replaced.cpp; always-on Online-safe).
+replace 15033C00  # SStrChr
+replace 15033CA0  # SStrCmpI
+replace 15033CE0  # SStrCopy
+replace 150348A0  # SStrHash

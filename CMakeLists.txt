@@ -44,12 +44,19 @@ else()
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
     pkg_check_modules(REFROZEN_AVCODEC IMPORTED_TARGET libavcodec libavutil)
+    pkg_check_modules(REFROZEN_JPEG IMPORTED_TARGET libjpeg)
   endif()
   if(REFROZEN_AVCODEC_FOUND)
     set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
       APPEND PROPERTY COMPILE_DEFINITIONS REFROZEN_HAVE_FFMPEG=1)
     set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
       APPEND PROPERTY INCLUDE_DIRECTORIES ${REFROZEN_AVCODEC_INCLUDE_DIRS})
+  endif()
+  if(REFROZEN_JPEG_FOUND)
+    set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      APPEND PROPERTY COMPILE_DEFINITIONS REFROZEN_HAVE_LIBJPEG=1)
+    set_property(SOURCE src/replaced.cpp TARGET_DIRECTORY war3_lifted
+      APPEND PROPERTY INCLUDE_DIRECTORIES ${REFROZEN_JPEG_INCLUDE_DIRS})
   endif()
   if(RECOMP_GFX_GLES_ONLY)
     set(_r36h_hot_gen
@@ -115,4 +122,7 @@ endif()
 target_link_libraries(refrozen PRIVATE recomp_runtime recomp_opengl)
 if(REFROZEN_AVCODEC_FOUND)
   target_link_libraries(refrozen PRIVATE PkgConfig::REFROZEN_AVCODEC)
+endif()
+if(REFROZEN_JPEG_FOUND)
+  target_link_libraries(refrozen PRIVATE PkgConfig::REFROZEN_JPEG)
 endif()

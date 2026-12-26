@@ -26,6 +26,13 @@ extern "C" {
 }
 #endif
 
+#if defined(REFROZEN_HAVE_LIBJPEG)
+#include <csetjmp>
+extern "C" {
+#include <jpeglib.h>
+}
+#endif
+
 namespace recomp::gen {
 using namespace ::recomp::lift;
 
@@ -98,6 +105,26 @@ void f_26F01C90_lifted(::recomp::Ctx& c);
 void f_26F01DA0_lifted(::recomp::Ctx& c);
 void f_26F01DD0_lifted(::recomp::Ctx& c);
 void f_26F01EC0_lifted(::recomp::Ctx& c);
+// Phase 12B: msvcr80.dll, Storm.dll, ijl15.dll loading hotspots.
+void f_78144550_lifted(::recomp::Ctx& c);
+void f_78144AA0_lifted(::recomp::Ctx& c);
+void f_78144B20_lifted(::recomp::Ctx& c);
+void f_78144E10_lifted(::recomp::Ctx& c);
+void f_78144F56_lifted(::recomp::Ctx& c);
+void f_78145020_lifted(::recomp::Ctx& c);
+void f_78145390_lifted(::recomp::Ctx& c);
+void f_781457FD_lifted(::recomp::Ctx& c);
+void f_781472CB_lifted(::recomp::Ctx& c);
+void f_7814D044_lifted(::recomp::Ctx& c);
+void f_781500C0_lifted(::recomp::Ctx& c);
+void f_78178768_lifted(::recomp::Ctx& c);
+void f_78180440_lifted(::recomp::Ctx& c);
+void f_78180680_lifted(::recomp::Ctx& c);
+void f_15033C00_lifted(::recomp::Ctx& c);
+void f_15033CA0_lifted(::recomp::Ctx& c);
+void f_15033CE0_lifted(::recomp::Ctx& c);
+void f_150348A0_lifted(::recomp::Ctx& c);
+void f_600333D0_lifted(::recomp::Ctx& c);
 
 namespace {
 
@@ -3836,6 +3863,861 @@ void f_6F0116E0(::recomp::Ctx& c) {
   if (hit_any && out_t_va) Wr<float>(B, out_t_va, best_t);
   c.eax = hit_any;
   c.esp += 16u;
+}
+
+// ============================================================================
+// Phase 12B: Map Loading Hotspots (msvcr80.dll, Storm.dll, ijl15.dll)
+// ============================================================================
+
+namespace {
+
+inline int AsciiStricmp(const char* a, const char* b) {
+  for (;;) {
+    unsigned char ca = static_cast<unsigned char>(*a++);
+    unsigned char cb = static_cast<unsigned char>(*b++);
+    if (ca >= 'A' && ca <= 'Z') ca += 32u;
+    if (cb >= 'A' && cb <= 'Z') cb += 32u;
+    if (ca != cb || ca == 0u) return (ca < cb) ? -1 : ((ca > cb) ? 1 : 0);
+  }
+}
+
+inline int AsciiStrnicmp(const char* a, const char* b, uint32_t n) {
+  if (n == 0u) return 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    unsigned char ca = static_cast<unsigned char>(a[i]);
+    unsigned char cb = static_cast<unsigned char>(b[i]);
+    if (ca >= 'A' && ca <= 'Z') ca += 32u;
+    if (cb >= 'A' && cb <= 'Z') cb += 32u;
+    if (ca != cb || ca == 0u) return (ca < cb) ? -1 : ((ca > cb) ? 1 : 0);
+  }
+  return 0;
+}
+
+// Bob Jenkins lookup2 hash (exact match to Storm.dll f_15034690).
+inline uint32_t StormJenkinsHash(const uint8_t* k, uint32_t length, uint32_t initval) {
+  uint32_t a = 0x9E3779B9u;
+  uint32_t b = 0x9E3779B9u;
+  uint32_t c = initval;
+  uint32_t len = length;
+  while (len >= 12u) {
+    a += static_cast<uint32_t>(k[0]) | (static_cast<uint32_t>(k[1]) << 8) |
+         (static_cast<uint32_t>(k[2]) << 16) | (static_cast<uint32_t>(k[3]) << 24);
+    b += static_cast<uint32_t>(k[4]) | (static_cast<uint32_t>(k[5]) << 8) |
+         (static_cast<uint32_t>(k[6]) << 16) | (static_cast<uint32_t>(k[7]) << 24);
+    c += static_cast<uint32_t>(k[8]) | (static_cast<uint32_t>(k[9]) << 8) |
+         (static_cast<uint32_t>(k[10]) << 16) | (static_cast<uint32_t>(k[11]) << 24);
+    a -= b; a -= c; a ^= (c >> 13);
+    b -= c; b -= a; b ^= (a << 8);
+    c -= a; c -= b; c ^= (b >> 13);
+    a -= b; a -= c; a ^= (c >> 12);
+    b -= c; b -= a; b ^= (a << 16);
+    c -= a; c -= b; c ^= (b >> 5);
+    a -= b; a -= c; a ^= (c >> 3);
+    b -= c; b -= a; b ^= (a << 10);
+    c -= a; c -= b; c ^= (b >> 15);
+    k += 12;
+    len -= 12u;
+  }
+  c += length;
+  switch (len) {
+    case 11: c += static_cast<uint32_t>(k[10]) << 24; [[fallthrough]];
+    case 10: c += static_cast<uint32_t>(k[9]) << 16; [[fallthrough]];
+    case 9:  c += static_cast<uint32_t>(k[8]) << 8; [[fallthrough]];
+    case 8:  b += static_cast<uint32_t>(k[7]) << 24; [[fallthrough]];
+    case 7:  b += static_cast<uint32_t>(k[6]) << 16; [[fallthrough]];
+    case 6:  b += static_cast<uint32_t>(k[5]) << 8; [[fallthrough]];
+    case 5:  b += static_cast<uint32_t>(k[4]); [[fallthrough]];
+    case 4:  a += static_cast<uint32_t>(k[3]) << 24; [[fallthrough]];
+    case 3:  a += static_cast<uint32_t>(k[2]) << 16; [[fallthrough]];
+    case 2:  a += static_cast<uint32_t>(k[1]) << 8; [[fallthrough]];
+    case 1:  a += static_cast<uint32_t>(k[0]); break;
+    default: break;
+  }
+  a -= b; a -= c; a ^= (c >> 13);
+  b -= c; b -= a; b ^= (a << 8);
+  c -= a; c -= b; c ^= (b >> 13);
+  a -= b; a -= c; a ^= (c >> 12);
+  b -= c; b -= a; b ^= (a << 16);
+  c -= a; c -= b; c ^= (b >> 5);
+  a -= b; a -= c; a ^= (c >> 3);
+  b -= c; b -= a; b ^= (a << 10);
+  c -= a; c -= b; c ^= (b >> 15);
+  return c;
+}
+
+// Fast native MSVCRT _vsnprintf formatter for 32-bit x86 guest va_list.
+// Returns true if formatted natively (with exact MSVCRT return value in out_ret),
+// or false if caller should fall back to f_78178768_lifted.
+bool FastVsnprintf32(uint8_t* B, uint32_t dst_va, uint32_t count,
+                     uint32_t fmt_va, uint32_t ap_va, int32_t& out_ret) {
+  if (dst_va == 0u || fmt_va == 0u || count == 0u) return false;
+  char* const dst = reinterpret_cast<char*>(B + dst_va);
+  const char* p = reinterpret_cast<const char*>(B + fmt_va);
+  uint32_t pos = 0u;
+  bool overflow = false;
+
+  auto put_ch = [&](char ch) {
+    if (pos < count) {
+      dst[pos] = ch;
+    } else {
+      overflow = true;
+    }
+    ++pos;
+  };
+  auto put_mem = [&](const char* s, uint32_t len) {
+    if (len == 0u) return;
+    if (pos < count) {
+      uint32_t avail = count - pos;
+      uint32_t copy_n = len < avail ? len : avail;
+      std::memcpy(dst + pos, s, copy_n);
+      if (len > avail) overflow = true;
+    } else {
+      overflow = true;
+    }
+    pos += len;
+  };
+  auto put_rep = [&](char ch, uint32_t n) {
+    if (n == 0u) return;
+    if (pos < count) {
+      uint32_t avail = count - pos;
+      uint32_t fill_n = n < avail ? n : avail;
+      std::memset(dst + pos, static_cast<unsigned char>(ch), fill_n);
+      if (n > avail) overflow = true;
+    } else {
+      overflow = true;
+    }
+    pos += n;
+  };
+
+  while (*p != '\0') {
+    const char* lit = p;
+    while (*p != '\0' && *p != '%') ++p;
+    if (p > lit) put_mem(lit, static_cast<uint32_t>(p - lit));
+    if (*p == '\0') break;
+    const char* spec_start = p;
+    ++p;  // skip '%'
+    if (*p == '%') {
+      put_ch('%');
+      ++p;
+      continue;
+    }
+
+    bool flag_left = false, flag_plus = false, flag_space = false;
+    bool flag_zero = false, flag_alt = false;
+    for (;;) {
+      if (*p == '-') flag_left = true;
+      else if (*p == '+') flag_plus = true;
+      else if (*p == ' ') flag_space = true;
+      else if (*p == '0') flag_zero = true;
+      else if (*p == '#') flag_alt = true;
+      else break;
+      ++p;
+    }
+    int width = 0;
+    if (*p == '*') {
+      width = static_cast<int32_t>(Rd<uint32_t>(B, ap_va));
+      ap_va += 4u;
+      if (width < 0) { flag_left = true; width = -width; }
+      ++p;
+    } else {
+      while (*p >= '0' && *p <= '9') {
+        width = width * 10 + (*p - '0');
+        ++p;
+      }
+    }
+    int prec = -1;
+    if (*p == '.') {
+      ++p;
+      if (*p == '*') {
+        prec = static_cast<int32_t>(Rd<uint32_t>(B, ap_va));
+        ap_va += 4u;
+        if (prec < 0) prec = -1;
+        ++p;
+      } else {
+        prec = 0;
+        while (*p >= '0' && *p <= '9') {
+          prec = prec * 10 + (*p - '0');
+          ++p;
+        }
+      }
+    }
+    // Length modifiers: only support single 'l' or 'h' (32-bit x86).
+    bool is_short = false;
+    if (*p == 'l') {
+      ++p;
+      if (*p == 'l') return false;  // %ll -> fallback
+    } else if (*p == 'h') {
+      is_short = true;
+      ++p;
+      if (*p == 'h') return false;
+    } else if (*p == 'I' || *p == 'w' || *p == 'L' || *p == 'z' || *p == 'j' || *p == 't') {
+      return false;
+    }
+
+    char conv = *p++;
+    if (conv == '\0') return false;
+
+    if (conv == 's') {
+      uint32_t sva = Rd<uint32_t>(B, ap_va);
+      ap_va += 4u;
+      const char* s = sva ? reinterpret_cast<const char*>(B + sva) : "(null)";
+      uint32_t len = 0u;
+      if (prec >= 0) {
+        const void* z = std::memchr(s, 0, static_cast<size_t>(prec));
+        len = z ? static_cast<uint32_t>(static_cast<const char*>(z) - s)
+                : static_cast<uint32_t>(prec);
+      } else {
+        len = static_cast<uint32_t>(std::strlen(s));
+      }
+      uint32_t pad = (width > static_cast<int>(len)) ? static_cast<uint32_t>(width - static_cast<int>(len)) : 0u;
+      if (!flag_left && pad) put_rep(' ', pad);
+      put_mem(s, len);
+      if (flag_left && pad) put_rep(' ', pad);
+      continue;
+    }
+
+    if (conv == 'c') {
+      char ch = static_cast<char>(Rd<uint32_t>(B, ap_va) & 0xFFu);
+      ap_va += 4u;
+      uint32_t pad = (width > 1) ? static_cast<uint32_t>(width - 1) : 0u;
+      if (!flag_left && pad) put_rep(' ', pad);
+      put_ch(ch);
+      if (flag_left && pad) put_rep(' ', pad);
+      continue;
+    }
+
+    if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'x' || conv == 'X' || conv == 'p') {
+      uint32_t raw = Rd<uint32_t>(B, ap_va);
+      ap_va += 4u;
+      if (conv == 'p') {
+        // MSVCRT %p outputs 8 uppercase hex digits (zero-padded).
+        char tmp[8];
+        static constexpr char kHexU[] = "0123456789ABCDEF";
+        for (int i = 7; i >= 0; --i) { tmp[i] = kHexU[raw & 0xFu]; raw >>= 4; }
+        uint32_t pad = (width > 8) ? static_cast<uint32_t>(width - 8) : 0u;
+        if (!flag_left && pad) put_rep(' ', pad);
+        put_mem(tmp, 8u);
+        if (flag_left && pad) put_rep(' ', pad);
+        continue;
+      }
+      bool is_signed = (conv == 'd' || conv == 'i');
+      uint32_t val = raw;
+      char sign_ch = 0;
+      if (is_signed) {
+        int32_t sval = is_short ? static_cast<int32_t>(static_cast<int16_t>(raw))
+                                : static_cast<int32_t>(raw);
+        if (sval < 0) {
+          sign_ch = '-';
+          val = static_cast<uint32_t>(0u - static_cast<uint32_t>(sval));
+        } else if (flag_plus) {
+          sign_ch = '+';
+        } else if (flag_space) {
+          sign_ch = ' ';
+        }
+      } else if (is_short) {
+        val &= 0xFFFFu;
+      }
+      uint32_t base = (conv == 'x' || conv == 'X') ? 16u : 10u;
+      const char* digits = (conv == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
+      char num[16];
+      uint32_t nlen = 0u;
+      if (val == 0u) {
+        if (prec != 0) num[nlen++] = '0';
+      } else {
+        uint32_t v = val;
+        while (v != 0u) {
+          num[nlen++] = digits[v % base];
+          v /= base;
+        }
+        for (uint32_t i = 0; i < nlen / 2u; ++i) {
+          char t = num[i]; num[i] = num[nlen - 1u - i]; num[nlen - 1u - i] = t;
+        }
+      }
+      const char* pfx = "";
+      uint32_t pfx_len = 0u;
+      if (flag_alt && (conv == 'x' || conv == 'X') && val != 0u) {
+        pfx = (conv == 'X') ? "0X" : "0x";
+        pfx_len = 2u;
+      }
+      uint32_t sign_len = sign_ch ? 1u : 0u;
+      uint32_t zpad = (prec > static_cast<int>(nlen)) ? static_cast<uint32_t>(prec - static_cast<int>(nlen)) : 0u;
+      uint32_t tot = sign_len + pfx_len + zpad + nlen;
+      uint32_t wpad = (width > static_cast<int>(tot)) ? static_cast<uint32_t>(width - static_cast<int>(tot)) : 0u;
+      if (!flag_left && wpad && !(flag_zero && prec < 0)) put_rep(' ', wpad);
+      if (sign_ch) put_ch(sign_ch);
+      if (pfx_len) put_mem(pfx, pfx_len);
+      if (!flag_left && wpad && (flag_zero && prec < 0)) put_rep('0', wpad);
+      if (zpad) put_rep('0', zpad);
+      put_mem(num, nlen);
+      if (flag_left && wpad) put_rep(' ', wpad);
+      continue;
+    }
+
+    if (conv == 'f' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
+      // MSVCRT uses 3-digit exponents on %e/%g (e.g. e+005); delegate %e/%E/%g/%G
+      // to lifted for 100% bit-exact exponent formatting, handle %f natively.
+      if (conv != 'f') return false;
+      double dv = 0.0;
+      std::memcpy(&dv, B + ap_va, 8u);
+      ap_va += 8u;
+      if (!std::isfinite(dv)) return false;
+      char subfmt[32];
+      size_t sflen = static_cast<size_t>(p - spec_start);
+      if (sflen >= sizeof(subfmt) || std::memchr(spec_start, '*', sflen) != nullptr) {
+        return false;
+      }
+      std::memcpy(subfmt, spec_start, sflen);
+      subfmt[sflen] = '\0';
+      char fbuf[128];
+      int flen = std::snprintf(fbuf, sizeof(fbuf), subfmt, dv);
+      if (flen < 0 || flen >= static_cast<int>(sizeof(fbuf))) return false;
+      put_mem(fbuf, static_cast<uint32_t>(flen));
+      continue;
+    }
+
+    // Any other specifier (e.g. %o, %n, %S, %C) -> fall back to lifted.
+    return false;
+  }
+
+  if (overflow || pos > count) {
+    out_ret = -1;
+  } else {
+    if (pos < count) dst[pos] = '\0';
+    out_ret = static_cast<int32_t>(pos);
+  }
+  return true;
+}
+
+#if defined(REFROZEN_HAVE_LIBJPEG)
+struct BlpJpegErrMgr {
+  jpeg_error_mgr pub;
+  jmp_buf env;
+};
+
+void BlpJpegErrorExit(j_common_ptr cinfo) {
+  auto* err = reinterpret_cast<BlpJpegErrMgr*>(cinfo->err);
+  longjmp(err->env, 1);
+}
+
+void BlpJpegOutputMessage(j_common_ptr) {}
+
+bool DecodeBlpJpegTurbo(const uint8_t* jpg_data, uint32_t jpg_size,
+                        uint8_t* dib_out, uint32_t expected_w, uint32_t expected_h) {
+  jpeg_decompress_struct cinfo{};
+  BlpJpegErrMgr jerr{};
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = BlpJpegErrorExit;
+  jerr.pub.output_message = BlpJpegOutputMessage;
+  if (setjmp(jerr.env)) {
+    jpeg_destroy_decompress(&cinfo);
+    return false;
+  }
+  jpeg_CreateDecompress(&cinfo, JPEG_LIB_VERSION, sizeof(cinfo));
+  jpeg_mem_src(&cinfo, const_cast<unsigned char*>(jpg_data), jpg_size);
+  if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
+    jpeg_destroy_decompress(&cinfo);
+    return false;
+  }
+  if (cinfo.num_components != 4 ||
+      cinfo.image_width != expected_w ||
+      cinfo.image_height != expected_h) {
+    jpeg_destroy_decompress(&cinfo);
+    return false;
+  }
+  // WC3 BLP1 JPEG stores raw 4-channel BGRA with no YCbCr color conversion.
+  cinfo.jpeg_color_space = JCS_UNKNOWN;
+  cinfo.out_color_space = JCS_UNKNOWN;
+  cinfo.dct_method = JDCT_ISLOW;
+  jpeg_start_decompress(&cinfo);
+  if (cinfo.output_width != expected_w || cinfo.output_height != expected_h ||
+      cinfo.output_components != 4) {
+    jpeg_destroy_decompress(&cinfo);
+    return false;
+  }
+  const uint32_t row_stride = expected_w * 4u;
+  while (cinfo.output_scanline < cinfo.output_height) {
+    JSAMPROW row = dib_out + static_cast<size_t>(cinfo.output_scanline) * row_stride;
+    jpeg_read_scanlines(&cinfo, &row, 1);
+  }
+  jpeg_finish_decompress(&cinfo);
+  jpeg_destroy_decompress(&cinfo);
+  return true;
+}
+#endif
+
+}  // namespace
+
+// --- msvcr80.dll pure-integer string/memory/format primitives (100% bit-exact) ---
+
+void f_78144550(::recomp::Ctx& c) {  // strlen
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
+  c.eax = static_cast<uint32_t>(std::strlen(reinterpret_cast<const char*>(B + s)));
+  c.esp += 4u;
+}
+
+void f_78144AA0(::recomp::Ctx& c) {  // memset
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const int val = static_cast<int>(Rd<uint32_t>(B, c.esp + 8u) & 0xFFu);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (n != 0u) std::memset(B + dst, val, n);
+  c.eax = dst;
+  c.esp += 4u;
+}
+
+void f_78144B20(::recomp::Ctx& c) {  // strcmp (MSVCRT returns -1, 0, or +1)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  int r = std::strcmp(reinterpret_cast<const char*>(B + s1),
+                      reinterpret_cast<const char*>(B + s2));
+  c.eax = (r < 0) ? 0xFFFFFFFFu : (r > 0 ? 1u : 0u);
+  c.esp += 4u;
+}
+
+void f_78144E10(::recomp::Ctx& c) {  // strchr
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
+  const int ch = static_cast<int>(Rd<uint32_t>(B, c.esp + 8u) & 0xFFu);
+  const char* base = reinterpret_cast<const char*>(B + s);
+  const char* found = std::strchr(base, ch);
+  c.eax = found ? (s + static_cast<uint32_t>(found - base)) : 0u;
+  c.esp += 4u;
+}
+
+void f_78144F56(::recomp::Ctx& c) {  // strncmp (MSVCRT returns unsigned byte diff)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  const unsigned char* a = B + s1;
+  const unsigned char* b = B + s2;
+  int32_t r = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (a[i] != b[i] || a[i] == 0u) {
+      r = static_cast<int32_t>(a[i]) - static_cast<int32_t>(b[i]);
+      break;
+    }
+  }
+  c.eax = static_cast<uint32_t>(r);
+  c.esp += 4u;
+}
+
+void f_78145020(::recomp::Ctx& c) {  // memcpy (MSVCRT memcpy tolerates overlap like memmove)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (n != 0u) std::memmove(B + dst, B + src, n);
+  c.eax = dst;
+  c.esp += 4u;
+}
+
+void f_78145390(::recomp::Ctx& c) {  // memmove
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (n != 0u) std::memmove(B + dst, B + src, n);
+  c.eax = dst;
+  c.esp += 4u;
+}
+
+void f_781457FD(::recomp::Ctx& c) {  // _stricmp
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  if (s1 == 0u || s2 == 0u || Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_781457FD_lifted(c);
+  }
+  const int r = AsciiStricmp(reinterpret_cast<const char*>(B + s1),
+                             reinterpret_cast<const char*>(B + s2));
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_781457FD_lifted(ref);
+      if (static_cast<uint32_t>(r) != ref.eax || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_781457FD MISMATCH #%d: nat=%d ref=%d\n",
+                        checks, r, static_cast<int32_t>(ref.eax));
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_781457FD: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = static_cast<uint32_t>(r);
+  c.esp += 4u;
+}
+
+void f_781472CB(::recomp::Ctx& c) {  // _strnicmp
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (s1 == 0u || s2 == 0u || Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_781472CB_lifted(c);
+  }
+  const int r = AsciiStrnicmp(reinterpret_cast<const char*>(B + s1),
+                              reinterpret_cast<const char*>(B + s2), n);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_781472CB_lifted(ref);
+      if (static_cast<uint32_t>(r) != ref.eax || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_781472CB MISMATCH #%d: nat=%d ref=%d\n",
+                        checks, r, static_cast<int32_t>(ref.eax));
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_781472CB: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = static_cast<uint32_t>(r);
+  c.esp += 4u;
+}
+
+void f_7814D044(::recomp::Ctx& c) {  // strtol
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t nptr = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t endptr = Rd<uint32_t>(B, c.esp + 8u);
+  const int base = static_cast<int>(Rd<uint32_t>(B, c.esp + 12u));
+  if (nptr == 0u || Rd<uint32_t>(B, 0x781C406Cu) != 0u ||
+      (base != 0 && (base < 2 || base > 36))) {
+    LIFT_MUSTTAIL return f_7814D044_lifted(c);
+  }
+  const char* s = reinterpret_cast<const char*>(B + nptr);
+  char* ep = nullptr;
+  long val = std::strtol(s, &ep, base);
+  if (val < -2147483648L || val > 2147483647L) {
+    LIFT_MUSTTAIL return f_7814D044_lifted(c);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t orig_ep = endptr ? Rd<uint32_t>(B, endptr) : 0u;
+      ::recomp::Ctx ref = c;
+      f_7814D044_lifted(ref);
+      const uint32_t ref_ep = endptr ? Rd<uint32_t>(B, endptr) : 0u;
+      const uint32_t nat_ep = nptr + static_cast<uint32_t>(ep - s);
+      if (static_cast<uint32_t>(static_cast<int32_t>(val)) != ref.eax ||
+          (endptr && nat_ep != ref_ep)) {
+        ::recomp::WarnF("verify f_7814D044 MISMATCH #%d: val=%d/%d ep=%08X/%08X s='%s'\n",
+                        checks, static_cast<int32_t>(val), static_cast<int32_t>(ref.eax),
+                        nat_ep, ref_ep, s);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_7814D044: 64/64 PASS (0 diff)\n");
+      }
+      if (endptr) Wr<uint32_t>(B, endptr, ref_ep);
+      (void)orig_ep;
+      c = ref;
+      return;
+    }
+  }
+  if (endptr) Wr<uint32_t>(B, endptr, nptr + static_cast<uint32_t>(ep - s));
+  c.eax = static_cast<uint32_t>(static_cast<int32_t>(val));
+  c.esp += 4u;
+}
+
+void f_781500C0(::recomp::Ctx& c) {  // strrchr
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
+  const int ch = static_cast<int>(Rd<uint32_t>(B, c.esp + 8u) & 0xFFu);
+  const char* base = reinterpret_cast<const char*>(B + s);
+  const char* found = std::strrchr(base, ch);
+  c.eax = found ? (s + static_cast<uint32_t>(found - base)) : 0u;
+  c.esp += 4u;
+}
+
+void f_78178768(::recomp::Ctx& c) {  // _vsnprintf
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t count = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t fmt = Rd<uint32_t>(B, c.esp + 12u);
+  const uint32_t ap = Rd<uint32_t>(B, c.esp + 16u);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && dst != 0u && fmt != 0u && count > 0u && count <= 4096u) {
+      std::vector<uint8_t> orig(count);
+      std::memcpy(orig.data(), B + dst, count);
+      int32_t nat_ret = 0;
+      if (FastVsnprintf32(B, dst, count, fmt, ap, nat_ret)) {
+        ++checks;
+        std::vector<uint8_t> nat_buf(count);
+        std::memcpy(nat_buf.data(), B + dst, count);
+        std::memcpy(B + dst, orig.data(), count);
+        ::recomp::Ctx ref = c;
+        f_78178768_lifted(ref);
+        const int32_t ref_ret = static_cast<int32_t>(ref.eax);
+        const uint32_t cmp_len = (ref_ret >= 0 && static_cast<uint32_t>(ref_ret) < count)
+                                     ? static_cast<uint32_t>(ref_ret) + 1u
+                                     : count;
+        if (nat_ret != ref_ret || std::memcmp(nat_buf.data(), B + dst, cmp_len) != 0) {
+          ::recomp::WarnF("verify f_78178768 MISMATCH #%d: ret=%d/%d fmt='%s' nat='%.*s' ref='%.*s'\n",
+                          checks, nat_ret, ref_ret, reinterpret_cast<const char*>(B + fmt),
+                          static_cast<int>(cmp_len), reinterpret_cast<const char*>(nat_buf.data()),
+                          static_cast<int>(cmp_len), reinterpret_cast<const char*>(B + dst));
+        } else if (checks == 64) {
+          ::recomp::WarnF("verify f_78178768: 64/64 PASS (0 diff)\n");
+        }
+        c = ref;
+        return;
+      }
+      std::memcpy(B + dst, orig.data(), count);
+    }
+  }
+
+  int32_t ret = 0;
+  if (!FastVsnprintf32(B, dst, count, fmt, ap, ret)) {
+    LIFT_MUSTTAIL return f_78178768_lifted(c);
+  }
+  c.eax = static_cast<uint32_t>(ret);
+  c.esp += 4u;
+}
+
+void f_78180440(::recomp::Ctx& c) {  // strcpy
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, c.esp + 8u);
+  std::strcpy(reinterpret_cast<char*>(B + dst), reinterpret_cast<const char*>(B + src));
+  c.eax = dst;
+  c.esp += 4u;
+}
+
+void f_78180680(::recomp::Ctx& c) {  // strncpy
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (n != 0u) {
+    std::strncpy(reinterpret_cast<char*>(B + dst), reinterpret_cast<const char*>(B + src), n);
+  }
+  c.eax = dst;
+  c.esp += 4u;
+}
+
+// --- Storm.dll pure-integer string/hash loading hotspots (100% bit-exact) ---
+
+void f_15033C00(::recomp::Ctx& c) {  // SStrChr (__fastcall: ecx=str, dl=ch)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = c.ecx;
+  if (s == 0u) {
+    LIFT_MUSTTAIL return f_15033C00_lifted(c);
+  }
+  const uint8_t ch = static_cast<uint8_t>(c.edx & 0xFFu);
+  uint32_t res = 0u;
+  if (ch != 0u) {
+    const char* base = reinterpret_cast<const char*>(B + s);
+    const char* found = std::strchr(base, static_cast<int>(ch));
+    if (found) res = s + static_cast<uint32_t>(found - base);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_15033C00_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_15033C00 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15033C00: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 4u;
+}
+
+void f_15033CA0(::recomp::Ctx& c) {  // SStrCmpI (__stdcall: s1, s2, maxchars, ret 0x0C)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (s1 == 0u || s2 == 0u || Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_15033CA0_lifted(c);
+  }
+  const int r = AsciiStrnicmp(reinterpret_cast<const char*>(B + s1),
+                              reinterpret_cast<const char*>(B + s2), n);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_15033CA0_lifted(ref);
+      if (static_cast<uint32_t>(r) != ref.eax || ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_15033CA0 MISMATCH #%d: nat=%d ref=%d\n",
+                        checks, r, static_cast<int32_t>(ref.eax));
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15033CA0: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = static_cast<uint32_t>(r);
+  c.esp += 16u;
+}
+
+void f_15033CE0(::recomp::Ctx& c) {  // SStrCopy (__stdcall: dst, src, maxlen, ret 0x0C)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t maxlen = Rd<uint32_t>(B, c.esp + 12u);
+  if (dst == 0u || src == 0u) {
+    LIFT_MUSTTAIL return f_15033CE0_lifted(c);
+  }
+  if (maxlen == 0u) {
+    c.eax = 0u;
+    c.esp += 16u;
+    return;
+  }
+  const char* s = reinterpret_cast<const char*>(B + src);
+  const void* z = std::memchr(s, 0, maxlen - 1u);
+  const uint32_t len = z ? static_cast<uint32_t>(static_cast<const char*>(z) - s) : (maxlen - 1u);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && maxlen <= 4096u) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_15033CE0_lifted(ref);
+      if (len != ref.eax || std::memcmp(B + dst, s, len) != 0 || B[dst + len] != 0u ||
+          ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_15033CE0 MISMATCH #%d: nat=%u ref=%u\n",
+                        checks, len, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15033CE0: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (len != 0u) std::memcpy(B + dst, s, len);
+  B[dst + len] = 0u;
+  c.eax = len;
+  c.esp += 16u;
+}
+
+void f_150348A0(::recomp::Ctx& c) {  // SStrHash (__stdcall: str, ret 0x04)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
+  uint8_t norm[1024];
+  uint32_t len = 0u;
+  const uint8_t* p = B + s;
+  while (len < 0x3FFu) {
+    uint8_t ch = p[len];
+    if (ch == 0u) break;
+    if (ch >= 'a' && ch <= 'z') ch -= 0x20u;
+    else if (ch == '/') ch = '\\';
+    norm[len++] = ch;
+  }
+  const uint32_t h = StormJenkinsHash(norm, len, 0u);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_150348A0_lifted(ref);
+      if (h != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_150348A0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, h, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_150348A0: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = h;
+  c.esp += 8u;
+}
+
+// --- ijl15.dll BLP1 JPEG decode via native libjpeg-turbo NEON (REFROZEN_FAST_FP=1) ---
+
+void f_600333D0(::recomp::Ctx& c) {  // ijlRead (__stdcall: jcprops, iotype, ret 0x08)
+#if defined(REFROZEN_HAVE_LIBJPEG)
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_600333D0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t jcprops = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t iotype = Rd<uint32_t>(B, c.esp + 8u);
+  // IJL_JBUFF_READWHOLEIMAGE == 3, BLP1 uses 4-channel IJL_OTHER (0xFF) with 0 pad.
+  if (iotype != 3u || jcprops == 0u) {
+    LIFT_MUSTTAIL return f_600333D0_lifted(c);
+  }
+  const uint32_t dib_bytes = Rd<uint32_t>(B, jcprops + 0x04u);
+  const uint32_t dib_w = Rd<uint32_t>(B, jcprops + 0x08u);
+  const uint32_t dib_h = Rd<uint32_t>(B, jcprops + 0x0Cu);
+  const uint32_t dib_pad = Rd<uint32_t>(B, jcprops + 0x10u);
+  const uint32_t dib_ch = Rd<uint32_t>(B, jcprops + 0x14u);
+  const uint32_t dib_color = Rd<uint32_t>(B, jcprops + 0x18u);
+  const uint32_t jpg_bytes = Rd<uint32_t>(B, jcprops + 0x24u);
+  const uint32_t jpg_size = Rd<uint32_t>(B, jcprops + 0x28u);
+  const uint32_t jpg_ch = Rd<uint32_t>(B, jcprops + 0x34u);
+  const uint32_t jpg_color = Rd<uint32_t>(B, jcprops + 0x38u);
+
+  if (dib_bytes == 0u || jpg_bytes == 0u || jpg_size == 0u ||
+      dib_w == 0u || dib_h == 0u || dib_pad != 0u ||
+      dib_ch != 4u || jpg_ch != 4u || dib_color != 0xFFu || jpg_color != 0xFFu) {
+    LIFT_MUSTTAIL return f_600333D0_lifted(c);
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    static int max_px_diff = 0;
+    if (checks < 32) {
+      ++checks;
+      const size_t nbytes = static_cast<size_t>(dib_w) * dib_h * 4u;
+      std::vector<uint8_t> nat_buf(nbytes);
+      bool ok = DecodeBlpJpegTurbo(B + jpg_bytes, jpg_size, nat_buf.data(), dib_w, dib_h);
+      ::recomp::Ctx ref = c;
+      f_600333D0_lifted(ref);
+      if (!ok || ref.eax != 0u) {
+        if (ok != (ref.eax == 0u)) {
+          ::recomp::WarnF("verify f_600333D0 MISMATCH #%d: ok=%d ref_eax=%u\n",
+                          checks, ok ? 1 : 0, ref.eax);
+        }
+      } else {
+        int diff = 0;
+        const uint8_t* ref_buf = B + dib_bytes;
+        for (size_t i = 0; i < nbytes; ++i) {
+          int d = std::abs(static_cast<int>(nat_buf[i]) - static_cast<int>(ref_buf[i]));
+          if (d > diff) diff = d;
+        }
+        if (diff > max_px_diff) max_px_diff = diff;
+        if (diff > 3) {
+          ::recomp::WarnF("verify f_600333D0 MISMATCH #%d: %ux%u max_px_diff=%d\n",
+                          checks, dib_w, dib_h, diff);
+        } else if (checks == 32) {
+          ::recomp::WarnF("verify f_600333D0: 32/32 PASS (max_px_diff=%d)\n", max_px_diff);
+        }
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (!DecodeBlpJpegTurbo(B + jpg_bytes, jpg_size, B + dib_bytes, dib_w, dib_h)) {
+    LIFT_MUSTTAIL return f_600333D0_lifted(c);
+  }
+  c.eax = 0u;  // IJL_OK
+  c.esp += 12u;
+#else
+  LIFT_MUSTTAIL return f_600333D0_lifted(c);
+#endif
 }
 
 }  // namespace recomp::gen

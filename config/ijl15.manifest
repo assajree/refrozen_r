@@ -1,1 +1,3 @@
-# recomp_lift manifest for ijl15.dll (Intel JPEG Library 1.5, shipped with 1.26a). No overrides needed yet.
+# recomp_lift manifest for ijl15.dll (Intel JPEG Library 1.5, shipped with 1.26a).
+# Phase 12B: Native libjpeg-turbo NEON decode for BLP1 JPEG textures (src/replaced.cpp; REFROZEN_FAST_FP=1).
+replace 600333D0  # ijlRead

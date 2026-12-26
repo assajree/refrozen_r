@@ -16,3 +16,19 @@ replace 781847E0  # _CIsqrt (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 781848E0  # _CItan (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 7818B0F0  # ceil (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 7818B2D0  # floor (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+
+# Phase 12B: Bit-exact C runtime string/memory/format primitives (src/replaced.cpp; always-on Online-safe).
+replace 78144550  # strlen
+replace 78144AA0  # memset
+replace 78144B20  # strcmp
+replace 78144E10  # strchr
+replace 78144F56  # strncmp
+replace 78145020  # memcpy
+replace 78145390  # memmove
+replace 781457FD  # _stricmp
+replace 781472CB  # _strnicmp
+replace 7814D044  # strtol
+replace 781500C0  # strrchr
+replace 78178768  # _vsnprintf
+replace 78180440  # strcpy
+replace 78180680  # strncpy
