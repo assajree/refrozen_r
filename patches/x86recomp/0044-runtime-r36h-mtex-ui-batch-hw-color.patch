@@ -1,0 +1,1102 @@
+From 25bb7d2c89d6150bae162ce70d5b94bb07d40cc9 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:54:50 +0700
+Subject: [PATCH] perf(r36h): add tiered 1/4/8-slot multi-texture UI batching
+ and HW normalized color
+
+---
+ src/runtime/gfx/gles_device.cpp | 731 +++++++++++++++++++++++++++++---
+ 1 file changed, 663 insertions(+), 68 deletions(-)
+
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 9e70ff7..95d7ed3 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -95,8 +95,8 @@ layout(location = 0) in vec4 a_pos;
+ layout(location = 1) in vec4 a_weights;
+ layout(location = 2) in vec3 a_normal;
+ layout(location = 3) in float a_psize;
+-layout(location = 4) in uint a_diff;
+-layout(location = 5) in uint a_spec;
++layout(location = 4) in vec4 a_diff;
++layout(location = 5) in vec4 a_spec;
+ layout(location = 6) in vec4 a_t0;
+ layout(location = 7) in vec4 a_t1;
+ layout(location = 8) in vec4 a_t2;
+@@ -116,11 +116,6 @@ layout(location = 12) out float o_fog;
+ layout(location = 13) out float o_clip[8];
+ #endif
+ 
+-vec4 Color(uint c) {
+-  return vec4(float((c >> 16) & 0xFFu), float((c >> 8) & 0xFFu), float(c & 0xFFu),
+-              float(c >> 24)) / 255.0;
+-}
+-
+ vec4 Source(int src, vec4 mat, bool has_d, vec4 d, bool has_s, vec4 s) {
+   if (src == 1 && has_d) return d;
+   if (src == 2 && has_s) return s;
+@@ -138,8 +133,8 @@ void main() {
+   bool has_normal = u.layout0.z >= 0;
+   bool has_diffuse = u.layout0.w >= 0;
+   bool has_specular = u.layout2.x >= 0;
+-  vec4 vdiff = has_diffuse ? Color(a_diff) : vec4(1.0);
+-  vec4 vspec = has_specular ? Color(a_spec) : vec4(0.0);
++  vec4 vdiff = has_diffuse ? a_diff.zyxw : vec4(1.0);
++  vec4 vspec = has_specular ? a_spec.zyxw : vec4(0.0);
+   vec3 nrm = has_normal ? a_normal : vec3(0.0);
+ 
+   vec4 view_pos = vec4(0.0, 0.0, 0.0, 1.0);
+@@ -506,8 +501,8 @@ layout(location = 0) in vec4 a_pos;
+ layout(location = 1) in vec4 a_weights;
+ layout(location = 2) in vec3 a_normal;
+ layout(location = 3) in float a_psize;
+-layout(location = 4) in uint a_diff;
+-layout(location = 5) in uint a_spec;
++layout(location = 4) in vec4 a_diff;
++layout(location = 5) in vec4 a_spec;
+ layout(location = 6) in vec4 a_t0;
+ layout(location = 7) in vec4 a_t1;
+ layout(location = 8) in vec4 a_t2;
+@@ -522,11 +517,6 @@ layout(location = 1) out mediump vec4 o_spec;
+ layout(location = 2) out highp vec2 o_uv0;
+ layout(location = 3) out highp float o_fog;
+ 
+-vec4 Color(uint c) {
+-  return vec4(float((c >> 16) & 0xFFu), float((c >> 8) & 0xFFu), float(c & 0xFFu),
+-              float(c >> 24)) / 255.0;
+-}
+-
+ vec4 Source(int src, vec4 mat, bool has_d, vec4 d, bool has_s, vec4 s) {
+   if (src == 1 && has_d) return d;
+   if (src == 2 && has_s) return s;
+@@ -544,8 +534,8 @@ void main() {
+   bool has_normal = u.layout0.z >= 0;
+   bool has_diffuse = u.layout0.w >= 0;
+   bool has_specular = u.layout2.x >= 0;
+-  vec4 vdiff = has_diffuse ? Color(a_diff) : vec4(1.0);
+-  vec4 vspec = has_specular ? Color(a_spec) : vec4(0.0);
++  vec4 vdiff = has_diffuse ? a_diff.zyxw : vec4(1.0);
++  vec4 vspec = has_specular ? a_spec.zyxw : vec4(0.0);
+   vec3 nrm = has_normal ? a_normal : vec3(0.0);
+ 
+   vec4 view_pos = vec4(0.0, 0.0, 0.0, 1.0);
+@@ -692,8 +682,8 @@ layout(std140, binding = 0) uniform Fast1VsUnlit {
+ 
+ layout(location = 0) in vec4 a_pos;
+ layout(location = 3) in float a_psize;
+-layout(location = 4) in uint a_diff;
+-layout(location = 5) in uint a_spec;
++layout(location = 4) in vec4 a_diff;
++layout(location = 5) in vec4 a_spec;
+ layout(location = 6) in vec4 a_t0;
+ 
+ layout(location = 0) out mediump vec4 o_diff;
+@@ -701,11 +691,6 @@ layout(location = 1) out mediump vec4 o_spec;
+ layout(location = 2) out highp vec2 o_uv0;
+ layout(location = 3) out highp float o_fog;
+ 
+-vec4 Color(uint c) {
+-  return vec4(float((c >> 16) & 0xFFu), float((c >> 8) & 0xFFu), float(c & 0xFFu),
+-              float(c >> 24)) / 255.0;
+-}
+-
+ vec4 Source(int src, vec4 mat, bool has_d, vec4 d, bool has_s, vec4 s) {
+   if (src == 1 && has_d) return d;
+   if (src == 2 && has_s) return s;
+@@ -722,8 +707,8 @@ float FogFactor(int mode, float d, vec4 fog) {
+ void main() {
+   bool has_diffuse = u.layout0.w >= 0;
+   bool has_specular = u.layout2.x >= 0;
+-  vec4 vdiff = has_diffuse ? Color(a_diff) : vec4(1.0);
+-  vec4 vspec = has_specular ? Color(a_spec) : vec4(0.0);
++  vec4 vdiff = has_diffuse ? a_diff.zyxw : vec4(1.0);
++  vec4 vspec = has_specular ? a_spec.zyxw : vec4(0.0);
+ 
+   vec4 view_pos = vec4(0.0, 0.0, 0.0, 1.0);
+   float table_depth;
+@@ -1192,6 +1177,145 @@ void main() {
+ }
+ )";
+ 
++// Phase 9A: 8-slot Multi-Texture UI/Unlit vertex + fragment shaders.
++// Uses fixed 28-byte MtexVert (pos3f + diff4ub_norm + uv2f + tex_slot_u32) with world_view pre-baked.
++static const char* kFast1UnlitMtexVs = R"(#version 320 es
++precision highp float;
++precision highp int;
++
++layout(std140, binding = 0) uniform Fast1VsUnlit {
++  mat4 world_view;
++  mat4 proj;
++  mat4 tex0;
++  vec4 viewport;
++  vec4 target;        // x:w, y:h, z:is_persp, w:point_size
++  vec4 fog;           // x:start, y:end, z:density, w:ms_a
++  vec4 ambient;       // rgb:global_ambient, a:md_a
++  vec4 mat_ambient;
++  vec4 mat_emissive;  // when lit_mode==1: precomputed clamp(me+ma*amb,0,1), a=md_a
++  ivec4 layout0;      // stride, 0, has_normal, has_diffuse
++  ivec4 layout2;      // has_specular, has_psize, tex0_off, tex0_size
++  ivec4 mode;         // pos_kind, lit_mode(0=unlit,1=const_emissive,2=cv_emissive), fog_en, vfog_mode
++  ivec4 mode2;        // table_fog, range_fog, flip_y, ttf0
++  ivec4 mode3;        // cv_ma_src, cv_me_src, 0, 0
++} u;
++
++layout(location = 0) in vec3 a_pos;
++layout(location = 4) in vec4 a_diff;
++layout(location = 6) in vec2 a_t0;
++layout(location = 7) in uint a_tex_slot;
++
++layout(location = 0) out mediump vec4 o_diff;
++layout(location = 2) out highp vec2 o_uv0;
++layout(location = 3) out highp float o_fog;
++layout(location = 4) flat out int o_tex_slot;
++
++float FogFactor(int mode, float d, vec4 fog) {
++  if (mode == 1) return exp(-d * fog.z);
++  if (mode == 2) { float x = d * fog.z; return exp(-x * x); }
++  if (mode == 3) return fog.y == fog.x ? (d < fog.y ? 1.0 : 0.0) : (fog.y - d) / (fog.y - fog.x);
++  return 1.0;
++}
++
++void main() {
++  vec4 vdiff = a_diff.zyxw;
++  vec4 view_pos = vec4(a_pos, 1.0);
++  vec4 c = u.proj * view_pos;
++  c.x += c.w / u.viewport.z;
++  float cy_td = -c.y + c.w / u.viewport.w;
++  c.y = (u.mode2.z != 0) ? -cy_td : cy_td;
++  c.z = 2.0 * c.z - c.w;
++  gl_Position = c;
++
++  vec4 diff = vdiff;
++  if (u.mode.y == 1) {
++    diff = u.mat_emissive;
++  } else if (u.mode.y == 2) {
++    vec4 ma = (u.mode3.x == 1) ? vdiff : u.mat_ambient;
++    vec4 me = (u.mode3.y == 1) ? vdiff : u.mat_emissive;
++    diff = vec4(clamp(me.rgb + ma.rgb * u.ambient.rgb, 0.0, 1.0), u.ambient.a);
++  }
++  o_diff = diff;
++
++  if (u.mode.z != 0 && u.mode.w != 0) {
++    float d = u.mode2.y != 0 ? length(view_pos.xyz) : view_pos.z;
++    o_fog = clamp(FogFactor(u.mode.w, d, u.fog), 0.0, 1.0);
++  } else {
++    o_fog = 1.0;
++  }
++
++  vec2 uv = a_t0;
++  if ((u.mode2.w & 0xFF) != 0) {
++    uv = (u.tex0 * vec4(a_t0, 1.0, 0.0)).xy;
++  }
++  o_uv0 = uv;
++  o_tex_slot = int(a_tex_slot);
++}
++)";
++
++static std::string BuildMtexFragSource(int slots, int kind) {
++  // kind: 0=mod_onf, 1=mod_ronf, 2=mod_anf, 3=mod_ovf, 4=mod_rovf, 5=mod_avf
++  const bool need_ubo = (kind >= 2);
++  const bool need_fog = (kind >= 3);
++  const bool alpha_gt = (kind == 2 || kind == 5);
++  const bool rgb_only = (kind == 1 || kind == 4);
++  std::string s = "#version 320 es\nprecision mediump float;\nprecision highp int;\n";
++  if (need_ubo) {
++    s += "layout(std140, binding = 1) uniform Fast1FsMod {\n"
++         "  vec4 fog_color;\n"
++         "  highp vec4 fog;\n"
++         "  ivec4 mode;\n"
++         "} u;\n";
++  }
++  for (int i = 0; i < slots; i++) {
++    s += "layout(binding = " + std::to_string(i) + ") uniform sampler2D tx" + std::to_string(i) + ";\n";
++  }
++  s += "layout(location = 0) in mediump vec4 i_diff;\n"
++       "layout(location = 2) in highp vec2 i_uv0;\n";
++  if (need_fog) s += "layout(location = 3) in highp float i_fog;\n";
++  if (slots > 1) s += "layout(location = 4) flat in int i_slot;\n";
++  s += "layout(location = 0) out mediump vec4 o_color;\n";
++  if (slots == 1) {
++    s += "vec4 SampleMtex(highp vec2 uv) { return texture(tx0, uv); }\n";
++  } else if (slots == 4) {
++    s += "vec4 SampleMtex(int s, highp vec2 uv) {\n"
++         "  if (s < 2) return (s == 0) ? texture(tx0, uv) : texture(tx1, uv);\n"
++         "  return (s == 2) ? texture(tx2, uv) : texture(tx3, uv);\n"
++         "}\n";
++  } else {
++    s += "vec4 SampleMtex(int s, highp vec2 uv) {\n"
++         "  if (s < 4) {\n"
++         "    if (s < 2) return (s == 0) ? texture(tx0, uv) : texture(tx1, uv);\n"
++         "    return (s == 2) ? texture(tx2, uv) : texture(tx3, uv);\n"
++         "  }\n"
++         "  if (s < 6) return (s == 4) ? texture(tx4, uv) : texture(tx5, uv);\n"
++         "  return (s == 6) ? texture(tx6, uv) : texture(tx7, uv);\n"
++         "}\n";
++  }
++  s += "void main() {\n";
++  const char* call = (slots == 1) ? "SampleMtex(i_uv0)" : "SampleMtex(i_slot, i_uv0)";
++  if (rgb_only) {
++    s += std::string("  vec3 rgb = ") + call + ".rgb * i_diff.rgb;\n";
++    if (need_fog) {
++      s += "  o_color = vec4(mix(u.fog_color.rgb, rgb, clamp(float(i_fog), 0.0, 1.0)), i_diff.a);\n";
++    } else {
++      s += "  o_color = vec4(rgb, i_diff.a);\n";
++    }
++  } else {
++    s += std::string("  vec4 cur = ") + call + " * i_diff;\n";
++    if (alpha_gt) {
++      s += "  if (cur.a * 255.0 <= float(u.fog.w)) discard;\n";
++    }
++    if (need_fog) {
++      s += "  o_color = vec4(mix(u.fog_color.rgb, cur.rgb, clamp(float(i_fog), 0.0, 1.0)), cur.a);\n";
++    } else {
++      s += "  o_color = cur;\n";
++    }
++  }
++  s += "}\n";
++  return s;
++}
++
+ // Simple fullscreen quad shaders for Present() (top-down FBO -> default FB with Y flip).
+ static const char* kPresentVs = R"(#version 320 es
+ precision highp float;
+@@ -1887,6 +2011,10 @@ class GlesDevice final : public Device {
+     no_direct_bb_ = env_no_dbb && env_no_dbb[0] == '1';
+     const char* env_no_uib = std::getenv("REFROZEN_NO_UI_BATCH");
+     no_ui_batch_ = env_no_uib && env_no_uib[0] == '1';
++    const char* env_no_mtex = std::getenv("REFROZEN_NO_MTEX_BATCH");
++    no_mtex_batch_ = env_no_mtex && env_no_mtex[0] == '1';
++    const char* env_dump = std::getenv("REFROZEN_GLES_DUMP_FRAME");
++    dump_frame_ = env_dump ? uint64_t(std::strtoull(env_dump, nullptr, 10)) : 0;
+     const char* env_sync = std::getenv("REFROZEN_GLES_SYNC");
+     sync_mode_ = env_sync && env_sync[0] == '1';
+     // Avoid pinning Core 0 by default (RK3326 Kernel 4.4 delivers DRM/Mali/ALSA IRQs on Core 0).
+@@ -2538,10 +2666,12 @@ class GlesDevice final : public Device {
+ 
+     // Flush slot to Render Thread mid-frame if staging buffers approach ring capacity.
+     const size_t add_vbytes = size_t(nv) * size_t(stride);
++    const size_t max_vbytes = size_t(nv) * std::max<size_t>(stride, sizeof(MtexVert));
+     {
+       StagingSlot& sl_chk = CurSlot();
+       if (!sl_chk.cmds.empty() &&
+-          (sl_chk.cmds.size() >= 2048u || sl_chk.verts.size() + add_vbytes + stride > (3u << 20) ||
++          (sl_chk.cmds.size() >= 2048u ||
++           sl_chk.verts.size() + max_vbytes + std::max<size_t>(stride, sizeof(MtexVert)) > (3u << 20) ||
+            sl_chk.indices.size() + out_ni > 400000u ||
+            sl_chk.vs_ubos.size() + AlignUp(uint32_t(sizeof(VsUniforms)), ubo_align_) > (1536u << 10) ||
+            sl_chk.fs_ubos.size() + AlignUp(uint32_t(sizeof(FsUniforms)), ubo_align_) > (768u << 10))) {
+@@ -2604,7 +2734,15 @@ class GlesDevice final : public Device {
+     GLuint prog = ff_prog_;
+     if (use_fast1) {
+       const Fast1Progs& fp = use_fast1_unlit ? f1_unlit_ : f1_lit_;
+-      const bool opaque = (fs_cur_.mode[0] == 0);
++      // Alpha-test GREATER 0 with depth-write OFF, stencil OFF, and standard SRC_ALPHA/INV_SRC_ALPHA
++      // additive blend is a mathematical no-op (alpha==0 writes 0*src+1*dst=dst); dropping discard
++      // preserves Early-Z/FPK on Mali-G31 and allows UI borders to batch with UI text.
++      const bool alpha_gt_zero_noop =
++          (((fs_cur_.mode[0] == 5 && fs_cur_.mode[1] == 0) ||
++            (fs_cur_.mode[0] == 7 && fs_cur_.mode[1] == 1)) &&
++           rs_[14] == 0 && rs_[52] == 0 &&
++           rs_[27] != 0 && rs_[19] == 5 && rs_[20] == 6 && rs_[171] <= 1);
++      const bool opaque = (fs_cur_.mode[0] == 0) || alpha_gt_zero_noop;
+       const bool alpha_gt_ge = (fs_cur_.mode[0] == 5 || fs_cur_.mode[0] == 7);
+       const bool nofog = (fs_cur_.mode[2] == 0 && fs_cur_.mode2[1] == 0);
+       const int mod_kind = SimpleModulateKind(fs_cur_);
+@@ -2689,11 +2827,91 @@ class GlesDevice final : public Device {
+                                wv[1] == 0.0f && wv[2] == 0.0f && wv[4] == 0.0f &&
+                                wv[6] == 0.0f && wv[8] == 0.0f && wv[9] == 0.0f;
+     const bool wv_is_ident = wv_pure_trans && wv[12] == 0.0f && wv[13] == 0.0f && wv[14] == 0.0f;
++
++    // Phase 9A: Check if this draw qualifies for tiered (1/4/8-slot) multi-texture UI/Unlit batching.
++    int mtex_kind = -1;
++    if (!no_mtex_batch_ && use_fast1_unlit && mtex_.ready && as_triangles && nv <= 512u &&
++        lay.pos_kind == 0 && vs_cur_.mode4[1] == 0 && wv_affine &&
++        (lay.tex_offset[0] < 0 || lay.tex_size[0] <= 2) &&
++        !(vs_cur_.mode[1] != 0 && cv_active_ma_me && lay.specular >= 0) &&
++        !(vs_cur_.mode5[0] != 0 && vs_cur_.mode3[1] == 0 && vs_cur_.mode3[2] == 0 && lay.specular >= 0)) {
++      if (prog == f1_unlit_.mod_onf) mtex_kind = 0;
++      else if (prog == f1_unlit_.mod_ronf) mtex_kind = 1;
++      else if (prog == f1_unlit_.mod_anf) mtex_kind = 2;
++      else if (prog == f1_unlit_.mod_ovf) mtex_kind = 3;
++      else if (prog == f1_unlit_.mod_rovf) mtex_kind = 4;
++      else if (prog == f1_unlit_.mod_avf) mtex_kind = 5;
++    }
++    const bool use_mtex = (mtex_kind >= 0);
++    // Exact zero-fog promotion for 2D/near unlit draws where linear vertex fog == 1.0 on all vertices.
++    bool mtex_nofog_promoted = false;
++    if (use_mtex && (mtex_kind == 3 || mtex_kind == 4 || mtex_kind == 5) &&
++        vs_cur_.mode5[0] != 0 && vs_cur_.mode3[1] == 3 && vs_cur_.mode3[2] == 0 &&
++        vs_cur_.fog[1] > vs_cur_.fog[0]) {
++      const float fog_start = vs_cur_.fog[0];
++      const bool range_fog = (vs_cur_.mode3[3] != 0);
++      const float fog_start_sq = fog_start * fog_start;
++      const auto* vbase = static_cast<const uint8_t*>(vertices);
++      bool all_in_front = (!range_fog || fog_start > 0.0f);
++      for (uint32_t i = 0; all_in_front && i < nv; i++) {
++        const auto* p = reinterpret_cast<const float*>(vbase + size_t(i) * stride);
++        float vx, vy, vz;
++        if (wv_pure_trans) {
++          vx = p[0] + wv[12];
++          vy = p[1] + wv[13];
++          vz = p[2] + wv[14];
++        } else {
++          vx = wv[0] * p[0] + wv[4] * p[1] + wv[8] * p[2] + wv[12];
++          vy = wv[1] * p[0] + wv[5] * p[1] + wv[9] * p[2] + wv[13];
++          vz = wv[2] * p[0] + wv[6] * p[1] + wv[10] * p[2] + wv[14];
++        }
++        if (range_fog) {
++          if (!(vx * vx + vy * vy + vz * vz <= fog_start_sq)) all_in_front = false;
++        } else {
++          if (!(vz <= fog_start)) all_in_front = false;
++        }
++      }
++      if (all_in_front) {
++        if (mtex_kind == 3) {
++          mtex_kind = 0;
++          needs_fs_ubo = false;
++          uses_mod_fs_ubo = false;
++        } else if (mtex_kind == 4) {
++          mtex_kind = 1;
++          needs_fs_ubo = false;
++          uses_mod_fs_ubo = false;
++        } else if (mtex_kind == 5) {
++          mtex_kind = 2;
++        }
++        mtex_nofog_promoted = true;
++      }
++    }
++    const bool mtex_bake_emissive = (use_mtex && vs_cur_.mode[1] != 0 && !cv_active_ma_me);
++    uint32_t mtex_const_diff = 0xFFFFFFFFu;
++    if (mtex_bake_emissive) {
++      auto f2b = [](float x) -> uint32_t {
++        int v = int(std::clamp(x, 0.0f, 1.0f) * 255.0f + 0.5f);
++        return uint32_t(v & 0xFF);
++      };
++      mtex_const_diff =
++          (f2b(vs_cur_.mat_diffuse[3]) << 24) |
++          (f2b(vs_cur_.mat_emissive[0] + vs_cur_.mat_ambient[0] * vs_cur_.ambient[0]) << 16) |
++          (f2b(vs_cur_.mat_emissive[1] + vs_cur_.mat_ambient[1] * vs_cur_.ambient[1]) << 8) |
++          f2b(vs_cur_.mat_emissive[2] + vs_cur_.mat_ambient[2] * vs_cur_.ambient[2]);
++    }
++    if (use_mtex) {
++      prog = mtex_.prog[2][mtex_kind];  // canonical key; ExecuteDrawPassGl picks tier 0/1/2 by tex_count
++      draws_mtex_++;
++    }
++    const uint32_t eff_stride = use_mtex ? uint32_t(sizeof(MtexVert)) : stride;
++    const uint32_t eff_fvf = use_mtex ? kMtexFvf : fvf;
++    const size_t eff_add_vbytes = use_mtex ? (size_t(nv) * sizeof(MtexVert)) : add_vbytes;
++
+     const bool can_bake = !no_ui_batch_ && as_triangles && nv <= 512u && lay.pos_kind == 0 &&
+                           vs_cur_.mode4[1] == 0 && wv_affine && (wv_pure_trans || use_fast1);
+     const bool need_nrm = (rs_[137] != 0) || ((tss_[0][11] >> 16) != 0);
+-    const bool bake_verts = can_bake && !wv_is_ident;
+-    const bool bake_nrms = bake_verts && !wv_pure_trans && lay.normal >= 0 && need_nrm && !use_fast1_unlit;
++    const bool bake_verts = (use_mtex || can_bake) && !wv_is_ident;
++    const bool bake_nrms = !use_mtex && bake_verts && !wv_pure_trans && lay.normal >= 0 && need_nrm && !use_fast1_unlit;
+ 
+     auto lookup_or_append_ubo = [](PodVec<uint8_t>& buf, auto& cache,
+                                    uint32_t& next_slot, uint8_t kind, const void* src,
+@@ -2720,9 +2938,51 @@ class GlesDevice final : public Device {
+     uint16_t vs_ubo_size = 0;
+     if (use_fast1_unlit) {
+       vs_ubo_size = uint16_t(sizeof(Fast1VsUnlitUniforms));
+-      const uint8_t ukey = bake_verts ? 3u : 2u;
++      const uint8_t ukey = use_mtex ? (mtex_nofog_promoted ? 7u : 6u) : (bake_verts ? 3u : 2u);
+       if (q_has_last_vs_ && q_last_vs_gen_ == vs_gen_ && q_last_vs_kind_ == ukey) {
+         vs_off = q_last_vs_off_;
++      } else if (use_mtex) {
++        // Canonical Mtex UBO: zero unused fields (incl. tex0, baked into MtexVert::u,v)
++        // so UI draws with different FVF/emissive/fog/tex-matrix share the exact same VS UBO.
++        Fast1VsUnlitUniforms u{};
++        std::memcpy(u.world_view, kIdentMat, 64u);
++        std::memcpy(u.proj, vs_cur_.proj, 64u);
++        std::memcpy(u.viewport, vs_cur_.viewport, 16u);
++        const bool need_vs_fog = (mtex_kind >= 3);
++        if (need_vs_fog) {
++          u.fog[0] = vs_cur_.fog[0];
++          u.fog[1] = vs_cur_.fog[1];
++          u.fog[2] = vs_cur_.fog[2];
++          u.mode[2] = vs_cur_.mode5[0];
++          u.mode[3] = vs_cur_.mode3[1];
++          u.mode2[0] = vs_cur_.mode3[2];
++          u.mode2[1] = vs_cur_.mode3[3];
++        }
++        if (vs_cur_.mode[1] != 0 && cv_active_ma_me) {
++          u.mode[1] = 2;
++          u.ambient[0] = vs_cur_.ambient[0];
++          u.ambient[1] = vs_cur_.ambient[1];
++          u.ambient[2] = vs_cur_.ambient[2];
++          u.ambient[3] = vs_cur_.mat_diffuse[3];
++          std::memcpy(u.mat_ambient, vs_cur_.mat_ambient, 16u);
++          std::memcpy(u.mat_emissive, vs_cur_.mat_emissive, 16u);
++          u.mode3[0] = vs_cur_.mode2[3];
++          u.mode3[1] = vs_cur_.mode3[0];
++        }
++        u.layout[0] = int32_t(sizeof(MtexVert));
++        u.layout[2] = -1;
++        u.layout[3] = 12;
++        u.layout2[0] = -1;
++        u.layout2[1] = -1;
++        u.layout2[2] = 16;
++        u.layout2[3] = 2;
++        u.mode2[2] = vs_cur_.mode5[1];
++        vs_off = lookup_or_append_ubo(sl.vs_ubos, q_vs_cache_, q_vs_cache_next_, 4u, &u,
++                                      sizeof(Fast1VsUnlitUniforms), ubo_align_);
++        q_last_vs_off_ = vs_off;
++        q_last_vs_gen_ = vs_gen_;
++        q_last_vs_kind_ = ukey;
++        q_has_last_vs_ = true;
+       } else {
+         Fast1VsUnlitUniforms u{};
+         std::memcpy(u.world_view, bake_verts ? kIdentMat : vs_cur_.world_view[0], 64u);
+@@ -2832,16 +3092,24 @@ class GlesDevice final : public Device {
+     if (needs_fs_ubo) {
+       if (uses_mod_fs_ubo) {
+         fs_ubo_size = uint16_t(sizeof(Fast1FsModUniforms));
+-        if (!q_has_last_fs_ || q_last_fs_gen_ != fs_gen_ || q_last_fs_kind_ != 1u) {
++        const bool mtex_anf_only = (use_mtex && mtex_kind == 2);
++        const uint8_t fsk = mtex_anf_only ? 2u : 1u;
++        if (!q_has_last_fs_ || q_last_fs_gen_ != fs_gen_ || q_last_fs_kind_ != fsk) {
+           Fast1FsModUniforms fu{};
+-          std::memcpy(fu.fog_color, fs_cur_.fog_color, 16u);
+-          std::memcpy(fu.fog, fs_cur_.fog, 16u);
+-          std::memcpy(fu.mode, fs_cur_.mode, 16u);
+-          fs_off = lookup_or_append_ubo(sl.fs_ubos, q_fs_cache_, q_fs_cache_next_, 1u, &fu,
++          if (mtex_anf_only) {
++            // mod_anf only reads u.fog.w (alpha threshold); zero fog_color/mode so draws
++            // promoted from VFog share the exact same FS UBO as NoFog draws.
++            fu.fog[3] = fs_cur_.fog[3];
++          } else {
++            std::memcpy(fu.fog_color, fs_cur_.fog_color, 16u);
++            std::memcpy(fu.fog, fs_cur_.fog, 16u);
++            std::memcpy(fu.mode, fs_cur_.mode, 16u);
++          }
++          fs_off = lookup_or_append_ubo(sl.fs_ubos, q_fs_cache_, q_fs_cache_next_, fsk, &fu,
+                                         sizeof(Fast1FsModUniforms), ubo_align_);
+           q_last_fs_off_ = fs_off;
+           q_last_fs_gen_ = fs_gen_;
+-          q_last_fs_kind_ = 1u;
++          q_last_fs_kind_ = fsk;
+           q_has_last_fs_ = true;
+         }
+       } else {
+@@ -2865,6 +3133,7 @@ class GlesDevice final : public Device {
+ 
+     // Compute conservative top-down framebuffer pixel AABB for strict non-overlapping UI batching.
+     bool has_aabb = false;
++    bool is_ortho_diag = false;
+     float aabb_minx = 1e30f, aabb_miny = 1e30f, aabb_maxx = -1e30f, aabb_maxy = -1e30f;
+     if (!no_ui_batch_ && mode == GL_TRIANGLES && nv <= 512u && !rs_snap.st_on) {
+       if (lay.pos_kind == 0 && vs_cur_.mode4[1] == 0 && wv_affine) {
+@@ -2877,6 +3146,7 @@ class GlesDevice final : public Device {
+         const bool ortho_diag =
+             wv_pure_trans && pr[1] == 0.0f && pr[3] == 0.0f && pr[4] == 0.0f &&
+             pr[7] == 0.0f && pr[8] == 0.0f && pr[9] == 0.0f && pr[11] == 0.0f && pr[15] == 1.0f;
++        is_ortho_diag = ortho_diag;
+         bool ok_box = true;
+         if (ortho_diag) {
+           const float sx = pr[0] * vw_h;
+@@ -2955,6 +3225,78 @@ class GlesDevice final : public Device {
+       }
+     }
+ 
++    // Phase 9A exact 2D-ortho UI state normalizations (100% bit-exact):
++    // 1) Opaque RGB textures guarantee tex.a == 1.0 -> mod_ronf is identical to mod_onf.
++    // 2) Front-facing 2D ortho draws cull zero triangles -> cull_mode=0 is identical.
++    // 3) Small opaque 2D ortho quads (alpha==1.0) with bl=0 are identical to SRC_ALPHA/INV_SRC_ALPHA.
++    if (use_mtex) {
++      bool tex0_opaque = false;
++      if (tex_ids[0] && tex_ids[0] < tex_meta_.size() && tex_meta_[tex_ids[0]].alive) {
++        const TexMeta& tm = tex_meta_[tex_ids[0]];
++        tex0_opaque = (tm.fmt == Format::X8R8G8B8 || tm.fmt == Format::R5G6B5 ||
++                       tm.fmt == Format::R8G8B8 || tm.internal_fmt == GL_RGB565);
++      }
++      if (mtex_kind == 1 && tex0_opaque) {
++        mtex_kind = 0;
++        prog = mtex_.prog[2][0];
++      }
++      if (is_ortho_diag && rs_snap.cull_mode != 0 && count <= 256u) {
++        const float* pr = vs_cur_.proj;
++        const float sgn = pr[0] * (rs_snap.flip_wind ? pr[5] : -pr[5]);
++        const float want_sign = ((rs_snap.cull_mode == 2) == (rs_snap.flip_wind != 0)) ? sgn : -sgn;
++        const auto* vbase = static_cast<const uint8_t*>(vertices);
++        const uint16_t max_v = uint16_t(nv - 1);
++        auto vidx = [&](uint32_t k) -> uint16_t {
++          uint16_t v = indices ? indices[k] : uint16_t(k);
++          return (v < nv) ? v : max_v;
++        };
++        auto tri_front = [&](uint16_t ia, uint16_t ib, uint16_t ic) -> bool {
++          const auto* pa = reinterpret_cast<const float*>(vbase + size_t(ia) * stride);
++          const auto* pb = reinterpret_cast<const float*>(vbase + size_t(ib) * stride);
++          const auto* pc = reinterpret_cast<const float*>(vbase + size_t(ic) * stride);
++          const float area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
++          return (area * want_sign) >= 0.0f;
++        };
++        bool all_front = (want_sign != 0.0f);
++        if (all_front) {
++          if (expand_strip) {
++            for (uint32_t t = 0; t < count; t++) {
++              uint16_t a = vidx(t), b = vidx(t + 1), c = vidx(t + 2);
++              if (!((t & 1u) ? tri_front(b, a, c) : tri_front(a, b, c))) { all_front = false; break; }
++            }
++          } else if (expand_fan) {
++            uint16_t v0 = vidx(0);
++            for (uint32_t t = 0; t < count; t++) {
++              if (!tri_front(v0, vidx(t + 1), vidx(t + 2))) { all_front = false; break; }
++            }
++          } else {
++            for (uint32_t t = 0; t < count; t++) {
++              if (!tri_front(vidx(t * 3), vidx(t * 3 + 1), vidx(t * 3 + 2))) { all_front = false; break; }
++            }
++          }
++        }
++        if (all_front) rs_snap.cull_mode = 0;
++      }
++      if (is_ortho_diag && mtex_kind == 0 && nv <= 64u && !rs_snap.blend_on && tex0_opaque) {
++        bool all_alpha_ff = true;
++        if (mtex_bake_emissive) {
++          all_alpha_ff = ((mtex_const_diff >> 24) == 0xFFu);
++        } else if (lay.diffuse >= 0) {
++          const auto* vbase = static_cast<const uint8_t*>(vertices);
++          for (uint32_t i = 0; i < nv; i++) {
++            uint32_t c = *reinterpret_cast<const uint32_t*>(vbase + size_t(i) * stride + lay.diffuse);
++            if ((c >> 24) != 0xFFu) { all_alpha_ff = false; break; }
++          }
++        }
++        if (all_alpha_ff) {
++          rs_snap.blend_on = 1;
++          rs_snap.bsrc = GL_SRC_ALPHA;
++          rs_snap.bdst = GL_ONE_MINUS_SRC_ALPHA;
++          rs_snap.beq = GL_FUNC_ADD;
++        }
++      }
++    }
++
+     auto emit_indices = [&](uint16_t* idst, uint16_t bv16) {
+       const uint16_t max_v = uint16_t(nv - 1);
+       auto idx_at = [&](uint32_t k) -> uint16_t {
+@@ -2989,7 +3331,75 @@ class GlesDevice final : public Device {
+       }
+     };
+ 
+-    auto copy_and_bake_verts = [&](uint8_t* dst) {
++    auto copy_and_bake_verts = [&](uint8_t* dst, uint32_t mtex_slot) {
++      if (use_mtex) {
++        const auto* src_base = static_cast<const uint8_t*>(vertices);
++        auto* out = reinterpret_cast<MtexVert*>(dst);
++        const int diff_off = lay.diffuse;
++        const int uv_off = lay.tex_offset[0];
++        const int uv_sz = lay.tex_size[0];
++        const bool bake_uv = ((vs_cur_.ttf[0] & 0xFF) != 0);
++        const float* tm = vs_cur_.tex[0];
++        auto write_uv = [&](MtexVert& v, const uint8_t* sp) {
++          float tu = 0.0f, tv = 0.0f;
++          if (uv_off >= 0 && uv_sz >= 2) {
++            const auto* t = reinterpret_cast<const float*>(sp + uv_off);
++            tu = t[0];
++            tv = t[1];
++          } else if (uv_off >= 0 && uv_sz == 1) {
++            tu = *reinterpret_cast<const float*>(sp + uv_off);
++            tv = (bake_uv ? 1.0f : 0.0f);
++          }
++          if (bake_uv) {
++            const float tz = (uv_sz >= 2) ? 1.0f : 0.0f;
++            v.u = tm[0] * tu + tm[4] * tv + tm[8] * tz;
++            v.v = tm[1] * tu + tm[5] * tv + tm[9] * tz;
++          } else {
++            v.u = tu;
++            v.v = tv;
++          }
++        };
++        if (!bake_verts) {
++          for (uint32_t i = 0; i < nv; i++) {
++            const uint8_t* sp = src_base + size_t(i) * stride;
++            const auto* p = reinterpret_cast<const float*>(sp);
++            out[i].x = p[0];
++            out[i].y = p[1];
++            out[i].z = p[2];
++            out[i].diff = mtex_bake_emissive ? mtex_const_diff
++                        : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
++            write_uv(out[i], sp);
++            out[i].tex_slot = mtex_slot;
++          }
++        } else if (wv_pure_trans) {
++          const float tx = wv[12], ty = wv[13], tz = wv[14];
++          for (uint32_t i = 0; i < nv; i++) {
++            const uint8_t* sp = src_base + size_t(i) * stride;
++            const auto* p = reinterpret_cast<const float*>(sp);
++            out[i].x = p[0] + tx;
++            out[i].y = p[1] + ty;
++            out[i].z = p[2] + tz;
++            out[i].diff = mtex_bake_emissive ? mtex_const_diff
++                        : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
++            write_uv(out[i], sp);
++            out[i].tex_slot = mtex_slot;
++          }
++        } else {
++          for (uint32_t i = 0; i < nv; i++) {
++            const uint8_t* sp = src_base + size_t(i) * stride;
++            const auto* p = reinterpret_cast<const float*>(sp);
++            float x = p[0], y = p[1], z = p[2];
++            out[i].x = wv[0] * x + wv[4] * y + wv[8] * z + wv[12];
++            out[i].y = wv[1] * x + wv[5] * y + wv[9] * z + wv[13];
++            out[i].z = wv[2] * x + wv[6] * y + wv[10] * z + wv[14];
++            out[i].diff = mtex_bake_emissive ? mtex_const_diff
++                        : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
++            write_uv(out[i], sp);
++            out[i].tex_slot = mtex_slot;
++          }
++        }
++        return;
++      }
+       std::memcpy(dst, vertices, add_vbytes);
+       if (!bake_verts) return;
+       if (wv_pure_trans) {
+@@ -3021,8 +3431,8 @@ class GlesDevice final : public Device {
+     };
+ 
+     auto matches_state = [&](const QueuedDraw& prev) -> bool {
+-      return prev.mode == GL_TRIANGLES && prev.indexed && prev.prog == prog && prev.fvf == fvf &&
+-             prev.lay.stride == stride && prev.vs_ubo_size == vs_ubo_size &&
++      return !prev.is_mtex && prev.mode == GL_TRIANGLES && prev.indexed && prev.prog == prog &&
++             prev.fvf == fvf && prev.lay.stride == stride && prev.vs_ubo_size == vs_ubo_size &&
+              prev.fs_ubo_size == fs_ubo_size && prev.vs_ubo_off == vs_off &&
+              (fs_ubo_size == 0 || prev.fs_ubo_off == fs_off) && prev.tex_count == tex_count &&
+              prev.nv + nv <= 65535 &&
+@@ -3031,18 +3441,43 @@ class GlesDevice final : public Device {
+              std::memcmp(&prev.rs, &rs_snap, sizeof(RenderStateSnap)) == 0;
+     };
+ 
+-    // Coalesce consecutive or strictly non-overlapping earlier indexed draws within the current pass.
++    auto matches_mtex_state = [&](const QueuedDraw& prev, int& out_slot) -> bool {
++      if (!prev.is_mtex || prev.mode != GL_TRIANGLES || !prev.indexed || prev.prog != prog ||
++          prev.vs_ubo_size != vs_ubo_size || prev.fs_ubo_size != fs_ubo_size ||
++          prev.vs_ubo_off != vs_off || (fs_ubo_size != 0 && prev.fs_ubo_off != fs_off) ||
++          prev.nv + nv > 65535 ||
++          std::memcmp(&prev.rs, &rs_snap, sizeof(RenderStateSnap)) != 0) {
++        return false;
++      }
++      for (uint8_t k = 0; k < prev.tex_count; k++) {
++        if (prev.tex_id[k] == tex_ids[0] && prev.smp_id[k] == smp_ids[0]) {
++          out_slot = int(k);
++          return true;
++        }
++      }
++      if (prev.tex_count < kMaxMtexSlots) {
++        out_slot = int(prev.tex_count);
++        return true;
++      }
++      return false;
++    };
++
++    // Coalesce consecutive (order-preserving, incl. multi-texture) or strictly non-overlapping
++    // earlier indexed draws within the current pass.
+     int32_t merge_idx = -1;
++    int mtex_slot = 0;
+     const int32_t pass_start = int32_t(cur_pass_cmd_start_);
+     const int32_t n_cmds = int32_t(sl.cmds.size());
+     if (as_triangles && nv <= 65535 && n_cmds > pass_start) {
+-      if (matches_state(sl.cmds[n_cmds - 1])) {
++      if (use_mtex ? matches_mtex_state(sl.cmds[n_cmds - 1], mtex_slot)
++                   : matches_state(sl.cmds[n_cmds - 1])) {
+         merge_idx = n_cmds - 1;
+       } else if (!no_ui_batch_ && has_aabb) {
+         const int32_t min_scan = std::max<int32_t>(pass_start, n_cmds - 32);
+         for (int32_t j = n_cmds - 1; j >= min_scan; j--) {
+           const QueuedDraw& other = sl.cmds[j];
+-          if (j < n_cmds - 1 && matches_state(other)) {
++          if (j < n_cmds - 1 &&
++              (use_mtex ? matches_mtex_state(other, mtex_slot) : matches_state(other))) {
+             merge_idx = j;
+             break;
+           }
+@@ -3057,16 +3492,21 @@ class GlesDevice final : public Device {
+ 
+     if (merge_idx >= 0) {
+       QueuedDraw& target = sl.cmds[merge_idx];
++      if (use_mtex && mtex_slot == int(target.tex_count)) {
++        target.tex_id[target.tex_count] = tex_ids[0];
++        target.smp_id[target.tex_count] = smp_ids[0];
++        target.tex_count++;
++      }
+       const uint32_t base_v = target.nv;
+       const size_t old_vb = sl.verts.size();
+       const size_t old_ib = sl.indices.size();
+       SubDraw& tail = sl.subs[target.tail_sub];
+       const bool tail_at_end =
+           (merge_idx == n_cmds - 1) &&
+-          (size_t(tail.vb_off) + size_t(tail.nv) * stride == old_vb) &&
++          (size_t(tail.vb_off) + size_t(tail.nv) * eff_stride == old_vb) &&
+           (size_t(tail.ib_off) + size_t(tail.ni) == old_ib);
+-      sl.verts.resize(old_vb + add_vbytes);
+-      copy_and_bake_verts(sl.verts.data() + old_vb);
++      sl.verts.resize(old_vb + eff_add_vbytes);
++      copy_and_bake_verts(sl.verts.data() + old_vb, uint32_t(mtex_slot));
+       sl.indices.resize(old_ib + out_ni);
+       emit_indices(sl.indices.data() + old_ib, uint16_t(base_v));
+       if (tail_at_end) {
+@@ -3102,22 +3542,25 @@ class GlesDevice final : public Device {
+       return;
+     }
+ 
+-    // Pad vertex staging buffer to a multiple of `stride` so glDrawElementsBaseVertex is exact.
++    // Pad vertex staging buffer to a multiple of `eff_stride` so glDrawElementsBaseVertex is exact.
+     const size_t cur_vb = sl.verts.size();
+-    const size_t rem = cur_vb % stride;
+-    const size_t aligned_vb = rem ? (cur_vb + stride - rem) : cur_vb;
+-    sl.verts.resize(aligned_vb + add_vbytes);
+-    copy_and_bake_verts(sl.verts.data() + aligned_vb);
++    const size_t rem = cur_vb % eff_stride;
++    const size_t aligned_vb = rem ? (cur_vb + eff_stride - rem) : cur_vb;
++    sl.verts.resize(aligned_vb + eff_add_vbytes);
++    copy_and_bake_verts(sl.verts.data() + aligned_vb, 0u);
+ 
+     QueuedDraw cmd{};
+     cmd.mode = mode;
+     cmd.prog = prog;
+-    cmd.fvf = fvf;
++    cmd.fvf = eff_fvf;
+     cmd.lay = lay;
++    cmd.lay.stride = int(eff_stride);
+     cmd.rs = rs_snap;
+     cmd.tex_count = tex_count;
+     cmd.indexed = as_triangles;
+     cmd.has_aabb = has_aabb;
++    cmd.is_mtex = use_mtex;
++    cmd.mtex_kind = use_mtex ? uint8_t(mtex_kind) : 0u;
+     cmd.vs_ubo_size = vs_ubo_size;
+     cmd.fs_ubo_size = fs_ubo_size;
+     for (uint8_t s = 0; s < tex_count; s++) {
+@@ -3126,7 +3569,7 @@ class GlesDevice final : public Device {
+     }
+     cmd.vs_ubo_off = vs_off;
+     cmd.fs_ubo_off = fs_off;
+-    cmd.base_vertex = int32_t(aligned_vb / stride);
++    cmd.base_vertex = int32_t(aligned_vb / eff_stride);
+     cmd.nv = nv;
+     uint32_t sub_ib_off = 0;
+     uint32_t sub_ni = 0;
+@@ -3191,6 +3634,7 @@ class GlesDevice final : public Device {
+     sl.draws_uber = draws_uber_;
+     sl.draws_f1_unlit = draws_f1_unlit_;
+     sl.draws_f1_lit = draws_f1_lit_;
++    sl.draws_mtex = draws_mtex_;
+     sl.acc_st_ms = mt_acc_st_ms_;
+     sl.acc_tex_ms = mt_acc_tex_ms_;
+     sl.acc_wait_ms = mt_last_wait_ms_;
+@@ -3208,6 +3652,7 @@ class GlesDevice final : public Device {
+     draws_uber_ = 0;
+     draws_f1_unlit_ = 0;
+     draws_f1_lit_ = 0;
++    draws_mtex_ = 0;
+     mt_acc_st_ms_ = 0.0;
+     mt_acc_tex_ms_ = 0.0;
+ 
+@@ -3222,6 +3667,33 @@ class GlesDevice final : public Device {
+ 
+  private:
+   static constexpr int kStagingSlots = 2;
++  static constexpr uint8_t kMaxMtexSlots = 8;
++  static constexpr uint32_t kMtexFvf = 0x80000000u;
++
++  struct MtexVert {
++    float x, y, z;
++    uint32_t diff;
++    float u, v;
++    uint32_t tex_slot;
++  };
++  static_assert(sizeof(MtexVert) == 28, "MtexVert must be 28 bytes");
++
++  struct MtexProgs {
++    // [tier: 0=1-slot, 1=4-slot, 2=8-slot][kind: 0=onf, 1=ronf, 2=anf, 3=ovf, 4=rovf, 5=avf]
++    GLuint prog[3][6]{};
++    bool ready = false;
++    void Destroy() {
++      for (int t = 0; t < 3; t++) {
++        for (int k = 0; k < 6; k++) {
++          if (prog[t][k]) {
++            glDeleteProgram(prog[t][k]);
++            prog[t][k] = 0;
++          }
++        }
++      }
++      ready = false;
++    }
++  };
+ 
+   struct TexMeta {
+     GLenum target = GL_TEXTURE_2D;
+@@ -3298,6 +3770,8 @@ class GlesDevice final : public Device {
+     uint8_t tex_count = 1;
+     bool indexed = true;
+     bool has_aabb = false;
++    bool is_mtex = false;
++    uint8_t mtex_kind = 0;
+     uint16_t vs_ubo_size = 0;
+     uint16_t fs_ubo_size = 0;
+     TextureId tex_id[8]{};
+@@ -3390,6 +3864,7 @@ class GlesDevice final : public Device {
+     uint32_t draws_uber = 0;
+     uint32_t draws_f1_unlit = 0;
+     uint32_t draws_f1_lit = 0;
++    uint32_t draws_mtex = 0;
+     double acc_st_ms = 0.0;
+     double acc_tex_ms = 0.0;
+     double acc_wait_ms = 0.0;
+@@ -3418,6 +3893,7 @@ class GlesDevice final : public Device {
+       has_nonadj_merge = false;
+       has_present = false;
+       draws_in_frame = draws_fast1 = draws_mod = draws_uber = 0;
++      draws_f1_unlit = draws_f1_lit = draws_mtex = 0;
+       draws_f1_unlit = draws_f1_lit = 0;
+       acc_st_ms = acc_tex_ms = acc_wait_ms = 0.0;
+     }
+@@ -3609,6 +4085,7 @@ class GlesDevice final : public Device {
+       if (v.vao) glDeleteVertexArrays(1, &v.vao);
+     }
+     fvf_vaos_.clear();
++    if (mtex_vao_) { glDeleteVertexArrays(1, &mtex_vao_); mtex_vao_ = 0; }
+     for (TexGl& t : tex_gl_) {
+       if (t.valid) {
+         if (t.gl_tex) glDeleteTextures(1, &t.gl_tex);
+@@ -3634,6 +4111,7 @@ class GlesDevice final : public Device {
+     if (ff_prog_) { glDeleteProgram(ff_prog_); ff_prog_ = 0; }
+     f1_lit_.Destroy();
+     f1_unlit_.Destroy();
++    mtex_.Destroy();
+     if (present_prog_) { glDeleteProgram(present_prog_); present_prog_ = 0; }
+     if (osd_prog_) { glDeleteProgram(osd_prog_); osd_prog_ = 0; }
+     if (osd_tex_) { glDeleteTextures(1, &osd_tex_); osd_tex_ = 0; }
+@@ -3791,12 +4269,13 @@ class GlesDevice final : public Device {
+             const double rt_tot = rt_acc_draw_ms_ + rt_acc_swap_ms_;
+             std::fprintf(
+                 stderr,
+-                "gles: frame %llu draws=%u->%u (f1=%u u=%u l=%u mod=%u ub=%u) err=0x%x | st=%.1fms wait=%.1fms | rt=%.1fms (draw=%.1f [vb=%.1f ubo=%.1f gl=%.1f] swap=%.1f) tex=%.1fms gap=%.1fms\n",
++                "gles: frame %llu draws=%u->%u (f1=%u u=%u l=%u mod=%u mt=%u ub=%u) err=0x%x | st=%.1fms wait=%.1fms | rt=%.1fms (draw=%.1f [vb=%.1f ubo=%.1f gl=%.1f] swap=%.1f) tex=%.1fms gap=%.1fms\n",
+                 static_cast<unsigned long long>(frame_count_), sl.draws_in_frame,
+                 rt_batches_in_frame_, sl.draws_fast1, sl.draws_f1_unlit, sl.draws_f1_lit,
+-                sl.draws_mod, sl.draws_uber, unsigned(err), sl.acc_st_ms, sl.acc_wait_ms, rt_tot,
+-                rt_acc_draw_ms_, rt_acc_vb_ms_, rt_acc_ubo_ms_, rt_acc_gl_ms_, rt_acc_swap_ms_,
+-                sl.acc_tex_ms, last_present_ns_ ? (now_ns - last_present_ns_) / 1e6 : 0.0);
++                sl.draws_mod, sl.draws_mtex, sl.draws_uber, unsigned(err), sl.acc_st_ms,
++                sl.acc_wait_ms, rt_tot, rt_acc_draw_ms_, rt_acc_vb_ms_, rt_acc_ubo_ms_,
++                rt_acc_gl_ms_, rt_acc_swap_ms_, sl.acc_tex_ms,
++                last_present_ns_ ? (now_ns - last_present_ns_) / 1e6 : 0.0);
+             std::fflush(stderr);
+           }
+           last_present_ns_ = now_ns;
+@@ -3834,10 +4313,31 @@ class GlesDevice final : public Device {
+ 
+     for (uint32_t i = begin; i < end; i++) {
+       const QueuedDraw& cmd = sl.cmds[i];
+-      UseProgram(cmd.prog);
++      if (dump_frame_ && frame_count_ + 1 == dump_frame_) {
++        std::fprintf(
++            stderr,
++            "dump[%2u]: prog=%u mt=%d tc=%u nv=%u vs=%u fs=%u bl=%u(%x,%x) t0=%u ha=%d aabb=(%.0f,%.0f,%.0f,%.0f)\n",
++            i - begin, cmd.prog, int(cmd.is_mtex), cmd.tex_count, cmd.nv,
++            cmd.vs_ubo_off, cmd.fs_ubo_off,
++            cmd.rs.blend_on, unsigned(cmd.rs.bsrc), unsigned(cmd.rs.bdst),
++            cmd.tex_id[0], int(cmd.has_aabb),
++            cmd.aabb_minx, cmd.aabb_miny, cmd.aabb_maxx, cmd.aabb_maxy);
++      }
++      GLuint use_prog = cmd.prog;
++      if (cmd.is_mtex) {
++        const int tier = (cmd.tex_count <= 1) ? 0 : (cmd.tex_count <= 4 ? 1 : 2);
++        use_prog = mtex_.prog[tier][cmd.mtex_kind];
++      }
++      UseProgram(use_prog);
+       ApplyQueuedRenderState(cmd.rs);
+       BindQueuedTextures(cmd);
+-      if (legacy_vao_) {
++      if (cmd.is_mtex) {
++        if (legacy_vao_) {
++          SetupMtexAttribsCached(vb_base);
++        } else {
++          BindMtexVao(vb_base);
++        }
++      } else if (legacy_vao_) {
+         SetupVertexAttribsCached(cmd.fvf, cmd.lay, vb_base);
+       } else {
+         BindFvfVao(cmd.fvf, cmd.lay, vb_base);
+@@ -4314,8 +4814,38 @@ class GlesDevice final : public Device {
+                       f1mronf, f1mrovf, f1manf, f1mavf, f1malf}) {
+       if (sh) glDeleteShader(sh);
+     }
+-    std::fprintf(stderr, "gles: fast1_lit=%d fast1_unlit=%d (compact 368B/1504B + 48B mod FS)\n",
+-                 f1_lit_.general != 0, f1_unlit_.general != 0);
++    {
++      GLuint mt_vs = CompileShader(GL_VERTEX_SHADER, kFast1UnlitMtexVs, "fast1_unlit_mtex.vert");
++      static constexpr int kTierSlots[3] = {1, 4, 8};
++      static constexpr const char* kKindNames[6] = {"onf", "ronf", "anf", "ovf", "rovf", "avf"};
++      bool all_ok = (mt_vs != 0);
++      for (int t = 0; t < 3 && all_ok; t++) {
++        const int slots = kTierSlots[t];
++        for (int k = 0; k < 6; k++) {
++          std::string src = BuildMtexFragSource(slots, k);
++          std::string nm = "f1u_mt" + std::to_string(slots) + "_" + kKindNames[k];
++          GLuint fsh = CompileShader(GL_FRAGMENT_SHADER, src.c_str(), (nm + ".frag").c_str());
++          GLuint p = fsh ? LinkProgram(mt_vs, fsh, nm.c_str()) : 0;
++          if (fsh) glDeleteShader(fsh);
++          if (!p) {
++            all_ok = false;
++            break;
++          }
++          glUseProgram(p);
++          for (int i = 0; i < slots; i++) {
++            char un[8];
++            std::snprintf(un, sizeof un, "tx%d", i);
++            GLint ul = glGetUniformLocation(p, un);
++            if (ul >= 0) glUniform1i(ul, i);
++          }
++          mtex_.prog[t][k] = p;
++        }
++      }
++      if (mt_vs) glDeleteShader(mt_vs);
++      mtex_.ready = all_ok;
++    }
++    std::fprintf(stderr, "gles: fast1_lit=%d fast1_unlit=%d mtex=%d (1/4/8-slot tiered, hw-color)\n",
++                 f1_lit_.general != 0, f1_unlit_.general != 0, int(mtex_.ready));
+ 
+     GLuint pvs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "present.vert");
+     GLuint pfs = CompileShader(GL_FRAGMENT_SHADER, kPresentFs, "present.frag");
+@@ -5060,20 +5590,20 @@ class GlesDevice final : public Device {
+       glDisableVertexAttribArray(3);
+     }
+ 
+-    // 4: diffuse (packed ARGB uint)
++    // 4: diffuse (4 x u8 normalized BGRA -> .zyxw in VS)
+     if (l.diffuse >= 0) {
+       mask |= (1u << 4);
+       if (!(cached_attrib_mask_ & (1u << 4))) glEnableVertexAttribArray(4);
+-      glVertexAttribIPointer(4, 1, GL_UNSIGNED_INT, stride, ptr(l.diffuse));
++      glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, ptr(l.diffuse));
+     } else if (cached_attrib_mask_ & (1u << 4)) {
+       glDisableVertexAttribArray(4);
+     }
+ 
+-    // 5: specular (packed ARGB uint)
++    // 5: specular (4 x u8 normalized BGRA -> .zyxw in VS)
+     if (l.specular >= 0) {
+       mask |= (1u << 5);
+       if (!(cached_attrib_mask_ & (1u << 5))) glEnableVertexAttribArray(5);
+-      glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, stride, ptr(l.specular));
++      glVertexAttribPointer(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, ptr(l.specular));
+     } else if (cached_attrib_mask_ & (1u << 5)) {
+       glDisableVertexAttribArray(5);
+     }
+@@ -5137,12 +5667,12 @@ class GlesDevice final : public Device {
+       }
+       if (l.diffuse >= 0) {
+         glEnableVertexAttribArray(4);
+-        glVertexAttribIFormat(4, 1, GL_UNSIGNED_INT, GLuint(l.diffuse));
++        glVertexAttribFormat(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, GLuint(l.diffuse));
+         glVertexAttribBinding(4, 0);
+       }
+       if (l.specular >= 0) {
+         glEnableVertexAttribArray(5);
+-        glVertexAttribIFormat(5, 1, GL_UNSIGNED_INT, GLuint(l.specular));
++        glVertexAttribFormat(5, 4, GL_UNSIGNED_BYTE, GL_TRUE, GLuint(l.specular));
+         glVertexAttribBinding(5, 0);
+       }
+       for (int i = 0; i < 8; i++) {
+@@ -5168,6 +5698,64 @@ class GlesDevice final : public Device {
+     }
+   }
+ 
++  void SetupMtexAttribsCached(uint32_t base_off) {
++    if (cached_fvf_ == kMtexFvf && cached_stride_ == int(sizeof(MtexVert)) &&
++        cached_vb_base_ == base_off) {
++      return;
++    }
++    glBindBuffer(GL_ARRAY_BUFFER, vb_ssbo_);
++    const GLsizei stride = GLsizei(sizeof(MtexVert));
++    auto ptr = [&](int off) -> const void* {
++      return reinterpret_cast<const void*>(uintptr_t(base_off + uint32_t(off)));
++    };
++    const uint32_t want = (1u << 0) | (1u << 4) | (1u << 6) | (1u << 7);
++    const uint32_t disable = cached_attrib_mask_ & ~want;
++    for (uint32_t b = 0; b < 14; b++) {
++      if (disable & (1u << b)) glDisableVertexAttribArray(b);
++    }
++    const uint32_t enable = want & ~cached_attrib_mask_;
++    for (uint32_t b = 0; b < 14; b++) {
++      if (enable & (1u << b)) glEnableVertexAttribArray(b);
++    }
++    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, ptr(0));
++    glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, ptr(12));
++    glVertexAttribPointer(6, 2, GL_FLOAT, GL_FALSE, stride, ptr(16));
++    glVertexAttribIPointer(7, 1, GL_UNSIGNED_INT, stride, ptr(24));
++    cached_attrib_mask_ = want;
++    cached_fvf_ = kMtexFvf;
++    cached_stride_ = int(sizeof(MtexVert));
++    cached_vb_base_ = base_off;
++  }
++
++  void BindMtexVao(uint32_t base_off) {
++    if (!mtex_vao_) {
++      glGenVertexArrays(1, &mtex_vao_);
++      glBindVertexArray(mtex_vao_);
++      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo_);
++      glEnableVertexAttribArray(0);
++      glVertexAttribFormat(0, 3, GL_FLOAT, GL_FALSE, 0);
++      glVertexAttribBinding(0, 0);
++      glEnableVertexAttribArray(4);
++      glVertexAttribFormat(4, 4, GL_UNSIGNED_BYTE, GL_TRUE, 12);
++      glVertexAttribBinding(4, 0);
++      glEnableVertexAttribArray(6);
++      glVertexAttribFormat(6, 2, GL_FLOAT, GL_FALSE, 16);
++      glVertexAttribBinding(6, 0);
++      glEnableVertexAttribArray(7);
++      glVertexAttribIFormat(7, 1, GL_UNSIGNED_INT, 24);
++      glVertexAttribBinding(7, 0);
++      bound_vao_ = mtex_vao_;
++    } else if (bound_vao_ != mtex_vao_) {
++      glBindVertexArray(mtex_vao_);
++      bound_vao_ = mtex_vao_;
++    }
++    if (mtex_vao_last_vb_base_ != base_off || mtex_vao_last_vb_gen_ != vb_gen_) {
++      glBindVertexBuffer(0, vb_ssbo_, GLintptr(base_off), GLsizei(sizeof(MtexVert)));
++      mtex_vao_last_vb_base_ = base_off;
++      mtex_vao_last_vb_gen_ = vb_gen_;
++    }
++  }
++
+   static uint32_t AlignUp(uint32_t v, uint32_t align) {
+     return (v + align - 1u) & ~(align - 1u);
+   }
+@@ -5777,6 +6365,8 @@ class GlesDevice final : public Device {
+   bool tex16_ = false;
+   bool no_direct_bb_ = false;
+   bool no_ui_batch_ = false;
++  bool no_mtex_batch_ = false;
++  uint64_t dump_frame_ = 0;
+   bool sync_mode_ = false;
+   bool no_affinity_ = false;
+   bool legacy_vao_ = false;
+@@ -5792,10 +6382,14 @@ class GlesDevice final : public Device {
+   GLuint ff_prog_ = 0;
+   Fast1Progs f1_lit_{};
+   Fast1Progs f1_unlit_{};
++  MtexProgs mtex_{};
+   GLuint present_prog_ = 0;
+   GLuint vao_ = 0;
+   GLuint bound_vao_ = 0;
+   std::vector<FvfVaoEntry> fvf_vaos_;
++  GLuint mtex_vao_ = 0;
++  uint32_t mtex_vao_last_vb_base_ = 0xFFFFFFFFu;
++  uint32_t mtex_vao_last_vb_gen_ = 0xFFFFFFFFu;
+   GLuint vs_ubo_ = 0, fs_ubo_ = 0;
+   uint32_t ubo_align_ = 256;
+   uint32_t vs_ubo_cap_ = 0, vs_ubo_off_ = 0;
+@@ -5874,6 +6468,7 @@ class GlesDevice final : public Device {
+   uint32_t draws_fast1_ = 0;
+   uint32_t draws_f1_unlit_ = 0;
+   uint32_t draws_f1_lit_ = 0;
++  uint32_t draws_mtex_ = 0;
+   uint32_t draws_mod_ = 0;
+   uint32_t draws_uber_ = 0;
+   uint32_t rt_batches_in_frame_ = 0;
+-- 
+2.43.0
+
