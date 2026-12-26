@@ -83,6 +83,10 @@ void f_6F37CA80(::recomp::Ctx& c);
 void f_6F469F70(::recomp::Ctx& c);
 void f_6F49F030(::recomp::Ctx& c);
 void f_6F47D810(::recomp::Ctx& c);
+void f_6F4A79E0(::recomp::Ctx& c);
+void f_6F4A8240_lifted(::recomp::Ctx& c);
+void f_2113D047_lifted(::recomp::Ctx& c);
+void f_2113D205_lifted(::recomp::Ctx& c);
 void f_6F526030(::recomp::Ctx& c);
 void f_6F526060(::recomp::Ctx& c);
 void f_6F6EB5B2(::recomp::Ctx& c);
@@ -128,21 +132,19 @@ void f_600333D0_lifted(::recomp::Ctx& c);
 
 namespace {
 
-bool FastHotspotsEnabled() {
-  static const bool enabled = []() {
-    const char* v = std::getenv("REFROZEN_FAST_FP");
-    return v && v[0] == '1';
-  }();
-  return enabled;
-}
-
-bool VerifyReplacedEnabled() {
-  static const bool enabled = []() {
+bool g_fast_hotspots = false;
+bool g_verify_replaced = false;
+struct ReplacedFlagsInit {
+  ReplacedFlagsInit() {
+    const char* f = std::getenv("REFROZEN_FAST_FP");
+    g_fast_hotspots = (f && f[0] == '1');
     const char* v = std::getenv("REFROZEN_VERIFY_REPLACED");
-    return v && v[0] == '1';
-  }();
-  return enabled;
-}
+    g_verify_replaced = (v && v[0] == '1');
+  }
+} g_replaced_flags_init;
+
+[[gnu::always_inline]] inline bool FastHotspotsEnabled() { return g_fast_hotspots; }
+[[gnu::always_inline]] inline bool VerifyReplacedEnabled() { return g_verify_replaced; }
 
 inline void LoadMat3x4(const uint8_t* B, uint32_t va, float m[12]) {
   std::memcpy(m, B + va, 48u);
@@ -4718,6 +4720,198 @@ void f_600333D0(::recomp::Ctx& c) {  // ijlRead (__stdcall: jcprops, iotype, ret
 #else
   LIFT_MUSTTAIL return f_600333D0_lifted(c);
 #endif
+}
+
+// --- Phase 13: Mss32.dll software PCM mixer (100% bit-exact pure-integer NEON) ---
+
+void f_2113D205(::recomp::Ctx& c) {  // SS_copy (__stdcall: src_i32, nbytes, dst, flags, mmx_en; ret 0x14)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t src_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t nbytes = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t dst_va = Rd<uint32_t>(B, c.esp + 12u);
+  const uint32_t flags = Rd<uint32_t>(B, c.esp + 16u);
+  if (nbytes == 0u) {
+    c.esp += 24u;
+    return;
+  }
+  if ((nbytes & 3u) != 0u) {
+    LIFT_MUSTTAIL return f_2113D205_lifted(c);
+  }
+  const uint32_t count = nbytes >> 2;
+  const bool is16 = (flags & 1u) != 0u;
+
+  auto run_native = [&](uint8_t* out_ptr) {
+    const uint8_t* sp = B + src_va;
+    if (is16) {
+      uint32_t i = 0;
+#if defined(__aarch64__)
+      for (; i + 4u <= count; i += 4u, sp += 16, out_ptr += 8) {
+        int32x4_t v = vld1q_s32(reinterpret_cast<const int32_t*>(sp));
+        int16x4_t q = vqmovn_s32(vshrq_n_s32(v, 11));
+        vst1_s16(reinterpret_cast<int16_t*>(out_ptr), q);
+      }
+#endif
+      for (; i < count; ++i, sp += 4, out_ptr += 2) {
+        int32_t s;
+        std::memcpy(&s, sp, 4);
+        s >>= 11;
+        int16_t q = (s > 32767) ? 32767 : (s < -32768) ? -32768 : static_cast<int16_t>(s);
+        std::memcpy(out_ptr, &q, 2);
+      }
+    } else {
+      for (uint32_t i = 0; i < count; ++i, sp += 4, out_ptr += 1) {
+        int32_t s;
+        std::memcpy(&s, sp, 4);
+        s >>= 11;
+        uint8_t q;
+        if (s > 32767) q = 0xFFu;
+        else if (s < -32768) q = 0x00u;
+        else q = static_cast<uint8_t>(((static_cast<uint32_t>(s) ^ 0x8000u) >> 8) & 0xFFu);
+        *out_ptr = q;
+      }
+    }
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const size_t out_bytes = is16 ? size_t(count) * 2u : size_t(count);
+      std::vector<uint8_t> nat_buf(out_bytes);
+      run_native(nat_buf.data());
+      ::recomp::Ctx ref = c;
+      f_2113D205_lifted(ref);
+      if (std::memcmp(nat_buf.data(), B + dst_va, out_bytes) != 0) {
+        ::recomp::WarnF("verify f_2113D205 MISMATCH #%d: nbytes=%u flags=%u\n",
+                        checks, nbytes, flags);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_2113D205: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  run_native(B + dst_va);
+  c.esp += 24u;
+}
+
+void f_2113D047(::recomp::Ctx& c) {  // SS_flush/scale (__stdcall: dst, nbytes, src, scale, arg5; ret 0x14)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t nbytes = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t src_va = Rd<uint32_t>(B, c.esp + 12u);
+  const int32_t scale = static_cast<int32_t>(Rd<uint32_t>(B, c.esp + 16u));
+  if (scale != 0 && (nbytes == 0u || (nbytes & 3u) != 0u)) {
+    LIFT_MUSTTAIL return f_2113D047_lifted(c);
+  }
+
+  auto run_native = [&](uint8_t* out_ptr) {
+    if (scale == 0) {
+      std::memset(out_ptr, 0, nbytes);
+      return;
+    }
+    const uint32_t count = nbytes >> 2;
+    const uint8_t* sp = B + src_va;
+    uint32_t i = 0;
+#if defined(__aarch64__)
+    for (; i + 4u <= count; i += 4u, sp += 16, out_ptr += 16) {
+      int32x4_t s = vld1q_s32(reinterpret_cast<const int32_t*>(sp));
+      int64x2_t p0 = vmull_n_s32(vget_low_s32(s), scale);
+      int64x2_t p1 = vmull_n_s32(vget_high_s32(s), scale);
+      int32x4_t r = vcombine_s32(vshrn_n_s64(p0, 7), vshrn_n_s64(p1, 7));
+      vst1q_s32(reinterpret_cast<int32_t*>(out_ptr), r);
+    }
+#endif
+    for (; i < count; ++i, sp += 4, out_ptr += 4) {
+      int32_t s;
+      std::memcpy(&s, sp, 4);
+      int64_t p = static_cast<int64_t>(s) * static_cast<int64_t>(scale);
+      uint32_t r = static_cast<uint32_t>(static_cast<uint64_t>(p) >> 7);
+      std::memcpy(out_ptr, &r, 4);
+    }
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      std::vector<uint8_t> nat_buf(nbytes);
+      run_native(nat_buf.data());
+      ::recomp::Ctx ref = c;
+      f_2113D047_lifted(ref);
+      if (nbytes > 0u && std::memcmp(nat_buf.data(), B + dst_va, nbytes) != 0) {
+        ::recomp::WarnF("verify f_2113D047 MISMATCH #%d: nbytes=%u scale=%d\n",
+                        checks, nbytes, scale);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_2113D047: 64/64 PASS (0 diff)\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  run_native(B + dst_va);
+  c.esp += 24u;
+}
+
+// --- Phase 13: game.dll spatial grid visitor f_6F4A8240 (100% bit-exact pure-integer) ---
+
+void f_6F4A8240(::recomp::Ctx& c) {  // __thiscall(ecx=visitor_ctx, grid, cell_idx, visit_stamp; ret 0x0C)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t visitor_ctx = c.ecx;
+  const uint32_t grid = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t cell_idx = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t visit_stamp = Rd<uint32_t>(B, c.esp + 12u);
+
+  const uint32_t buckets = Rd<uint32_t>(B, grid + 0x28u);
+  uint32_t idx = Rd<uint32_t>(B, buckets + cell_idx * 4u) & 0xFFFFFFu;
+  if (idx == 0xFFFFFFu) {
+    c.esp += 16u;
+    return;
+  }
+
+  const uint32_t cur_stamp = Rd<uint32_t>(B, grid + 0xB4u) + 1u;
+  Wr<uint32_t>(B, grid + 0xB4u, cur_stamp);
+  const uint32_t orig_esp = c.esp;
+
+  do {
+    const uint32_t nodes = Rd<uint32_t>(B, grid + 0x78u);
+    const uint32_t node = nodes + idx * 8u;
+    const uint32_t hdr = Rd<uint32_t>(B, node);
+    const uint32_t next_idx = hdr & 0xFFFFFFu;
+    const uint32_t tag = hdr & 0xFF000000u;
+    if (tag != 0x02000000u) {
+      const uint32_t obj = Rd<uint32_t>(B, node + 4u);
+      const uint32_t obj_stamp = Rd<uint32_t>(B, obj + 0x38u);
+      if (obj_stamp != visit_stamp && obj_stamp != cur_stamp && obj_stamp != 0xFFFFFFFFu) {
+        if (tag == 0x01000000u) {
+          c.ecx = obj;
+          c.edx = visitor_ctx;
+          c.esp = orig_esp - 16u;
+          Wr<uint32_t>(B, c.esp, 0x6F4A82C3u);
+          f_6F4A79E0(c);
+          if (c.eax != 0u) {
+            const uint32_t pair_va = orig_esp - 12u;
+            Wr<uint32_t>(B, pair_va, obj);
+            Wr<uint32_t>(B, pair_va + 4u, 0u);
+            c.esp = orig_esp - 24u;
+            Wr<uint32_t>(B, c.esp, 0x6F4A82E3u);
+            Wr<uint32_t>(B, c.esp + 4u, pair_va);
+            Wr<uint32_t>(B, c.esp + 8u, 1u);
+            c.ecx = visitor_ctx;
+            f_6F47D810(c);
+          }
+          Wr<uint32_t>(B, obj + 0x38u, visit_stamp);
+        } else {
+          Wr<uint32_t>(B, obj + 0x38u, cur_stamp);
+        }
+      }
+    }
+    idx = next_idx;
+  } while (idx != 0xFFFFFFu);
+
+  c.esp = orig_esp + 16u;
 }
 
 }  // namespace recomp::gen

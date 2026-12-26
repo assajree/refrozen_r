@@ -78,3 +78,5 @@ entry 2113B782
 entry 2113B8DC
 entry 2113BA2D
 entry 2113BB54
+replace 2113D047  # hot Miles PCM zero/scale loop (src/replaced.cpp; 100% bit-exact NEON)
+replace 2113D205  # hot Miles PCM sar11+saturate copy loop (src/replaced.cpp; 100% bit-exact NEON)

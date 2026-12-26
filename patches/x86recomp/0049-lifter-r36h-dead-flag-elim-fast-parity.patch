@@ -1,0 +1,974 @@
+From 769470258b1ee01defa7c190647e2f0390a2578e Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:36:56 +0700
+Subject: [PATCH] perf(lifter): add whole-function EFLAGS dead-flag elimination
+ and fast integer parity
+
+---
+ src/runtime/ctx.h     |  14 +-
+ src/runtime/lifted.h  | 193 +++++++++++--------
+ tools/lifter/emit.cpp | 423 +++++++++++++++++++++++++++++++++++++++---
+ tools/lifter/emit.h   |   3 +-
+ 4 files changed, 518 insertions(+), 115 deletions(-)
+
+diff --git a/src/runtime/ctx.h b/src/runtime/ctx.h
+index 07047bb..ed0fcaa 100644
+--- a/src/runtime/ctx.h
++++ b/src/runtime/ctx.h
+@@ -11,10 +11,10 @@ namespace recomp {
+ 
+ struct Flags {
+   bool cf, pf, af, zf, sf, of, df;
+-  // AC (bit 18) and ID (bit 21) are just storage, but user code can flip
+-  // them on every CPU since the 486 (AC) and every one with CPUID (ID),
+-  // and that is how it detects them.
+-  bool ac, id;
++  // AC (bit 18) and ID (bit 21) are just storage, kept pre-masked in their
++  // EFLAGS bit positions so PackEFlags/UnpackEFlags avoid extra shifts/selects
++  // on every LIFT_SPILL / LIFT_ENTER.
++  uint32_t misc;
+ };
+ 
+ struct Thread;
+@@ -56,8 +56,7 @@ struct Ctx {
+ [[gnu::always_inline]] inline uint32_t PackEFlags(const Flags& f) {
+   return (f.cf ? 0x1u : 0) | 0x2u | (f.pf ? 0x4u : 0) | (f.af ? 0x10u : 0) |
+          (f.zf ? 0x40u : 0) | (f.sf ? 0x80u : 0) | 0x200u |
+-         (f.df ? 0x400u : 0) | (f.of ? 0x800u : 0) | (f.ac ? 0x40000u : 0) |
+-         (f.id ? 0x200000u : 0);
++         (f.df ? 0x400u : 0) | (f.of ? 0x800u : 0) | f.misc;
+ }
+ [[gnu::always_inline]] inline void UnpackEFlags(Flags& f, uint32_t v) {
+   f.cf = v & 0x1;
+@@ -67,8 +66,7 @@ struct Ctx {
+   f.sf = v & 0x80;
+   f.df = v & 0x400;
+   f.of = v & 0x800;
+-  f.ac = v & 0x40000;
+-  f.id = v & 0x200000;
++  f.misc = v & 0x240000u;
+ }
+ 
+ }  // namespace recomp
+diff --git a/src/runtime/lifted.h b/src/runtime/lifted.h
+index e4d7688..4cd3eaf 100644
+--- a/src/runtime/lifted.h
++++ b/src/runtime/lifted.h
+@@ -118,139 +118,159 @@ inline int32_t Sext(uint32_t v) {
+   return static_cast<int32_t>(v);
+ }
+ 
++// Status flag liveness bitmask (matches recomp_lift dead-flag elimination).
++inline constexpr uint8_t kFlagCF = 1u << 0;
++inline constexpr uint8_t kFlagPF = 1u << 1;
++inline constexpr uint8_t kFlagAF = 1u << 2;
++inline constexpr uint8_t kFlagZF = 1u << 3;
++inline constexpr uint8_t kFlagSF = 1u << 4;
++inline constexpr uint8_t kFlagOF = 1u << 5;
++inline constexpr uint8_t kFlagAll = 0x3Fu;
++
+ [[gnu::always_inline]] inline bool Parity(uint32_t v) {
+-  return !__builtin_parity(v & 0xFFu);
++  v ^= v >> 4;
++  return ((0x9669u >> (v & 0xFu)) & 1u) != 0;
+ }
+ 
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline void SetSZP(Flags& f, uint32_t r) {
+-  r &= W<N>::kMask;
+-  f.zf = r == 0;
+-  f.sf = (r & W<N>::kSign) != 0;
+-  f.pf = Parity(r);
++  if constexpr ((Live & (kFlagZF | kFlagSF | kFlagPF)) != 0) {
++    r &= W<N>::kMask;
++    if constexpr (Live & kFlagZF) f.zf = r == 0;
++    if constexpr (Live & kFlagSF) f.sf = (r & W<N>::kSign) != 0;
++    if constexpr (Live & kFlagPF) f.pf = Parity(r);
++  }
+ }
+ 
+ // ---- arithmetic (operands are pre-masked to N bytes by the emitter) -----
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Add(Flags& f, uint32_t a, uint32_t b) {
++  if constexpr (Live == 0) {
++    return (a + b) & W<N>::kMask;
++  }
+   uint64_t full = uint64_t(a) + b;
+   uint32_t r = uint32_t(full) & W<N>::kMask;
+-  f.cf = full > W<N>::kMask;
+-  f.of = ((a ^ r) & (b ^ r) & W<N>::kSign) != 0;
+-  f.af = ((a ^ b ^ r) & 0x10) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagCF) f.cf = full > W<N>::kMask;
++  if constexpr (Live & kFlagOF) f.of = ((a ^ r) & (b ^ r) & W<N>::kSign) != 0;
++  if constexpr (Live & kFlagAF) f.af = ((a ^ b ^ r) & 0x10) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Adc(Flags& f, uint32_t a, uint32_t b) {
+   uint64_t full = uint64_t(a) + b + (f.cf ? 1 : 0);
+   uint32_t r = uint32_t(full) & W<N>::kMask;
+-  f.cf = full > W<N>::kMask;
+-  f.of = ((a ^ r) & (b ^ r) & W<N>::kSign) != 0;
+-  f.af = ((a ^ b ^ r) & 0x10) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagCF) f.cf = full > W<N>::kMask;
++  if constexpr (Live & kFlagOF) f.of = ((a ^ r) & (b ^ r) & W<N>::kSign) != 0;
++  if constexpr (Live & kFlagAF) f.af = ((a ^ b ^ r) & 0x10) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Sub(Flags& f, uint32_t a, uint32_t b) {
+   uint32_t r = (a - b) & W<N>::kMask;
+-  f.cf = a < b;
+-  f.of = ((a ^ b) & (a ^ r) & W<N>::kSign) != 0;
+-  f.af = ((a ^ b ^ r) & 0x10) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagCF) f.cf = a < b;
++  if constexpr (Live & kFlagOF) f.of = ((a ^ b) & (a ^ r) & W<N>::kSign) != 0;
++  if constexpr (Live & kFlagAF) f.af = ((a ^ b ^ r) & 0x10) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Sbb(Flags& f, uint32_t a, uint32_t b) {
+   uint32_t cin = f.cf ? 1 : 0;
+   uint32_t r = (a - b - cin) & W<N>::kMask;
+-  f.cf = uint64_t(a) < uint64_t(b) + cin;
+-  f.of = ((a ^ b) & (a ^ r) & W<N>::kSign) != 0;
+-  f.af = ((a ^ b ^ r) & 0x10) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagCF) f.cf = uint64_t(a) < uint64_t(b) + cin;
++  if constexpr (Live & kFlagOF) f.of = ((a ^ b) & (a ^ r) & W<N>::kSign) != 0;
++  if constexpr (Live & kFlagAF) f.af = ((a ^ b ^ r) & 0x10) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Inc(Flags& f, uint32_t a) {
+-  bool cf = f.cf;
+-  uint32_t r = Add<N>(f, a, 1);
+-  f.cf = cf;
+-  return r;
++  return Add<N, Live & ~kFlagCF>(f, a, 1);
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Dec(Flags& f, uint32_t a) {
+-  bool cf = f.cf;
+-  uint32_t r = Sub<N>(f, a, 1);
+-  f.cf = cf;
+-  return r;
++  return Sub<N, Live & ~kFlagCF>(f, a, 1);
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Neg(Flags& f, uint32_t a) {
+-  return Sub<N>(f, 0, a);
++  return Sub<N, Live>(f, 0, a);
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Logic(Flags& f, uint32_t r) {
+   r &= W<N>::kMask;
+-  f.cf = f.of = f.af = false;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagCF) f.cf = false;
++  if constexpr (Live & kFlagOF) f.of = false;
++  if constexpr (Live & kFlagAF) f.af = false;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+ 
+ // ---- shifts and rotates (count is the raw CL/imm8 value) ----------------
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Shl(Flags& f, uint32_t a, uint32_t cnt) {
+   cnt &= 31;
+   if (!cnt) return a;
+   uint64_t v = uint64_t(a & W<N>::kMask) << cnt;
+   uint32_t r = uint32_t(v) & W<N>::kMask;
+-  f.cf = (v >> W<N>::kBits) & 1;
+-  f.of = ((r & W<N>::kSign) != 0) != f.cf;
+-  f.af = false;
+-  SetSZP<N>(f, r);
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool cf = (v >> W<N>::kBits) & 1;
++    if constexpr (Live & kFlagCF) f.cf = cf;
++    if constexpr (Live & kFlagOF) f.of = ((r & W<N>::kSign) != 0) != cf;
++  }
++  if constexpr (Live & kFlagAF) f.af = false;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Shr(Flags& f, uint32_t a, uint32_t cnt) {
+   cnt &= 31;
+   if (!cnt) return a;
+   a &= W<N>::kMask;
+-  f.cf = cnt <= W<N>::kBits ? (a >> (cnt - 1)) & 1 : 0;
++  if constexpr (Live & kFlagCF) f.cf = cnt <= W<N>::kBits ? (a >> (cnt - 1)) & 1 : 0;
+   uint32_t r = cnt >= W<N>::kBits ? 0 : a >> cnt;
+-  f.of = (a & W<N>::kSign) != 0;
+-  f.af = false;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagOF) f.of = (a & W<N>::kSign) != 0;
++  if constexpr (Live & kFlagAF) f.af = false;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Sar(Flags& f, uint32_t a, uint32_t cnt) {
+   cnt &= 31;
+   if (!cnt) return a;
+   int32_t s = Sext<N>(a);
+-  f.cf = (s >> (cnt - 1)) & 1;
++  if constexpr (Live & kFlagCF) f.cf = (s >> (cnt - 1)) & 1;
+   uint32_t r = uint32_t(s >> cnt) & W<N>::kMask;
+-  f.of = false;
+-  f.af = false;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagOF) f.of = false;
++  if constexpr (Live & kFlagAF) f.af = false;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Rol(Flags& f, uint32_t a, uint32_t cnt) {
+   if (!(cnt & 31)) return a;
+   uint32_t k = (cnt & 31) % W<N>::kBits;
+   a &= W<N>::kMask;
+   uint32_t r = k ? ((a << k) | (a >> (W<N>::kBits - k))) & W<N>::kMask : a;
+-  f.cf = r & 1;
+-  f.of = ((r & W<N>::kSign) != 0) != f.cf;
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool cf = r & 1;
++    if constexpr (Live & kFlagCF) f.cf = cf;
++    if constexpr (Live & kFlagOF) f.of = ((r & W<N>::kSign) != 0) != cf;
++  }
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Ror(Flags& f, uint32_t a, uint32_t cnt) {
+   if (!(cnt & 31)) return a;
+   uint32_t k = (cnt & 31) % W<N>::kBits;
+   a &= W<N>::kMask;
+   uint32_t r = k ? ((a >> k) | (a << (W<N>::kBits - k))) & W<N>::kMask : a;
+-  f.cf = (r & W<N>::kSign) != 0;
+-  f.of = f.cf != ((r & (W<N>::kSign >> 1)) != 0);
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool cf = (r & W<N>::kSign) != 0;
++    if constexpr (Live & kFlagCF) f.cf = cf;
++    if constexpr (Live & kFlagOF) f.of = cf != ((r & (W<N>::kSign >> 1)) != 0);
++  }
+   return r;
+ }
+ template <int N>
+@@ -277,62 +297,77 @@ template <int N>
+   }
+   return a;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Shld(Flags& f, uint32_t dst,
+                                             uint32_t src, uint32_t cnt) {
+   cnt &= 31;
+   if (!cnt) return dst;
+   uint64_t v = (uint64_t(dst & W<N>::kMask) << W<N>::kBits) |
+                (src & W<N>::kMask);
+-  f.cf = (v >> (2 * W<N>::kBits - cnt)) & 1;  // last bit shifted out
++  if constexpr (Live & kFlagCF) f.cf = (v >> (2 * W<N>::kBits - cnt)) & 1;  // last bit shifted out
+   v <<= cnt;
+   uint32_t r = uint32_t(v >> W<N>::kBits) & W<N>::kMask;
+-  f.of = ((r ^ dst) & W<N>::kSign) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagOF) f.of = ((r ^ dst) & W<N>::kSign) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Shrd(Flags& f, uint32_t dst,
+                                             uint32_t src, uint32_t cnt) {
+   cnt &= 31;
+   if (!cnt) return dst;
+   uint64_t v = (uint64_t(src & W<N>::kMask) << W<N>::kBits) |
+                (dst & W<N>::kMask);
+-  f.cf = (v >> (cnt - 1)) & 1;
++  if constexpr (Live & kFlagCF) f.cf = (v >> (cnt - 1)) & 1;
+   uint32_t r = uint32_t(v >> cnt) & W<N>::kMask;
+-  f.of = ((r ^ dst) & W<N>::kSign) != 0;
+-  SetSZP<N>(f, r);
++  if constexpr (Live & kFlagOF) f.of = ((r ^ dst) & W<N>::kSign) != 0;
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+ 
+ // ---- multiply / divide --------------------------------------------------
+ // Two- and three-operand IMUL: truncated product, CF=OF=overflow.
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline uint32_t Imul2(Flags& f, uint32_t a, uint32_t b) {
++  if constexpr (Live == 0) {
++    return (a * b) & W<N>::kMask;
++  }
+   int64_t p = int64_t(Sext<N>(a)) * Sext<N>(b);
+   uint32_t r = uint32_t(p) & W<N>::kMask;
+-  f.cf = f.of = p != Sext<N>(r);
+-  SetSZP<N>(f, r);
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool ov = p != Sext<N>(r);
++    if constexpr (Live & kFlagCF) f.cf = ov;
++    if constexpr (Live & kFlagOF) f.of = ov;
++  }
++  SetSZP<N, Live>(f, r);
+   return r;
+ }
+ // One-operand MUL/IMUL. lo/hi are AL:AH, AX:DX or EAX:EDX values.
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline void Mul1(Flags& f, uint32_t a, uint32_t b,
+                                         uint32_t& lo, uint32_t& hi) {
+   uint64_t p = uint64_t(a & W<N>::kMask) * (b & W<N>::kMask);
+   lo = uint32_t(p) & W<N>::kMask;
+   hi = uint32_t(p >> W<N>::kBits) & W<N>::kMask;
+-  f.cf = f.of = hi != 0;
+-  SetSZP<N>(f, lo);
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool ov = hi != 0;
++    if constexpr (Live & kFlagCF) f.cf = ov;
++    if constexpr (Live & kFlagOF) f.of = ov;
++  }
++  SetSZP<N, Live>(f, lo);
+ }
+-template <int N>
++template <int N, uint8_t Live = kFlagAll>
+ [[gnu::always_inline]] inline void Imul1(Flags& f, uint32_t a, uint32_t b,
+                                          uint32_t& lo, uint32_t& hi) {
+   int64_t p = int64_t(Sext<N>(a)) * Sext<N>(b);
+   lo = uint32_t(p) & W<N>::kMask;
+   hi = uint32_t(uint64_t(p) >> W<N>::kBits) & W<N>::kMask;
+-  f.cf = f.of = p != Sext<N>(lo);
+-  SetSZP<N>(f, lo);
++  if constexpr ((Live & (kFlagCF | kFlagOF)) != 0) {
++    bool ov = p != Sext<N>(lo);
++    if constexpr (Live & kFlagCF) f.cf = ov;
++    if constexpr (Live & kFlagOF) f.of = ov;
++  }
++  SetSZP<N, Live>(f, lo);
+ }
+ // Returns false on #DE (divide by zero or quotient overflow).
+ template <int N>
+diff --git a/tools/lifter/emit.cpp b/tools/lifter/emit.cpp
+index 08d87cd..5f32921 100644
+--- a/tools/lifter/emit.cpp
++++ b/tools/lifter/emit.cpp
+@@ -117,6 +117,50 @@ const char* CondExpr(ZydisMnemonic m) {
+   }
+ }
+ 
++// Status flag liveness bitmask (matches recomp::lift::kFlag* in lifted.h).
++constexpr uint8_t kFlagCF = 1u << 0;
++constexpr uint8_t kFlagPF = 1u << 1;
++constexpr uint8_t kFlagAF = 1u << 2;
++constexpr uint8_t kFlagZF = 1u << 3;
++constexpr uint8_t kFlagSF = 1u << 4;
++constexpr uint8_t kFlagOF = 1u << 5;
++constexpr uint8_t kFlagAll = 0x3Fu;
++
++uint8_t CondFlags(ZydisMnemonic m) {
++  switch (m) {
++    case ZYDIS_MNEMONIC_JO: case ZYDIS_MNEMONIC_SETO: case ZYDIS_MNEMONIC_CMOVO:
++    case ZYDIS_MNEMONIC_JNO: case ZYDIS_MNEMONIC_SETNO: case ZYDIS_MNEMONIC_CMOVNO:
++      return kFlagOF;
++    case ZYDIS_MNEMONIC_JB: case ZYDIS_MNEMONIC_SETB: case ZYDIS_MNEMONIC_CMOVB:
++    case ZYDIS_MNEMONIC_FCMOVB: case ZYDIS_MNEMONIC_JNB: case ZYDIS_MNEMONIC_SETNB:
++    case ZYDIS_MNEMONIC_CMOVNB: case ZYDIS_MNEMONIC_FCMOVNB:
++      return kFlagCF;
++    case ZYDIS_MNEMONIC_JZ: case ZYDIS_MNEMONIC_SETZ: case ZYDIS_MNEMONIC_CMOVZ:
++    case ZYDIS_MNEMONIC_FCMOVE: case ZYDIS_MNEMONIC_JNZ: case ZYDIS_MNEMONIC_SETNZ:
++    case ZYDIS_MNEMONIC_CMOVNZ: case ZYDIS_MNEMONIC_FCMOVNE:
++      return kFlagZF;
++    case ZYDIS_MNEMONIC_JBE: case ZYDIS_MNEMONIC_SETBE: case ZYDIS_MNEMONIC_CMOVBE:
++    case ZYDIS_MNEMONIC_FCMOVBE: case ZYDIS_MNEMONIC_JNBE: case ZYDIS_MNEMONIC_SETNBE:
++    case ZYDIS_MNEMONIC_CMOVNBE: case ZYDIS_MNEMONIC_FCMOVNBE:
++      return kFlagCF | kFlagZF;
++    case ZYDIS_MNEMONIC_JS: case ZYDIS_MNEMONIC_SETS: case ZYDIS_MNEMONIC_CMOVS:
++    case ZYDIS_MNEMONIC_JNS: case ZYDIS_MNEMONIC_SETNS: case ZYDIS_MNEMONIC_CMOVNS:
++      return kFlagSF;
++    case ZYDIS_MNEMONIC_JP: case ZYDIS_MNEMONIC_SETP: case ZYDIS_MNEMONIC_CMOVP:
++    case ZYDIS_MNEMONIC_FCMOVU: case ZYDIS_MNEMONIC_JNP: case ZYDIS_MNEMONIC_SETNP:
++    case ZYDIS_MNEMONIC_CMOVNP: case ZYDIS_MNEMONIC_FCMOVNU:
++      return kFlagPF;
++    case ZYDIS_MNEMONIC_JL: case ZYDIS_MNEMONIC_SETL: case ZYDIS_MNEMONIC_CMOVL:
++    case ZYDIS_MNEMONIC_JNL: case ZYDIS_MNEMONIC_SETNL: case ZYDIS_MNEMONIC_CMOVNL:
++      return kFlagSF | kFlagOF;
++    case ZYDIS_MNEMONIC_JLE: case ZYDIS_MNEMONIC_SETLE: case ZYDIS_MNEMONIC_CMOVLE:
++    case ZYDIS_MNEMONIC_JNLE: case ZYDIS_MNEMONIC_SETNLE: case ZYDIS_MNEMONIC_CMOVNLE:
++      return kFlagZF | kFlagSF | kFlagOF;
++    default:
++      return kFlagAll;
++  }
++}
++
+ const char* MemType(int bytes) {
+   switch (bytes) {
+     case 1: return "uint8_t";
+@@ -312,9 +356,10 @@ class X87Sim {
+ class InsnEmitter {
+  public:
+   InsnEmitter(const Program& p, const Function& f, const Insn& in,
+-              std::string* out, std::set<uint32_t>* refs, EmitStats* stats)
++              std::string* out, std::set<uint32_t>* refs, EmitStats* stats,
++              uint8_t live_flags = kFlagAll)
+       : p_(p), f_(f), in_(in), d_(in.d), ops_(in.ops), out_(*out),
+-        refs_(*refs), stats_(*stats) {}
++        refs_(*refs), stats_(*stats), live_(live_flags & kFlagAll) {}
+ 
+   void Emit();
+   // The instruction inside an x87 run (see X87Sim); false if it cannot be
+@@ -499,6 +544,11 @@ class InsnEmitter {
+   void EmitMmx();
+   void EmitLocked();
+ 
++  std::string LiveArg(uint8_t extra = 0) const {
++    uint8_t m = uint8_t((live_ | extra) & kFlagAll);
++    return m == kFlagAll ? std::string() : Fmt(", 0x%Xu", unsigned(m));
++  }
++
+   const Program& p_;
+   const Function& f_;
+   const Insn& in_;
+@@ -507,11 +557,13 @@ class InsnEmitter {
+   std::string& out_;
+   std::set<uint32_t>& refs_;
+   EmitStats& stats_;
++  uint8_t live_;
+ };
+ 
+ void InsnEmitter::EmitAlu() {
+   int n = Bytes(0);
+   std::string a = Read(0), b = Nvis() > 1 ? Read(1, n) : "";
++  std::string la = LiveArg();
+   const char* fn = nullptr;
+   bool store = true;
+   std::string r;
+@@ -522,25 +574,25 @@ void InsnEmitter::EmitAlu() {
+     case ZYDIS_MNEMONIC_SBB: fn = "Sbb"; break;
+     case ZYDIS_MNEMONIC_CMP: fn = "Sub"; store = false; break;
+     case ZYDIS_MNEMONIC_AND:
+-      r = Fmt("::recomp::lift::Logic<%d>(F, %s & %s)", n, a.c_str(), b.c_str());
++      r = Fmt("::recomp::lift::Logic<%d%s>(F, %s & %s)", n, la.c_str(), a.c_str(), b.c_str());
+       break;
+     case ZYDIS_MNEMONIC_OR:
+-      r = Fmt("::recomp::lift::Logic<%d>(F, %s | %s)", n, a.c_str(), b.c_str());
++      r = Fmt("::recomp::lift::Logic<%d%s>(F, %s | %s)", n, la.c_str(), a.c_str(), b.c_str());
+       break;
+     case ZYDIS_MNEMONIC_XOR:
+-      r = Fmt("::recomp::lift::Logic<%d>(F, %s ^ %s)", n, a.c_str(), b.c_str());
++      r = Fmt("::recomp::lift::Logic<%d%s>(F, %s ^ %s)", n, la.c_str(), a.c_str(), b.c_str());
+       break;
+     case ZYDIS_MNEMONIC_TEST:
+-      r = Fmt("::recomp::lift::Logic<%d>(F, %s & %s)", n, a.c_str(), b.c_str());
++      r = Fmt("::recomp::lift::Logic<%d%s>(F, %s & %s)", n, la.c_str(), a.c_str(), b.c_str());
+       store = false;
+       break;
+-    case ZYDIS_MNEMONIC_INC: r = Fmt("::recomp::lift::Inc<%d>(F, %s)", n, a.c_str()); break;
+-    case ZYDIS_MNEMONIC_DEC: r = Fmt("::recomp::lift::Dec<%d>(F, %s)", n, a.c_str()); break;
+-    case ZYDIS_MNEMONIC_NEG: r = Fmt("::recomp::lift::Neg<%d>(F, %s)", n, a.c_str()); break;
++    case ZYDIS_MNEMONIC_INC: r = Fmt("::recomp::lift::Inc<%d%s>(F, %s)", n, la.c_str(), a.c_str()); break;
++    case ZYDIS_MNEMONIC_DEC: r = Fmt("::recomp::lift::Dec<%d%s>(F, %s)", n, la.c_str(), a.c_str()); break;
++    case ZYDIS_MNEMONIC_NEG: r = Fmt("::recomp::lift::Neg<%d%s>(F, %s)", n, la.c_str(), a.c_str()); break;
+     case ZYDIS_MNEMONIC_NOT: r = Fmt("(~%s)", a.c_str()); break;
+     default: break;
+   }
+-  if (fn) r = Fmt("::recomp::lift::%s<%d>(F, %s, %s)", fn, n, a.c_str(), b.c_str());
++  if (fn) r = Fmt("::recomp::lift::%s<%d%s>(F, %s, %s)", fn, n, la.c_str(), a.c_str(), b.c_str());
+   if (store) {
+     L("const uint32_t r = " + r + ";");
+     L(Write(0, "r"));
+@@ -553,17 +605,19 @@ void InsnEmitter::EmitShift() {
+   int n = Bytes(0);
+   std::string cnt = Nvis() > 1 ? Read(1, 1) : "1u";
+   const char* fn = nullptr;
++  bool supports_live = true;
+   switch (d_.mnemonic) {
+     case ZYDIS_MNEMONIC_SHL: fn = "Shl"; break;
+     case ZYDIS_MNEMONIC_SHR: fn = "Shr"; break;
+     case ZYDIS_MNEMONIC_SAR: fn = "Sar"; break;
+     case ZYDIS_MNEMONIC_ROL: fn = "Rol"; break;
+     case ZYDIS_MNEMONIC_ROR: fn = "Ror"; break;
+-    case ZYDIS_MNEMONIC_RCL: fn = "Rcl"; break;
+-    case ZYDIS_MNEMONIC_RCR: fn = "Rcr"; break;
++    case ZYDIS_MNEMONIC_RCL: fn = "Rcl"; supports_live = false; break;
++    case ZYDIS_MNEMONIC_RCR: fn = "Rcr"; supports_live = false; break;
+     default: break;
+   }
+-  L(Fmt("const uint32_t r = ::recomp::lift::%s<%d>(F, %s, %s);", fn, n,
++  std::string la = supports_live ? LiveArg() : std::string();
++  L(Fmt("const uint32_t r = ::recomp::lift::%s<%d%s>(F, %s, %s);", fn, n, la.c_str(),
+         Read(0).c_str(), cnt.c_str()));
+   L(Write(0, "r"));
+ }
+@@ -2048,8 +2102,8 @@ void InsnEmitter::Emit() {
+       return EmitShift();
+     case ZYDIS_MNEMONIC_SHLD:
+     case ZYDIS_MNEMONIC_SHRD:
+-      L(Fmt("const uint32_t r = ::recomp::lift::%s<%d>(F, %s, %s, %s);",
+-            m == ZYDIS_MNEMONIC_SHLD ? "Shld" : "Shrd", Bytes(0),
++      L(Fmt("const uint32_t r = ::recomp::lift::%s<%d%s>(F, %s, %s, %s);",
++            m == ZYDIS_MNEMONIC_SHLD ? "Shld" : "Shrd", Bytes(0), LiveArg().c_str(),
+             Read(0).c_str(), Read(1).c_str(), Read(2, 1).c_str()));
+       L(Write(0, "r"));
+       return;
+@@ -2058,8 +2112,8 @@ void InsnEmitter::Emit() {
+         int n = Bytes(0);
+         std::string a = Nvis() == 3 ? Read(1) : Read(0);
+         std::string b = Nvis() == 3 ? Read(2, n) : Read(1, n);
+-        L(Fmt("const uint32_t r = ::recomp::lift::Imul2<%d>(F, %s, %s);", n,
+-              a.c_str(), b.c_str()));
++        L(Fmt("const uint32_t r = ::recomp::lift::Imul2<%d%s>(F, %s, %s);", n,
++              LiveArg().c_str(), a.c_str(), b.c_str()));
+         L(Write(0, "r"));
+         return;
+       }
+@@ -2067,14 +2121,15 @@ void InsnEmitter::Emit() {
+     case ZYDIS_MNEMONIC_MUL: {  // one operand: edx:eax (ax) = acc * r/m
+       int n = Bytes(0);
+       const char* fn = m == ZYDIS_MNEMONIC_MUL ? "Mul1" : "Imul1";
++      std::string la = LiveArg();
+       if (n == 1) {
+-        L(Fmt("uint32_t lo, hi; ::recomp::lift::%s<1>(F, eax, %s, lo, hi);", fn, Read(0).c_str()));
++        L(Fmt("uint32_t lo, hi; ::recomp::lift::%s<1%s>(F, eax, %s, lo, hi);", fn, la.c_str(), Read(0).c_str()));
+         L("eax = ::recomp::lift::SetLo16(eax, lo | (hi << 8));");
+       } else if (n == 2) {
+-        L(Fmt("uint32_t lo, hi; ::recomp::lift::%s<2>(F, eax, %s, lo, hi);", fn, Read(0).c_str()));
++        L(Fmt("uint32_t lo, hi; ::recomp::lift::%s<2%s>(F, eax, %s, lo, hi);", fn, la.c_str(), Read(0).c_str()));
+         L("eax = ::recomp::lift::SetLo16(eax, lo); edx = ::recomp::lift::SetLo16(edx, hi);");
+       } else {
+-        L(Fmt("::recomp::lift::%s<4>(F, eax, %s, eax, edx);", fn, Read(0).c_str()));
++        L(Fmt("::recomp::lift::%s<4%s>(F, eax, %s, eax, edx);", fn, la.c_str(), Read(0).c_str()));
+       }
+       return;
+     }
+@@ -2189,7 +2244,7 @@ void InsnEmitter::Emit() {
+     }
+     case ZYDIS_MNEMONIC_XADD:
+       L(Fmt("const uint32_t a = %s, b = %s;", Read(0).c_str(), Read(1).c_str()));
+-      L(Fmt("const uint32_t r = ::recomp::lift::Add<%d>(F, a, b);", Bytes(0)));
++      L(Fmt("const uint32_t r = ::recomp::lift::Add<%d%s>(F, a, b);", Bytes(0), LiveArg().c_str()));
+       L(Write(1, "a"));
+       L(Write(0, "r"));
+       return;
+@@ -2208,6 +2263,310 @@ void InsnEmitter::Emit() {
+   Unimpl();
+ }
+ 
++// Exact conservative status-flag use/def summary for EFLAGS liveness.
++// Any instruction not explicitly modeled defaults to use=kFlagAll, def=0.
++void InsnFlagEffects(const Program& p, const Insn& in, uint8_t* use, uint8_t* def) {
++  *use = kFlagAll;
++  *def = 0;
++  if (!in.ok) return;
++  const auto& d = in.d;
++  const auto* ops = in.ops;
++  const auto m = d.mnemonic;
++  const int nvis = d.operand_count_visible;
++  auto is_imm = [&](int i) { return i < nvis && ops[i].type == ZYDIS_OPERAND_TYPE_IMMEDIATE; };
++  auto is_mem = [&](int i) { return i < nvis && ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY; };
++
++  if ((m == ZYDIS_MNEMONIC_CALL || m == ZYDIS_MNEMONIC_JMP) && p.resume_sites.count(in.va))
++    return;
++
++  if (IsX87(d)) {
++    if (m == ZYDIS_MNEMONIC_FCOMI || m == ZYDIS_MNEMONIC_FCOMIP ||
++        m == ZYDIS_MNEMONIC_FUCOMI || m == ZYDIS_MNEMONIC_FUCOMIP) {
++      *use = 0;
++      *def = kFlagAll;
++    } else if (IsFcmov(m)) {
++      *use = CondFlags(m);
++      *def = 0;
++    } else {
++      *use = 0;
++      *def = 0;
++    }
++    return;
++  }
++  if (UsesMmx(d, ops)) {
++    *use = 0;
++    *def = 0;
++    return;
++  }
++  if (IsSse(d)) {
++    if (m == ZYDIS_MNEMONIC_COMISS || m == ZYDIS_MNEMONIC_COMISD ||
++        m == ZYDIS_MNEMONIC_UCOMISS || m == ZYDIS_MNEMONIC_UCOMISD) {
++      *use = 0;
++      *def = kFlagAll;
++    } else {
++      *use = 0;
++      *def = 0;
++    }
++    return;
++  }
++  if (d.meta.category == ZYDIS_CATEGORY_STRINGOP) {
++    if (m == ZYDIS_MNEMONIC_SCASB || m == ZYDIS_MNEMONIC_SCASW || m == ZYDIS_MNEMONIC_SCASD ||
++        m == ZYDIS_MNEMONIC_CMPSB || m == ZYDIS_MNEMONIC_CMPSW || m == ZYDIS_MNEMONIC_CMPSD) {
++      if (d.attributes & (ZYDIS_ATTRIB_HAS_REP | ZYDIS_ATTRIB_HAS_REPE | ZYDIS_ATTRIB_HAS_REPNE)) {
++        *use = kFlagZF;
++        *def = 0;
++      } else {
++        *use = 0;
++        *def = kFlagAll;
++      }
++    } else {
++      *use = 0;
++      *def = 0;
++    }
++    return;
++  }
++
++  // Far pointers / unsupported widths become Unimplemented (LIFT_SPILL).
++  for (int i = 0; i < nvis; i++)
++    if (is_mem(i) && m != ZYDIS_MNEMONIC_LEA && !MemType(ops[i].size / 8))
++      return;
++
++  if ((d.attributes & ZYDIS_ATTRIB_HAS_LOCK) && nvis && is_mem(0))
++    return;  // conservative on lock-prefixed RMW
++
++  if (m == ZYDIS_MNEMONIC_CALL) {
++    if (is_imm(0) && RelTarget(in) == in.next()) {
++      *use = 0;
++      *def = 0;
++    } else {
++      *use = kFlagAll;
++      *def = kFlagAll;
++    }
++    return;
++  }
++  if (m == ZYDIS_MNEMONIC_JMP) {
++    if (is_imm(0) || p.jumptables.count(in.va)) {
++      *use = 0;
++      *def = 0;
++    }
++    return;
++  }
++  if (m == ZYDIS_MNEMONIC_JECXZ || m == ZYDIS_MNEMONIC_JCXZ || m == ZYDIS_MNEMONIC_LOOP) {
++    *use = 0;
++    *def = 0;
++    return;
++  }
++  if (m == ZYDIS_MNEMONIC_LOOPE || m == ZYDIS_MNEMONIC_LOOPNE) {
++    *use = kFlagZF;
++    *def = 0;
++    return;
++  }
++  if (CondExpr(m)) {
++    *use = CondFlags(m);
++    *def = 0;
++    return;
++  }
++
++  switch (m) {
++    case ZYDIS_MNEMONIC_NOP: case ZYDIS_MNEMONIC_PAUSE:
++    case ZYDIS_MNEMONIC_MOV: case ZYDIS_MNEMONIC_MOVZX: case ZYDIS_MNEMONIC_MOVSX:
++    case ZYDIS_MNEMONIC_LEA: case ZYDIS_MNEMONIC_PUSH: case ZYDIS_MNEMONIC_POP:
++    case ZYDIS_MNEMONIC_PUSHAD: case ZYDIS_MNEMONIC_POPAD:
++    case ZYDIS_MNEMONIC_PUSHA: case ZYDIS_MNEMONIC_POPA:
++    case ZYDIS_MNEMONIC_XCHG: case ZYDIS_MNEMONIC_NOT:
++    case ZYDIS_MNEMONIC_CDQ: case ZYDIS_MNEMONIC_CWDE:
++    case ZYDIS_MNEMONIC_CBW: case ZYDIS_MNEMONIC_CWD:
++    case ZYDIS_MNEMONIC_LEAVE: case ZYDIS_MNEMONIC_ENTER:
++    case ZYDIS_MNEMONIC_CLD: case ZYDIS_MNEMONIC_STD:
++    case ZYDIS_MNEMONIC_BSWAP: case ZYDIS_MNEMONIC_XLAT:
++      *use = 0; *def = 0; return;
++
++    case ZYDIS_MNEMONIC_ADD: case ZYDIS_MNEMONIC_SUB: case ZYDIS_MNEMONIC_CMP:
++    case ZYDIS_MNEMONIC_AND: case ZYDIS_MNEMONIC_OR: case ZYDIS_MNEMONIC_XOR:
++    case ZYDIS_MNEMONIC_TEST: case ZYDIS_MNEMONIC_NEG: case ZYDIS_MNEMONIC_XADD:
++    case ZYDIS_MNEMONIC_IMUL: case ZYDIS_MNEMONIC_MUL:
++    case ZYDIS_MNEMONIC_CMPXCHG: case ZYDIS_MNEMONIC_POPFD:
++      *use = 0; *def = kFlagAll; return;
++
++    case ZYDIS_MNEMONIC_INC: case ZYDIS_MNEMONIC_DEC:
++      *use = 0; *def = kFlagOF | kFlagSF | kFlagZF | kFlagAF | kFlagPF; return;
++
++    case ZYDIS_MNEMONIC_ADC: case ZYDIS_MNEMONIC_SBB:
++      *use = kFlagCF; *def = kFlagAll; return;
++
++    case ZYDIS_MNEMONIC_SHL: case ZYDIS_MNEMONIC_SHR: case ZYDIS_MNEMONIC_SAR:
++      *use = 0;
++      *def = (nvis == 1 || (is_imm(1) && (ops[1].imm.value.u & 31) != 0)) ? kFlagAll : 0;
++      return;
++
++    case ZYDIS_MNEMONIC_ROL: case ZYDIS_MNEMONIC_ROR:
++      *use = 0;
++      *def = (nvis == 1 || (is_imm(1) && (ops[1].imm.value.u & 31) != 0))
++                 ? uint8_t(kFlagCF | kFlagOF)
++                 : 0;
++      return;
++
++    case ZYDIS_MNEMONIC_SHLD: case ZYDIS_MNEMONIC_SHRD:
++      *use = 0;
++      *def = (is_imm(2) && (ops[2].imm.value.u & 31) != 0)
++                 ? uint8_t(kFlagCF | kFlagOF | kFlagZF | kFlagSF | kFlagPF)
++                 : 0;
++      return;
++
++    case ZYDIS_MNEMONIC_RCL: case ZYDIS_MNEMONIC_RCR:
++      *use = kFlagCF; *def = 0; return;
++
++    case ZYDIS_MNEMONIC_BT: case ZYDIS_MNEMONIC_BTS: case ZYDIS_MNEMONIC_BTR:
++    case ZYDIS_MNEMONIC_BTC: case ZYDIS_MNEMONIC_CLC: case ZYDIS_MNEMONIC_STC:
++      *use = 0; *def = kFlagCF; return;
++
++    case ZYDIS_MNEMONIC_CMC:
++      *use = kFlagCF; *def = kFlagCF; return;
++
++    case ZYDIS_MNEMONIC_BSF: case ZYDIS_MNEMONIC_BSR: case ZYDIS_MNEMONIC_CMPXCHG8B:
++      *use = 0; *def = kFlagZF; return;
++
++    case ZYDIS_MNEMONIC_SAHF:
++      *use = 0; *def = kFlagCF | kFlagPF | kFlagAF | kFlagZF | kFlagSF; return;
++
++    case ZYDIS_MNEMONIC_LAHF:
++      *use = kFlagCF | kFlagPF | kFlagAF | kFlagZF | kFlagSF; *def = 0; return;
++
++    default:
++      return;  // RET, PUSHFD, DIV, IDIV, INT, CPUID, RDTSC, Unimpl -> conservative
++  }
++}
++
++// Whole-function backward EFLAGS liveness on a 6-bit monotone lattice.
++// Returns live_after[va] = status flags that may be read after instruction `va`.
++std::map<uint32_t, uint8_t> ComputeLiveFlags(const Program& p, const Function& f,
++                                             const std::set<uint32_t>& labels) {
++  std::map<uint32_t, uint8_t> live_after;
++  if (f.insns.empty()) return live_after;
++
++  struct Block {
++    std::vector<const Insn*> insns;
++    std::vector<int> succs;
++    bool exits_fn = false;
++    uint8_t use = 0;
++    uint8_t def = 0;
++    uint8_t live_in = 0;
++    uint8_t live_out = 0;
++  };
++
++  std::vector<Block> blocks;
++  std::map<uint32_t, int> va_to_block;
++
++  // Partition f.insns into maximal straight-line basic blocks.
++  for (auto it = f.insns.begin(); it != f.insns.end();) {
++    int bi = int(blocks.size());
++    va_to_block[it->first] = bi;
++    Block b;
++    while (it != f.insns.end()) {
++      const Insn& in = it->second;
++      b.insns.push_back(&in);
++      uint32_t t = 0;
++      Flow fl = Classify(p, f, in, &t);
++      auto nx = std::next(it);
++      ++it;
++      if (fl != Flow::Fall || nx == f.insns.end() || nx->first != in.next() ||
++          labels.count(nx->first) || IsOtherEntry(p, f, in.next())) {
++        break;
++      }
++    }
++    blocks.push_back(std::move(b));
++  }
++
++  auto add_target = [&](Block& b, uint32_t tgt) {
++    if (IsOtherEntry(p, f, tgt)) {
++      b.exits_fn = true;
++      return;
++    }
++    auto it = va_to_block.find(tgt);
++    if (it == va_to_block.end()) {
++      b.exits_fn = true;
++      return;
++    }
++    b.succs.push_back(it->second);
++  };
++
++  // Wire CFG edges and compute per-block (use, def) summaries.
++  for (Block& b : blocks) {
++    const Insn& last = *b.insns.back();
++    uint32_t t = 0;
++    Flow fl = Classify(p, f, last, &t);
++    switch (fl) {
++      case Flow::Fall:
++        add_target(b, last.next());
++        break;
++      case Flow::Branch:
++        add_target(b, last.next());
++        add_target(b, t);
++        break;
++      case Flow::Jump:
++        add_target(b, t);
++        break;
++      case Flow::JumpTable: {
++        auto jt = p.jumptables.find(last.va);
++        if (jt == p.jumptables.end()) {
++          b.exits_fn = true;
++        } else {
++          for (uint32_t tgt : jt->second) add_target(b, tgt);
++        }
++        break;
++      }
++      case Flow::TailCall:
++      case Flow::TailDispatch:
++      case Flow::Return:
++      case Flow::Stop:
++        b.exits_fn = true;
++        break;
++    }
++
++    uint8_t buse = 0, bdef = 0;
++    for (auto rit = b.insns.rbegin(); rit != b.insns.rend(); ++rit) {
++      uint8_t u = 0, d = 0;
++      InsnFlagEffects(p, **rit, &u, &d);
++      buse = uint8_t((buse & ~d) | u);
++      bdef = uint8_t(bdef | d);
++    }
++    b.use = buse;
++    b.def = bdef;
++    b.live_out = b.exits_fn ? kFlagAll : 0;
++    b.live_in = uint8_t((b.live_out & ~b.def) | b.use);
++  }
++
++  // Backward fixed-point iteration (6-bit monotone lattice, converges rapidly).
++  bool changed = true;
++  while (changed) {
++    changed = false;
++    for (int i = int(blocks.size()) - 1; i >= 0; --i) {
++      Block& b = blocks[i];
++      uint8_t out = b.exits_fn ? kFlagAll : 0;
++      for (int s : b.succs) out = uint8_t(out | blocks[s].live_in);
++      uint8_t in = uint8_t((out & ~b.def) | b.use);
++      if (out != b.live_out || in != b.live_in) {
++        b.live_out = out;
++        b.live_in = in;
++        changed = true;
++      }
++    }
++  }
++
++  // Compute exact live_after for each instruction.
++  for (const Block& b : blocks) {
++    uint8_t live = b.live_out;
++    for (auto rit = b.insns.rbegin(); rit != b.insns.rend(); ++rit) {
++      const Insn& in = **rit;
++      live_after[in.va] = live;
++      uint8_t u = 0, d = 0;
++      InsnFlagEffects(p, in, &u, &d);
++      live = uint8_t((live & ~d) | u);
++    }
++  }
++  return live_after;
++}
++
+ }  // namespace
+ 
+ std::string FnName(uint32_t va) { return Fmt("f_%08X", va); }
+@@ -2259,6 +2618,11 @@ void Emitter::EmitFunction(const Function& f, std::string* out,
+   }
+ 
+   auto runs = FindX87Runs(f, labels);
++  auto live_flags = ComputeLiveFlags(p_, f, labels);
++  auto live_at = [&](uint32_t va) -> uint8_t {
++    auto li = live_flags.find(va);
++    return li != live_flags.end() ? li->second : kFlagAll;
++  };
+ 
+   for (auto it = f.insns.begin(); it != f.insns.end(); ++it) {
+     const Insn& in = it->second;
+@@ -2266,7 +2630,7 @@ void Emitter::EmitFunction(const Function& f, std::string* out,
+     auto run = runs.find(in.va);
+     if (run != runs.end()) {
+       auto last = f.insns.find(run->second);
+-      EmitX87Run(f, it, last, &o, refs, stats);
++      EmitX87Run(f, it, last, live_flags, &o, refs, stats);
+       it = last;
+     } else {
+       stats->insns++;
+@@ -2276,7 +2640,7 @@ void Emitter::EmitFunction(const Function& f, std::string* out,
+                  in.va);
+         stats->unimplemented["(undecodable)"]++;
+       } else {
+-        InsnEmitter(p_, f, in, &o, refs, stats).Emit();
++        InsnEmitter(p_, f, in, &o, refs, stats, live_at(in.va)).Emit();
+       }
+       o += "  }\n";
+     }
+@@ -2361,8 +2725,13 @@ std::map<uint32_t, uint32_t> Emitter::FindX87Runs(const Function& f,
+ }
+ 
+ void Emitter::EmitX87Run(const Function& f, std::map<uint32_t, Insn>::const_iterator first,
+-                         std::map<uint32_t, Insn>::const_iterator last, std::string* out,
++                         std::map<uint32_t, Insn>::const_iterator last,
++                         const std::map<uint32_t, uint8_t>& live_flags, std::string* out,
+                          std::set<uint32_t>* refs, EmitStats* stats) const {
++  auto live_at = [&](uint32_t va) -> uint8_t {
++    auto li = live_flags.find(va);
++    return li != live_flags.end() ? li->second : kFlagAll;
++  };
+   std::string& o = *out;
+   auto end = std::next(last);
+   const uint32_t id = first->first;
+@@ -2386,7 +2755,7 @@ void Emitter::EmitX87Run(const Function& f, std::map<uint32_t, Insn>::const_iter
+     dbody += Fmt("  { // %08X %s\n", in.va, dec_.Format(in).c_str());
+     std::string fail = Fmt("{ rk = %zu; goto XS_%08X; }", resume.size(), id);
+     bool can_fail;
+-    if (!InsnEmitter(p_, f, in, &dbody, refs, &fast_stats).EmitInRunDouble(dsim, fail, &can_fail))
++    if (!InsnEmitter(p_, f, in, &dbody, refs, &fast_stats, live_at(in.va)).EmitInRunDouble(dsim, fail, &can_fail))
+       doubles = false;
+     if (can_fail) resume.push_back(in.va);
+     dbody += "  }\n";
+@@ -2399,7 +2768,7 @@ void Emitter::EmitX87Run(const Function& f, std::map<uint32_t, Insn>::const_iter
+     if (doubles && std::find(resume.begin(), resume.end(), in.va) != resume.end())
+       body += Fmt("  XR_%08X:;\n", in.va);
+     body += Fmt("  { // %08X %s\n", in.va, dec_.Format(in).c_str());
+-    InsnEmitter(p_, f, in, &body, refs, &fast_stats).EmitInRun(sim);
++    InsnEmitter(p_, f, in, &body, refs, &fast_stats, live_at(in.va)).EmitInRun(sim);
+     body += "  }\n";
+   }
+   o += Fmt("  { // x87 run %08X..%08X\n", first->first, last->first);
+@@ -2472,7 +2841,7 @@ void Emitter::EmitX87Run(const Function& f, std::map<uint32_t, Insn>::const_iter
+     const Insn& in = j->second;
+     stats->insns++;
+     o += Fmt("  { // %08X %s\n", in.va, dec_.Format(in).c_str());
+-    InsnEmitter(p_, f, in, &o, refs, stats).Emit();
++    InsnEmitter(p_, f, in, &o, refs, stats, live_at(in.va)).Emit();
+     o += "  }\n";
+   }
+   o += "  }\n  }\n";
+diff --git a/tools/lifter/emit.h b/tools/lifter/emit.h
+index e346b5b..ee7db33 100644
+--- a/tools/lifter/emit.h
++++ b/tools/lifter/emit.h
+@@ -32,7 +32,8 @@ class Emitter {
+   std::map<uint32_t, uint32_t> FindX87Runs(const Function& f,
+                                            const std::set<uint32_t>& labels) const;
+   void EmitX87Run(const Function& f, std::map<uint32_t, Insn>::const_iterator first,
+-                  std::map<uint32_t, Insn>::const_iterator last, std::string* out,
++                  std::map<uint32_t, Insn>::const_iterator last,
++                  const std::map<uint32_t, uint8_t>& live_flags, std::string* out,
+                   std::set<uint32_t>* refs, EmitStats* stats) const;
+   const Program& p_;
+   const Decoder& dec_;
+-- 
+2.43.0
+

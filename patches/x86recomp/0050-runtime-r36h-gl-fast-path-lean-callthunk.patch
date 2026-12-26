@@ -1,0 +1,663 @@
+From bc6edbb84b97462689584b8473435930378b70e4 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:36:56 +0700
+Subject: [PATCH] perf(runtime): add gl::Context NEON/dense-range fast paths,
+ 3D lit skip-bake, and lean CallThunk
+
+---
+ src/runtime/gfx/gles_device.cpp |  18 +-
+ src/runtime/gl/context.cpp      | 342 +++++++++++++++++++++++++-------
+ src/runtime/gl/context.h        |   5 +-
+ src/runtime/hle/hle.cpp         |  46 +++--
+ src/runtime/watchdog.cpp        |   2 +
+ src/runtime/watchdog.h          |   1 +
+ 6 files changed, 315 insertions(+), 99 deletions(-)
+
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 58d44ff..152d83b 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2015,6 +2015,8 @@ class GlesDevice final : public Device {
+     no_direct_bb_ = env_no_dbb && env_no_dbb[0] == '1';
+     const char* env_no_uib = std::getenv("REFROZEN_NO_UI_BATCH");
+     no_ui_batch_ = env_no_uib && env_no_uib[0] == '1';
++    const char* env_bake_lit = std::getenv("REFROZEN_BAKE_3D_LIT");
++    bake_3d_lit_ = env_bake_lit && env_bake_lit[0] == '1';
+     const char* env_no_mtex = std::getenv("REFROZEN_NO_MTEX_BATCH");
+     no_mtex_batch_ = env_no_mtex && env_no_mtex[0] == '1';
+     const char* env_dump = std::getenv("REFROZEN_GLES_DUMP_FRAME");
+@@ -2960,7 +2962,8 @@ class GlesDevice final : public Device {
+     const size_t eff_add_vbytes = use_mtex ? (size_t(nv) * sizeof(MtexVert)) : add_vbytes;
+ 
+     const bool can_bake = !no_ui_batch_ && as_triangles && nv <= 512u && lay.pos_kind == 0 &&
+-                          vs_cur_.mode4[1] == 0 && wv_affine && (wv_pure_trans || use_fast1);
++                          vs_cur_.mode4[1] == 0 && wv_affine &&
++                          (wv_pure_trans || use_fast1_unlit || (bake_3d_lit_ && use_fast1));
+     const bool need_nrm = (rs_[137] != 0) || ((tss_[0][11] >> 16) != 0);
+     const bool bake_verts = (use_mtex || can_bake) && !wv_is_ident;
+     const bool bake_nrms = !use_mtex && bake_verts && !wv_pure_trans && lay.normal >= 0 && need_nrm && !use_fast1_unlit;
+@@ -3187,7 +3190,8 @@ class GlesDevice final : public Device {
+     bool has_aabb = false;
+     bool is_ortho_diag = false;
+     float aabb_minx = 1e30f, aabb_miny = 1e30f, aabb_maxx = -1e30f, aabb_maxy = -1e30f;
+-    if (!no_ui_batch_ && mode == GL_TRIANGLES && nv <= 512u && !rs_snap.st_on) {
++    if (!no_ui_batch_ && mode == GL_TRIANGLES && nv <= 512u && !rs_snap.st_on &&
++        (use_fast1_unlit || bake_3d_lit_ || lay.pos_kind == 1)) {
+       if (lay.pos_kind == 0 && vs_cur_.mode4[1] == 0 && wv_affine) {
+         const float* pr = vs_cur_.proj;
+         const float vy_td = float(mt_pass_is_default_ ? (mt_pass_h_ - rs_snap.vy - rs_snap.vh) : rs_snap.vy);
+@@ -3591,7 +3595,14 @@ class GlesDevice final : public Device {
+           sl.indices.resize(mapped_ib_off_ + out_ni);
+           uint16_t* idst = sl.indices.data() + mapped_ib_off_;
+           const uint16_t bv16 = uint16_t(base_v);
+-          for (uint32_t i = 0; i < out_ni; i++) idst[i] = uint16_t(idst[i] + bv16);
++          uint32_t i = 0;
++#if defined(__aarch64__)
++          const uint16x8_t vbv = vdupq_n_u16(bv16);
++          for (; i + 8u <= out_ni; i += 8u) {
++            vst1q_u16(idst + i, vaddq_u16(vld1q_u16(idst + i), vbv));
++          }
++#endif
++          for (; i < out_ni; i++) idst[i] = uint16_t(idst[i] + bv16);
+         }
+       } else {
+         sl.verts.resize(old_vb + eff_add_vbytes);
+@@ -6588,6 +6599,7 @@ class GlesDevice final : public Device {
+   bool tex16_ = false;
+   bool no_direct_bb_ = false;
+   bool no_ui_batch_ = false;
++  bool bake_3d_lit_ = false;
+   bool no_mtex_batch_ = false;
+   uint64_t dump_frame_ = 0;
+   bool sync_mode_ = false;
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 7c4d07a..6dde327 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -1686,80 +1686,149 @@ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignm
+   const bool no_quant = (bits[0] == 0 && bits[1] == 0 && bits[2] == 0 && bits[3] == 0);
+   out->resize(size_t(w) * size_t(h) * 4);
+ 
+-  // NEON / bulk fast paths for the dominant WC3 color texture uploads (no quantization, RGB/RGBA).
+-  if (no_quant && !intensity && base.has_color && !lum) {
++  // NEON / bulk fast paths for the dominant WC3 texture uploads (no quantization).
++  if (no_quant && !intensity) {
+     const bool keep_a = base.has_alpha;
+-    if (format == RGBA) {
++    if (base.has_color && !lum) {
++      if (format == RGBA) {
++        for (int y = 0; y < h; y++) {
++          const uint8_t* s = src + size_t(y) * stride;
++          uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++          int x = 0;
++#if defined(__aarch64__)
++          const uint8x16_t v255 = vdupq_n_u8(255);
++          for (; x + 16 <= w; x += 16, s += 64, d += 64) {
++            uint8x16x4_t px = vld4q_u8(s);
++            uint8x16x4_t res;
++            res.val[0] = px.val[2];  // B
++            res.val[1] = px.val[1];  // G
++            res.val[2] = px.val[0];  // R
++            res.val[3] = keep_a ? px.val[3] : v255;
++            vst4q_u8(d, res);
++          }
++#endif
++          for (; x < w; x++, s += 4, d += 4) {
++            d[0] = s[2];
++            d[1] = s[1];
++            d[2] = s[0];
++            d[3] = keep_a ? s[3] : 255;
++          }
++        }
++        return true;
++      }
++      if (format == BGRA_EXT) {
++        for (int y = 0; y < h; y++) {
++          const uint8_t* s = src + size_t(y) * stride;
++          uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++          if (keep_a) {
++            std::memcpy(d, s, size_t(w) * 4);
++          } else {
++            int x = 0;
++#if defined(__aarch64__)
++            const uint32x4_t alpha_mask = vdupq_n_u32(0xFF000000u);
++            for (; x + 4 <= w; x += 4, s += 16, d += 16) {
++              uint32x4_t v = vld1q_u32(reinterpret_cast<const uint32_t*>(s));
++              vst1q_u32(reinterpret_cast<uint32_t*>(d), vorrq_u32(v, alpha_mask));
++            }
++#endif
++            for (; x < w; x++, s += 4, d += 4) {
++              d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
++            }
++          }
++        }
++        return true;
++      }
++      if (format == RGB || format == BGR_EXT) {
++        const bool swap_rb = (format == RGB);
++        for (int y = 0; y < h; y++) {
++          const uint8_t* s = src + size_t(y) * stride;
++          uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++          int x = 0;
++#if defined(__aarch64__)
++          const uint8x16_t v255 = vdupq_n_u8(255);
++          for (; x + 16 <= w; x += 16, s += 48, d += 64) {
++            uint8x16x3_t px = vld3q_u8(s);
++            uint8x16x4_t res;
++            res.val[0] = swap_rb ? px.val[2] : px.val[0];
++            res.val[1] = px.val[1];
++            res.val[2] = swap_rb ? px.val[0] : px.val[2];
++            res.val[3] = v255;
++            vst4q_u8(d, res);
++          }
++#endif
++          for (; x < w; x++, s += 3, d += 4) {
++            d[0] = swap_rb ? s[2] : s[0];
++            d[1] = s[1];
++            d[2] = swap_rb ? s[0] : s[2];
++            d[3] = 255;
++          }
++        }
++        return true;
++      }
++    } else if (!base.has_color && format == ALPHA) {
+       for (int y = 0; y < h; y++) {
+         const uint8_t* s = src + size_t(y) * stride;
+         uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
+         int x = 0;
+ #if defined(__aarch64__)
+         const uint8x16_t v255 = vdupq_n_u8(255);
+-        for (; x + 16 <= w; x += 16, s += 64, d += 64) {
+-          uint8x16x4_t px = vld4q_u8(s);
++        for (; x + 16 <= w; x += 16, s += 16, d += 64) {
+           uint8x16x4_t res;
+-          res.val[0] = px.val[2];  // B
+-          res.val[1] = px.val[1];  // G
+-          res.val[2] = px.val[0];  // R
+-          res.val[3] = keep_a ? px.val[3] : v255;
++          res.val[0] = v255;
++          res.val[1] = v255;
++          res.val[2] = v255;
++          res.val[3] = keep_a ? vld1q_u8(s) : v255;
+           vst4q_u8(d, res);
+         }
+ #endif
+-        for (; x < w; x++, s += 4, d += 4) {
+-          d[0] = s[2];
+-          d[1] = s[1];
+-          d[2] = s[0];
+-          d[3] = keep_a ? s[3] : 255;
++        for (; x < w; x++, s += 1, d += 4) {
++          d[0] = 255; d[1] = 255; d[2] = 255; d[3] = keep_a ? s[0] : 255;
+         }
+       }
+       return true;
+-    }
+-    if (format == BGRA_EXT) {
++    } else if (base.has_color && lum && format == LUMINANCE) {
+       for (int y = 0; y < h; y++) {
+         const uint8_t* s = src + size_t(y) * stride;
+         uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
+-        if (keep_a) {
+-          std::memcpy(d, s, size_t(w) * 4);
+-        } else {
+-          int x = 0;
++        int x = 0;
+ #if defined(__aarch64__)
+-          const uint32x4_t alpha_mask = vdupq_n_u32(0xFF000000u);
+-          for (; x + 4 <= w; x += 4, s += 16, d += 16) {
+-            uint32x4_t v = vld1q_u32(reinterpret_cast<const uint32_t*>(s));
+-            vst1q_u32(reinterpret_cast<uint32_t*>(d), vorrq_u32(v, alpha_mask));
+-          }
++        const uint8x16_t v255 = vdupq_n_u8(255);
++        for (; x + 16 <= w; x += 16, s += 16, d += 64) {
++          uint8x16_t v = vld1q_u8(s);
++          uint8x16x4_t res;
++          res.val[0] = v;
++          res.val[1] = v;
++          res.val[2] = v;
++          res.val[3] = v255;
++          vst4q_u8(d, res);
++        }
+ #endif
+-          for (; x < w; x++, s += 4, d += 4) {
+-            d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+-          }
++        for (; x < w; x++, s += 1, d += 4) {
++          uint8_t v = s[0];
++          d[0] = v; d[1] = v; d[2] = v; d[3] = 255;
+         }
+       }
+       return true;
+-    }
+-    if (format == RGB || format == BGR_EXT) {
+-      const bool swap_rb = (format == RGB);
++    } else if (base.has_color && lum && format == LUMINANCE_ALPHA) {
+       for (int y = 0; y < h; y++) {
+         const uint8_t* s = src + size_t(y) * stride;
+         uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
+         int x = 0;
+ #if defined(__aarch64__)
+         const uint8x16_t v255 = vdupq_n_u8(255);
+-        for (; x + 16 <= w; x += 16, s += 48, d += 64) {
+-          uint8x16x3_t px = vld3q_u8(s);
++        for (; x + 16 <= w; x += 16, s += 32, d += 64) {
++          uint8x16x2_t px = vld2q_u8(s);
+           uint8x16x4_t res;
+-          res.val[0] = swap_rb ? px.val[2] : px.val[0];
+-          res.val[1] = px.val[1];
+-          res.val[2] = swap_rb ? px.val[0] : px.val[2];
+-          res.val[3] = v255;
++          res.val[0] = px.val[0];
++          res.val[1] = px.val[0];
++          res.val[2] = px.val[0];
++          res.val[3] = keep_a ? px.val[1] : v255;
+           vst4q_u8(d, res);
+         }
+ #endif
+-        for (; x < w; x++, s += 3, d += 4) {
+-          d[0] = swap_rb ? s[2] : s[0];
+-          d[1] = s[1];
+-          d[2] = swap_rb ? s[0] : s[2];
+-          d[3] = 255;
++        for (; x < w; x++, s += 2, d += 4) {
++          uint8_t v = s[0];
++          d[0] = v; d[1] = v; d[2] = v; d[3] = keep_a ? s[1] : 255;
+         }
+       }
+       return true;
+@@ -1771,6 +1840,32 @@ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignm
+   const uint8_t* lut_g = kQuantLuts.For(bits[1]);
+   const uint8_t* lut_b = kQuantLuts.For(bits[2]);
+   const uint8_t* lut_a = kQuantLuts.For(bits[3]);
++  // Hoisted fast path for quantized RGBA/BGRA_EXT (e.g. GL_RGBA4 / GL_RGB5_A1 / GL_RGB5).
++  if (!intensity && base.has_color && !lum && (format == RGBA || format == BGRA_EXT) &&
++      lut_r && lut_g && lut_b && lut_a) {
++    const bool is_rgba = (format == RGBA);
++    const bool keep_a = base.has_alpha;
++    for (int y = 0; y < h; y++) {
++      const uint8_t* s = src + size_t(y) * stride;
++      uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++      if (is_rgba) {
++        for (int x = 0; x < w; x++, s += 4, d += 4) {
++          d[0] = lut_b[s[2]];
++          d[1] = lut_g[s[1]];
++          d[2] = lut_r[s[0]];
++          d[3] = keep_a ? lut_a[s[3]] : 255;
++        }
++      } else {
++        for (int x = 0; x < w; x++, s += 4, d += 4) {
++          d[0] = lut_b[s[0]];
++          d[1] = lut_g[s[1]];
++          d[2] = lut_r[s[2]];
++          d[3] = keep_a ? lut_a[s[3]] : 255;
++        }
++      }
++    }
++    return true;
++  }
+   auto q = [](uint8_t v, const uint8_t* lut, int b) -> uint8_t {
+     return lut ? lut[v] : Quantize(v, b);
+   };
+@@ -2058,18 +2153,73 @@ void Context::DrawElements(Enum mode, int count, Enum type, const void* indices)
+   if (count <= 0) return;
+   auto t0 = profile_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+   const uint8_t* p = static_cast<const uint8_t*>(indices);
+-  bool ok;
+-  switch (type) {
+-    case UNSIGNED_BYTE:
+-      ok = Compact<uint8_t>(p, size_t(count), remap_, remap_epoch_, draw_verts_, draw_seq_);
+-      break;
+-    case UNSIGNED_SHORT:
+-      ok = Compact<uint16_t>(p, size_t(count), remap_, remap_epoch_, draw_verts_, draw_seq_);
+-      break;
+-    case UNSIGNED_INT:
+-      ok = Compact<uint32_t>(p, size_t(count), remap_, remap_epoch_, draw_verts_, draw_seq_);
+-      break;
+-    default: return Unsupported("glDrawElements type", type);
++  bool contig = false;
++  uint32_t base_v = 0;
++  size_t contig_nv = 0;
++  bool ok = true;
++  if (type == UNSIGNED_SHORT) {
++    // Phase 13 dense-range fast path for 3D meshes & UI quads:
++    // NEON min/max scan over uint16_t indices avoids the 256 KB remap_ table
++    // whenever the referenced range [lo..hi] is dense (range <= count).
++    const size_t n = size_t(count);
++    uint16_t lo = 0xFFFFu, hi = 0u;
++    size_t i = 0;
++#if defined(__aarch64__)
++    if (n >= 8) {
++      uint16x8_t vlo = vdupq_n_u16(0xFFFFu);
++      uint16x8_t vhi = vdupq_n_u16(0u);
++      for (; i + 8 <= n; i += 8) {
++        uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(p + i * 2));
++        vlo = vminq_u16(vlo, v);
++        vhi = vmaxq_u16(vhi, v);
++      }
++      lo = vminvq_u16(vlo);
++      hi = vmaxvq_u16(vhi);
++    }
++#endif
++    for (; i < n; i++) {
++      uint16_t v;
++      std::memcpy(&v, p + i * 2, 2);
++      if (v < lo) lo = v;
++      if (v > hi) hi = v;
++    }
++    const size_t range = size_t(hi - lo) + 1u;
++    if (range <= n && range <= 65536u) {
++      draw_seq_.resize(n);
++      if (lo == 0) {
++        std::memcpy(draw_seq_.data(), p, n * sizeof(uint16_t));
++      } else {
++        uint16_t* __restrict sq = draw_seq_.data();
++        size_t j = 0;
++#if defined(__aarch64__)
++        const uint16x8_t vbase = vdupq_n_u16(lo);
++        for (; j + 8 <= n; j += 8) {
++          uint16x8_t v = vld1q_u16(reinterpret_cast<const uint16_t*>(p + j * 2));
++          vst1q_u16(sq + j, vsubq_u16(v, vbase));
++        }
++#endif
++        for (; j < n; j++) {
++          uint16_t v;
++          std::memcpy(&v, p + j * 2, 2);
++          sq[j] = uint16_t(v - lo);
++        }
++      }
++      contig = true;
++      base_v = lo;
++      contig_nv = range;
++    } else {
++      ok = Compact<uint16_t>(p, n, remap_, remap_epoch_, draw_verts_, draw_seq_);
++    }
++  } else {
++    switch (type) {
++      case UNSIGNED_BYTE:
++        ok = Compact<uint8_t>(p, size_t(count), remap_, remap_epoch_, draw_verts_, draw_seq_);
++        break;
++      case UNSIGNED_INT:
++        ok = Compact<uint32_t>(p, size_t(count), remap_, remap_epoch_, draw_verts_, draw_seq_);
++        break;
++      default: return Unsupported("glDrawElements type", type);
++    }
+   }
+   if (!ok) return Unsupported("draw with more than 65536 vertices", mode);
+   if (profile_) {
+@@ -2078,7 +2228,7 @@ void Context::DrawElements(Enum mode, int count, Enum type, const void* indices)
+                                      std::chrono::steady_clock::now() - t0)
+                                      .count());
+   }
+-  DrawVertices(mode, ClientSources());
++  DrawVertices(mode, ClientSources(), contig, base_v, contig_nv);
+   if (profile_) {
+     prof_draw_total_ns_ += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - t0)
+@@ -2158,7 +2308,8 @@ void Context::Normal(float x, float y, float z) {
+ 
+ // ---- drawing -------------------------------------------------------------------------
+ 
+-void Context::DrawVertices(Enum mode, const Sources& src) {
++void Context::DrawVertices(Enum mode, const Sources& src,
++                           bool contig, uint32_t base_v, size_t contig_nv) {
+   uint32_t prim = DevicePrim(mode);
+   if (!prim) return Unsupported("primitive mode", mode);
+   size_t nidx = DeviceIndexCount(mode, draw_seq_.size());
+@@ -2185,11 +2336,11 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+   // texture coordinates ApplyTextures' stages read. Each attribute is
+   // written for all vertices at once, with its array's type and size
+   // resolved first.
+-  const RawPodBuf<uint32_t>& vs = draw_verts_;
+   auto on = [](const Array& a) { return a.enabled && a.ptr; };
+   auto stride_of = [](const Array& a) {
+     return size_t(a.stride ? a.stride : a.size * TypeSize(a.type));
+   };
++  const size_t nv = contig ? contig_nv : draw_verts_.size();
+   // Homogeneous positions (w != 1, e.g. w = 0 for points at infinity)
+   // go to the device as they are.
+   bool xyzw = !on(src.pos) && current_.pos[3] != 1;
+@@ -2198,8 +2349,14 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+       using T = decltype(x);
+       const uint8_t* w = src.pos.ptr + 3 * TypeSize(src.pos.type);
+       size_t st = stride_of(src.pos);
+-      xyzw = std::any_of(vs.begin(), vs.end(),
+-                         [&](uint32_t v) { return Load<T>(w + v * st, false) != 1; });
++      if (contig) {
++        for (size_t k = 0; k < nv; k++) {
++          if (Load<T>(w + (base_v + k) * st, false) != 1) { xyzw = true; break; }
++        }
++      } else {
++        xyzw = std::any_of(draw_verts_.begin(), draw_verts_.end(),
++                           [&](uint32_t v) { return Load<T>(w + v * st, false) != 1; });
++      }
+     });
+   bool normals = HasCap(kCapLighting);
+   uint32_t fvf = (xyzw ? FVF_XYZW : FVF_XYZ) | (normals ? FVF_NORMAL : 0) |
+@@ -2207,7 +2364,6 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+   uint32_t pofs = xyzw ? 16 : 12;
+   uint32_t nofs = pofs + (normals ? 12 : 0);
+   uint32_t stride = nofs + 4 + 8 * uint32_t(ntex);
+-  size_t nv = vs.size();
+   auto t_m0 = profile_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+   gfx::Device::Mapped m = dev_->MapDraw(uint32_t(nv), stride, uint32_t(nidx));
+   auto t_m1 = profile_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+@@ -2237,7 +2393,7 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+ 
+   if (fast_pos && fast_nrm && fast_col && fast_tc) {
+     // Fused single-pass vertex gather for the common WC3 path (FLOAT pos/nrm/tc0 + UB4/const color).
+-    const uint32_t* vptr = vs.data();
++    const uint32_t* vptr = contig ? nullptr : draw_verts_.data();
+     const uint8_t* pos_ptr = pos.ptr;
+     const size_t pos_st = stride_of(pos);
+     const bool has_nrm = normals && on(nrm);
+@@ -2255,29 +2411,55 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+     uint8_t* __restrict o = d;
+     if (normals && has_nrm && !has_col && has_tc0) {
+       // Dominant WC3 3D lit-mesh path: pos(12) + nrm(12) + const_col(4) + tc0(8), stride=36.
+-      for (size_t k = 0; k < nv; k++, o += 36) {
+-        const size_t v = vptr[k];
+-        std::memcpy(o, pos_ptr + v * pos_st, 12);
+-        std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
+-        std::memcpy(o + 24, &const_col, 4);
+-        std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
++      if (contig) {
++        const uint8_t* pp = pos_ptr + size_t(base_v) * pos_st;
++        const uint8_t* np = nrm_ptr + size_t(base_v) * nrm_st;
++        const uint8_t* tp = tc0_ptr + size_t(base_v) * tc0_st;
++        for (size_t k = 0; k < nv; k++, o += 36, pp += pos_st, np += nrm_st, tp += tc0_st) {
++          std::memcpy(o, pp, 12);
++          std::memcpy(o + 12, np, 12);
++          std::memcpy(o + 24, &const_col, 4);
++          std::memcpy(o + 28, tp, 8);
++        }
++      } else {
++        for (size_t k = 0; k < nv; k++, o += 36) {
++          const size_t v = vptr[k];
++          std::memcpy(o, pos_ptr + v * pos_st, 12);
++          std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
++          std::memcpy(o + 24, &const_col, 4);
++          std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
++        }
+       }
+     } else if (!normals && has_col && !col_d3d && col_rgba && has_tc0) {
+       // Dominant WC3 unlit/UI/particle path: pos(12) + rgba8->argb(4) + tc0(8), stride=24.
+-      for (size_t k = 0; k < nv; k++, o += 24) {
+-        const size_t v = vptr[k];
+-        std::memcpy(o, pos_ptr + v * pos_st, 12);
+-        uint32_t rgba;
+-        std::memcpy(&rgba, col_ptr + v * col_st, 4);
+-        uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
+-        std::memcpy(o + 12, &c, 4);
+-        std::memcpy(o + 16, tc0_ptr + v * tc0_st, 8);
++      if (contig) {
++        const uint8_t* pp = pos_ptr + size_t(base_v) * pos_st;
++        const uint8_t* cp = col_ptr + size_t(base_v) * col_st;
++        const uint8_t* tp = tc0_ptr + size_t(base_v) * tc0_st;
++        for (size_t k = 0; k < nv; k++, o += 24, pp += pos_st, cp += col_st, tp += tc0_st) {
++          std::memcpy(o, pp, 12);
++          uint32_t rgba;
++          std::memcpy(&rgba, cp, 4);
++          uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
++          std::memcpy(o + 12, &c, 4);
++          std::memcpy(o + 16, tp, 8);
++        }
++      } else {
++        for (size_t k = 0; k < nv; k++, o += 24) {
++          const size_t v = vptr[k];
++          std::memcpy(o, pos_ptr + v * pos_st, 12);
++          uint32_t rgba;
++          std::memcpy(&rgba, col_ptr + v * col_st, 4);
++          uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
++          std::memcpy(o + 12, &c, 4);
++          std::memcpy(o + 16, tc0_ptr + v * tc0_st, 8);
++        }
+       }
+     } else if (normals && !has_nrm && has_col && !col_d3d && col_rgba && has_tc0) {
+       // WC3 UI button quads with lighting on + constant normal + per-vertex color + tc0.
+       const float cn0 = current_.normal[0], cn1 = current_.normal[1], cn2 = current_.normal[2];
+       for (size_t k = 0; k < nv; k++, o += 36) {
+-        const size_t v = vptr[k];
++        const size_t v = contig ? (base_v + k) : vptr[k];
+         std::memcpy(o, pos_ptr + v * pos_st, 12);
+         std::memcpy(o + 12, &cn0, 4);
+         std::memcpy(o + 16, &cn1, 4);
+@@ -2290,7 +2472,7 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+       }
+     } else {
+       for (size_t k = 0; k < nv; k++, o += stride) {
+-        size_t v = vptr[k];
++        const size_t v = contig ? (base_v + k) : vptr[k];
+         std::memcpy(o, pos_ptr + v * pos_st, 12);
+         if (normals) {
+           if (has_nrm)
+@@ -2318,6 +2500,12 @@ void Context::DrawVertices(Enum mode, const Sources& src) {
+       }
+     }
+   } else {
++    if (contig) {
++      draw_verts_.resize(nv);
++      uint32_t* __restrict out = draw_verts_.data();
++      for (size_t k = 0; k < nv; k++) out[k] = uint32_t(base_v + k);
++    }
++    const RawPodBuf<uint32_t>& vs = draw_verts_;
+     if (!on(pos)) {
+       Fill(current_.pos, pofs, nv, d, stride);
+     } else if (pos.type == FLOAT && pos.size >= 3 && !xyzw) {
+diff --git a/src/runtime/gl/context.h b/src/runtime/gl/context.h
+index 4d10b2c..6d4fa36 100644
+--- a/src/runtime/gl/context.h
++++ b/src/runtime/gl/context.h
+@@ -274,7 +274,10 @@ class Context {
+   Sources ClientSources() const;
+   // Draws draw_verts_ (the source element of each device vertex) as
+   // primitive `mode` over draw_seq_ (the device vertex of each GL vertex).
+-  void DrawVertices(Enum mode, const Sources& src);
++  // When `contig` is true, vertices are [base_v .. base_v + contig_nv) without
++  // reading draw_verts_ on the fast path.
++  void DrawVertices(Enum mode, const Sources& src,
++                    bool contig = false, uint32_t base_v = 0, size_t contig_nv = 0);
+ 
+   gfx::Device* dev_;
+   int fb_w_, fb_h_;
+diff --git a/src/runtime/hle/hle.cpp b/src/runtime/hle/hle.cpp
+index f3f41d7..487d201 100644
+--- a/src/runtime/hle/hle.cpp
++++ b/src/runtime/hle/hle.cpp
+@@ -145,6 +145,29 @@ namespace {
+          s->dll.c_str(), s->name.c_str(), Rd32(c.esp));
+ }
+ 
++[[gnu::noinline, gnu::cold]] void CallThunkSlow(Ctx& c, const Slot* s, const Def& d) {
++  const bool trace = g_trace && TraceMatches(s);
++  if (trace) TraceCallEntry(c, s, d);
++  const char* saved_name = t_wd_hle_name;
++  uint32_t saved_ret = t_wd_hle_ret;
++  const uint32_t cur_ret = Rd32(c.esp);
++  t_wd_hle_name = s->name.c_str();
++  t_wd_hle_ret = cur_ret;
++  ++t_hle_depth;
++  uint32_t r;
++  if (!stall::g_on && !s->graphics) {
++    r = d.fn(c);
++  } else {
++    r = InvokeThunkSlow(c, s, d, cur_ret);
++  }
++  --t_hle_depth;
++  t_wd_hle_name = saved_name;
++  t_wd_hle_ret = saved_ret;
++  if (trace) TraceF("[%04X]   -> %X\n", CurrentThread()->tid, r);
++  c.eax = r;
++  c.esp += 4 + (d.nargs > 0 ? 4 * uint32_t(d.nargs) : 0);
++}
++
+ }  // namespace
+ 
+ void CallThunk(Ctx& c, uint32_t thunk) {
+@@ -158,26 +181,13 @@ void CallThunk(Ctx& c, uint32_t thunk) {
+     FatalBadThunk(c, thunk, s);
+   }
+   const Def& d = *s->def;
+-  const bool trace = __builtin_expect(g_trace, 0) && TraceMatches(s);
+-  if (__builtin_expect(trace, 0)) TraceCallEntry(c, s, d);
+-
+-  // For hang dumps: which import this thread is inside (innermost).
+-  const char* saved_name = t_wd_hle_name;
+-  uint32_t saved_ret = t_wd_hle_ret;
+-  const uint32_t cur_ret = Rd32(c.esp);
+-  t_wd_hle_name = s->name.c_str();
+-  t_wd_hle_ret = cur_ret;
+-  ++t_hle_depth;
+-  uint32_t r;
+-  if (__builtin_expect(!stall::g_on && !s->graphics, 1)) {
+-    r = d.fn(c);
+-  } else {
+-    r = InvokeThunkSlow(c, s, d, cur_ret);
++  if (__builtin_expect(g_trace || stall::g_on || g_watchdog_enabled || s->graphics, 0)) {
++    CallThunkSlow(c, s, d);
++    return;
+   }
++  ++t_hle_depth;
++  const uint32_t r = d.fn(c);
+   --t_hle_depth;
+-  t_wd_hle_name = saved_name;
+-  t_wd_hle_ret = saved_ret;
+-  if (__builtin_expect(trace, 0)) TraceF("[%04X]   -> %X\n", CurrentThread()->tid, r);
+   c.eax = r;
+   c.esp += 4 + (d.nargs > 0 ? 4 * uint32_t(d.nargs) : 0);
+ }
+diff --git a/src/runtime/watchdog.cpp b/src/runtime/watchdog.cpp
+index bb57ac2..70990b3 100644
+--- a/src/runtime/watchdog.cpp
++++ b/src/runtime/watchdog.cpp
+@@ -20,6 +20,7 @@
+ 
+ namespace recomp {
+ 
++bool g_watchdog_enabled = false;
+ thread_local const char* t_wd_hle_name = nullptr;
+ thread_local unsigned t_wd_hle_ret = 0;
+ 
+@@ -149,6 +150,7 @@ void WatchdogMain() {
+ }  // namespace
+ 
+ void StartWatchdog() {
++  g_watchdog_enabled = StallSeconds() > 0.0;
+   // backtrace() loads libgcc on first use, which must not happen inside
+   // the signal handler.
+   void* f[2];
+diff --git a/src/runtime/watchdog.h b/src/runtime/watchdog.h
+index f64413c..d368b9b 100644
+--- a/src/runtime/watchdog.h
++++ b/src/runtime/watchdog.h
+@@ -22,6 +22,7 @@ void WatchdogAppActive(bool active);
+ // The import a thread is executing (innermost) and its guest return
+ // address, maintained by hle::CallThunk; null outside imports. Exception
+ // unwinds through an import leave them stale, so dumps say "last".
++extern bool g_watchdog_enabled;
+ extern thread_local const char* t_wd_hle_name;
+ extern thread_local unsigned t_wd_hle_ret;
+ 
+-- 
+2.43.0
+

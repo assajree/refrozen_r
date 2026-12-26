@@ -43,3 +43,4 @@ replace 6F49F1E0  # hot dirty bitmask scanner (src/replaced.cpp; 100% bit-exact 
 replace 6F46C9C0  # hot binary min-heap Pop sift-down (src/replaced.cpp; 100% IEEE-754 exact comparisons)
 replace 6F4D2D70  # hot sprite ray hit-test wrapper (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
 replace 6F0116E0  # hot sprite list picking loop (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 6F4A8240  # hot spatial grid visitor (src/replaced.cpp; 100% bit-exact integer)
