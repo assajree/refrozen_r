@@ -25,3 +25,8 @@ replace 6F533BB0  # hot CPU skeletal skinning loop (src/replaced.cpp; active und
 replace 6F4C85E0  # hot SLK/TXT/INI line splitter (src/replaced.cpp; 100% bit-exact integer)
 replace 6F5318F0  # hot CGxDeviceOpenGl texture pixel swizzle/4444 expand (src/replaced.cpp; 100% bit-exact NEON)
 replace 6F78AA10  # hot BLP1 palette+alpha texture unpacker (src/replaced.cpp; 100% bit-exact integer)
+replace 6F47D8A0  # hot spatial grid cell visitor (src/replaced.cpp; 100% bit-exact integer)
+replace 6F5085F0  # hot bounding sphere transform (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 6F509910  # hot 3D point-to-segment squared distance (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 6F50BFC0  # hot model bounding sphere ray hit-test (src/replaced.cpp; active under REFROZEN_FAST_FP=1)
+replace 6F7B5F20  # hot spatial light cache lookup/apply (src/replaced.cpp; active under REFROZEN_FAST_FP=1)

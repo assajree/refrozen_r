@@ -54,6 +54,14 @@ void f_6F533BB0_lifted(::recomp::Ctx& c);
 void f_6F4C85E0_lifted(::recomp::Ctx& c);
 void f_6F5318F0_lifted(::recomp::Ctx& c);
 void f_6F78AA10_lifted(::recomp::Ctx& c);
+void f_6F47D8A0_lifted(::recomp::Ctx& c);
+void f_6F5085F0_lifted(::recomp::Ctx& c);
+void f_6F509910_lifted(::recomp::Ctx& c);
+void f_6F50BFC0_lifted(::recomp::Ctx& c);
+void f_6F7B5F20_lifted(::recomp::Ctx& c);
+void f_6F47D810(::recomp::Ctx& c);
+void f_6F526030(::recomp::Ctx& c);
+void f_6F526060(::recomp::Ctx& c);
 void f_6F6EB5B2(::recomp::Ctx& c);
 void f_78183BB0_lifted(::recomp::Ctx& c);
 void f_78183D00_lifted(::recomp::Ctx& c);
@@ -2316,6 +2324,499 @@ void f_6F78AA10(::recomp::Ctx& c) {
   }
   c.eax = 1u;
   c.esp += 20u;
+}
+
+// ============================================================================
+// Phase 10C-Pre: Gameplay / DotA Core 0 Leaf Hotspots
+// ============================================================================
+
+// Helper: 3D point-to-segment closest squared distance and parameter t in [0, 1].
+// Matches x86 branching of f_6F509910 including NaN/degenerate cases.
+static inline void PointSegmentDistSq3D(const float a[3], const float b[3], const float p[3],
+                                        float& out_dist_sq, float& out_t) {
+  const float wx = p[0] - a[0], wy = p[1] - a[1], wz = p[2] - a[2];
+  const float vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
+  const float c1 = vx * wx + vy * wy + vz * wz;
+  float dx, dy, dz, t;
+  if (c1 < 0.0f) {
+    t = 0.0f;
+    dx = wx;
+    dy = wy;
+    dz = wz;
+  } else {
+    const float c2 = vx * vx + vy * vy + vz * vz;
+    if (c2 < c1) {
+      t = 1.0f;
+      dx = wx - vx;
+      dy = wy - vy;
+      dz = wz - vz;
+    } else {
+      t = c1 / c2;
+      dx = wx - t * vx;
+      dy = wy - t * vy;
+      dz = wz - t * vz;
+    }
+  }
+  out_dist_sq = dx * dx + dy * dy + dz * dz;
+  out_t = t;
+}
+
+// f_6F509910: Point-to-segment squared distance + parameter t.
+// Custom calling convention: eax=A[3], ecx=B[3], edx=P[3],
+// [esp+4]=out_dist_sq, [esp+8]=out_t, ret 0x08.
+void f_6F509910(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F509910_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t out_dist_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t out_t_va = Rd<uint32_t>(B, c.esp + 8u);
+  float a[3], b[3], p[3];
+  std::memcpy(a, B + c.eax, 12u);
+  std::memcpy(b, B + c.ecx, 12u);
+  std::memcpy(p, B + c.edx, 12u);
+  float dist_sq = 0.0f, t = 0.0f;
+  PointSegmentDistSq3D(a, b, p, dist_sq, t);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    static float max_err = 0.0f;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F509910_lifted(ref);
+      const float rdist = Rd<float>(B, out_dist_va);
+      const float rt = Rd<float>(B, out_t_va);
+      const float denom = std::fmax(1.0f, std::fabs(rdist));
+      const float err_d = std::fabs(dist_sq - rdist) / denom;
+      const float err_t = std::fabs(t - rt);
+      const float err = std::fmax(err_d, err_t);
+      if (err > max_err) max_err = err;
+      if (err > 1e-4f || ref.esp != c.esp + 12u) {
+        ::recomp::WarnF("verify f_6F509910 MISMATCH #%d: d=%g/%g t=%g/%g esp=%08X/%08X\n",
+                        checks, dist_sq, rdist, t, rt, c.esp + 12u, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F509910: 64/64 PASS (max_rel_err=%g)\n", max_err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  Wr<float>(B, out_dist_va, dist_sq);
+  Wr<float>(B, out_t_va, t);
+  c.eax = out_dist_va;
+  c.ecx = out_t_va;
+  c.esp += 12u;
+}
+
+// f_6F5085F0: Transform bounding sphere in-place (center *= mat3x4, radius *= scale).
+// Custom calling convention: eax=mat3x4, esi=sphere[4], [esp+4]=scale, ret 0x04.
+void f_6F5085F0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F5085F0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const float scale = Rd<float>(B, c.esp + 4u);
+  float m[12], s[4], out[4];
+  LoadMat3x4(B, c.eax, m);
+  std::memcpy(s, B + c.esi, 16u);
+  MulVec3Mat3x4(m, s, out);
+  out[3] = s[3] * scale;
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    static float max_err = 0.0f;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F5085F0_lifted(ref);
+      float ro[4];
+      std::memcpy(ro, B + c.esi, 16u);
+      float err = MaxDiff(out, ro, 4);
+      if (err > max_err) max_err = err;
+      if (err > 1e-3f || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F5085F0 MISMATCH #%d: err=%g esp=%08X/%08X\n",
+                        checks, err, c.esp + 8u, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F5085F0: 64/64 PASS (max_err=%g)\n", max_err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  std::memcpy(B + c.esi, out, 16u);
+  c.esp += 8u;
+}
+
+// f_6F50BFC0: Model bounding-sphere ray segment pre-reject before detailed mesh hit-test.
+// Custom calling convention: ecx=model_inst, edx=ray_a[3],
+// [esp+4]=scale, [esp+8]=ray_b[3], [esp+12]=unused, [esp+16]=out_t, [esp+20]=arg5, ret 0x14.
+void f_6F50BFC0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F50BFC0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t inst = c.ecx;
+  const uint32_t ray_a_va = c.edx;
+  const float scale = Rd<float>(B, c.esp + 4u);
+  const uint32_t ray_b_va = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t out_t_va = Rd<uint32_t>(B, c.esp + 16u);
+
+  // Inlined f_6F509260 (+ f_6F514840 + f_6F514820): fetch local bounding sphere.
+  const uint32_t model_data = Rd<uint32_t>(B, inst + 0x9Cu);
+  float sphere[4];
+  bool used_seq = false;
+  if (Rd<uint32_t>(B, model_data + 0x34u) != 0u) {
+    const uint32_t anim = Rd<uint32_t>(B, inst + 0x98u);
+    if (anim != 0u) {
+      const uint32_t obj = Rd<uint32_t>(B, anim + 0x44u);
+      const uint8_t flags = Rd<uint8_t>(B, obj + 0xB8u);
+      const uint32_t cnt = Rd<uint32_t>(B, obj + 0x1Cu);
+      if (((flags & 0x0Au) != 0u) && cnt > 1u) {
+        const uint32_t seq_idx = Rd<uint8_t>(B, anim + 0x58u);
+        const uint32_t seq_tbl = Rd<uint32_t>(B, model_data + 0x38u);
+        std::memcpy(sphere, B + seq_tbl + seq_idx * 40u + 0x18u, 16u);
+        used_seq = true;
+      }
+    }
+  }
+  if (!used_seq) {
+    std::memcpy(sphere, B + model_data + 0x20u, 16u);
+  }
+
+  // Transform sphere center by inst+0x64 mat3x4 and scale radius.
+  float m[12], center[3], ray_a[3], ray_b[3];
+  LoadMat3x4(B, inst + 0x64u, m);
+  MulVec3Mat3x4(m, sphere, center);
+  const float rad = sphere[3] * scale;
+  std::memcpy(ray_a, B + ray_a_va, 12u);
+  std::memcpy(ray_b, B + ray_b_va, 12u);
+
+  float dist_sq = 0.0f, t = 0.0f;
+  PointSegmentDistSq3D(ray_a, ray_b, center, dist_sq, t);
+  const bool hit = (dist_sq <= rad * rad);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0, hits = 0, misses = 0;
+    if (hit) ++hits; else ++misses;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t saved_arg1 = Rd<uint32_t>(B, c.esp + 4u);
+      ::recomp::Ctx ref = c;
+      f_6F50BFC0_lifted(ref);
+      const uint32_t ref_t_bits = Rd<uint32_t>(B, out_t_va);
+      const uint32_t inf_bits = Rd<uint32_t>(B, 0x6FA87F24u);
+      bool ok = true;
+      if (!hit) {
+        ok = (ref.eax == 0u && ref_t_bits == inf_bits && ref.esp == c.esp + 24u);
+      }
+      if (!ok) {
+        ::recomp::WarnF("verify f_6F50BFC0 MISMATCH #%d: hit=%d ref_eax=%u t=%08X/%08X dist_sq=%g r2=%g\n",
+                        checks, hit ? 1 : 0, ref.eax, ref_t_bits, inf_bits, dist_sq, rad * rad);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F50BFC0: 64/64 PASS (hits=%d misses=%d)\n", hits, misses);
+      }
+      Wr<uint32_t>(B, c.esp + 4u, saved_arg1);
+      c = ref;
+      return;
+    }
+    if ((hits + misses) == 5000) {
+      ::recomp::WarnF("stats f_6F50BFC0: hits=%d misses=%d\n", hits, misses);
+    }
+  }
+
+  if (hit) {
+    // Rare bounding-sphere hit: run exact lifted path into detailed f_6F50B790.
+    LIFT_MUSTTAIL return f_6F50BFC0_lifted(c);
+  }
+  Wr<uint32_t>(B, out_t_va, Rd<uint32_t>(B, 0x6FA87F24u));
+  c.eax = 0u;
+  c.esp += 24u;
+}
+
+// Helper: exact bit-manipulation of f_6F47D750 (100% pure integer).
+static inline uint32_t ComputeUnitFilterBits_6F47D750(const uint8_t* B, uint32_t esi) {
+  const uint32_t edx = Rd<uint8_t>(B, esi + 0x3Fu);
+  const uint32_t f34 = Rd<uint32_t>(B, esi + 0x34u);
+  const uint32_t edi = 0x10000u << ((edx >> 4) & 7u);
+  uint32_t eax = ((edi >> 17) & 1u) << (edx & 0xFu);
+  const uint32_t b1 = 2u - ((f34 >> 26) & 1u);
+  const uint32_t b2 = 2u - ((f34 >> 25) & 1u);
+  const uint32_t b3 = 2u - ((edx >> 7) & 1u);
+  eax |= (b1 << 28) | (b2 << 26) | (b3 << 24) | edi;
+  return eax;
+}
+
+// f_6F47D8A0: Spatial grid cell linked-list visitor (100% pure integer, bit-exact Online-safe).
+// __thiscall: ecx=self, [esp+4]=grid, [esp+8]=cell_idx, [esp+12]=stamp_id, ret 0x0C.
+void f_6F47D8A0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const uint32_t grid = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t cell_idx = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t stamp_id = Rd<uint32_t>(B, c.esp + 12u);
+
+  const uint32_t head_arr = Rd<uint32_t>(B, grid + 0x28u);
+  uint32_t edi = Rd<uint32_t>(B, head_arr + cell_idx * 4u) & 0xFFFFFFu;
+  if (edi == 0xFFFFFFu) {
+    c.esp += 16u;
+    return;
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      // Snapshot pre-call state of every node in this cell, grid->+0xB4, and self->+0x1C.
+      const uint32_t orig_b4 = Rd<uint32_t>(B, grid + 0xB4u);
+      const uint32_t orig_len = Rd<uint32_t>(B, self + 0x1Cu);
+      std::vector<std::pair<uint32_t, uint32_t>> saved_stamps;
+      {
+        const uint32_t nodes = Rd<uint32_t>(B, grid + 0x78u);
+        uint32_t cur = edi;
+        while (cur != 0xFFFFFFu) {
+          const uint32_t w0 = Rd<uint32_t>(B, nodes + cur * 8u);
+          if ((w0 & 0xFF000000u) != 0x02000000u) {
+            const uint32_t obj = Rd<uint32_t>(B, nodes + cur * 8u + 4u);
+            saved_stamps.push_back({obj, Rd<uint32_t>(B, obj + 0x38u)});
+          }
+          cur = w0 & 0xFFFFFFu;
+        }
+      }
+      // Run lifted reference.
+      ::recomp::Ctx ref = c;
+      f_6F47D8A0_lifted(ref);
+      const uint32_t ref_b4 = Rd<uint32_t>(B, grid + 0xB4u);
+      const uint32_t ref_len = Rd<uint32_t>(B, self + 0x1Cu);
+      std::vector<uint32_t> ref_stamps;
+      ref_stamps.reserve(saved_stamps.size());
+      for (const auto& [obj, _] : saved_stamps) ref_stamps.push_back(Rd<uint32_t>(B, obj + 0x38u));
+      std::vector<uint8_t> ref_appended;
+      if (ref_len > orig_len) {
+        const uint32_t arr_va = Rd<uint32_t>(B, self + 0x0Cu);
+        const size_t nbytes = size_t(ref_len - orig_len) * 8u;
+        ref_appended.resize(nbytes);
+        std::memcpy(ref_appended.data(), B + arr_va + orig_len * 8u, nbytes);
+      }
+      // Restore pre-call state and run native path.
+      Wr<uint32_t>(B, grid + 0xB4u, orig_b4);
+      Wr<uint32_t>(B, self + 0x1Cu, orig_len);
+      for (const auto& [obj, old_s] : saved_stamps) Wr<uint32_t>(B, obj + 0x38u, old_s);
+
+      // Execute native loop.
+      const uint32_t visit_id = orig_b4 + 1u;
+      Wr<uint32_t>(B, grid + 0xB4u, visit_id);
+      const uint32_t self_mask = Rd<uint32_t>(B, self + 0x44u);
+      uint32_t cur = edi;
+      while (cur != 0xFFFFFFu) {
+        const uint32_t nodes = Rd<uint32_t>(B, grid + 0x78u);
+        const uint32_t w0 = Rd<uint32_t>(B, nodes + cur * 8u);
+        const uint32_t next_cur = w0 & 0xFFFFFFu;
+        const uint32_t tag = w0 & 0xFF000000u;
+        if (tag != 0x02000000u) {
+          const uint32_t obj = Rd<uint32_t>(B, nodes + cur * 8u + 4u);
+          const uint32_t st = Rd<uint32_t>(B, obj + 0x38u);
+          if (st != stamp_id && st != visit_id && st != 0xFFFFFFFFu) {
+            if (tag == 0x01000000u) {
+              const uint32_t bits = ComputeUnitFilterBits_6F47D750(B, obj);
+              const uint32_t cond = (bits & self_mask) | ((Rd<uint32_t>(B, obj + 0x40u) >> 28) & 1u);
+              if (cond == 0u) {
+                const uint32_t saved_esp = c.esp, saved_ebx = c.ebx, saved_ebp = c.ebp;
+                const uint32_t saved_esi = c.esi, saved_edi = c.edi;
+                const uint32_t pair_va = c.esp - 8u;
+                Wr<uint32_t>(B, pair_va + 0u, obj);
+                Wr<uint32_t>(B, pair_va + 4u, 0u);
+                c.esp = pair_va - 12u;
+                Wr<uint32_t>(B, c.esp + 0u, 0x6F47D949u);
+                Wr<uint32_t>(B, c.esp + 4u, pair_va);
+                Wr<uint32_t>(B, c.esp + 8u, 1u);
+                c.ecx = self;
+                f_6F47D810(c);
+                c.esp = saved_esp; c.ebx = saved_ebx; c.ebp = saved_ebp;
+                c.esi = saved_esi; c.edi = saved_edi;
+              }
+              Wr<uint32_t>(B, obj + 0x38u, stamp_id);
+            } else {
+              Wr<uint32_t>(B, obj + 0x38u, visit_id);
+            }
+          }
+        }
+        cur = next_cur;
+      }
+
+      // Compare every single output byte.
+      bool ok = (Rd<uint32_t>(B, grid + 0xB4u) == ref_b4 && Rd<uint32_t>(B, self + 0x1Cu) == ref_len &&
+                 ref.esp == c.esp + 16u);
+      for (size_t i = 0; ok && i < saved_stamps.size(); ++i) {
+        if (Rd<uint32_t>(B, saved_stamps[i].first + 0x38u) != ref_stamps[i]) ok = false;
+      }
+      if (ok && ref_len > orig_len) {
+        const uint32_t arr_va = Rd<uint32_t>(B, self + 0x0Cu);
+        if (std::memcmp(B + arr_va + orig_len * 8u, ref_appended.data(), ref_appended.size()) != 0) ok = false;
+      }
+      if (!ok) {
+        ::recomp::WarnF("verify f_6F47D8A0 MISMATCH #%d: b4=%u/%u len=%u/%u\n",
+                        checks, Rd<uint32_t>(B, grid + 0xB4u), ref_b4, Rd<uint32_t>(B, self + 0x1Cu), ref_len);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F47D8A0: 64/64 PASS (0 diff)\n");
+      }
+      c.esp += 16u;
+      return;
+    }
+  }
+
+  const uint32_t visit_id = Rd<uint32_t>(B, grid + 0xB4u) + 1u;
+  Wr<uint32_t>(B, grid + 0xB4u, visit_id);
+  const uint32_t self_mask = Rd<uint32_t>(B, self + 0x44u);
+
+  while (edi != 0xFFFFFFu) {
+    const uint32_t nodes = Rd<uint32_t>(B, grid + 0x78u);
+    const uint32_t w0 = Rd<uint32_t>(B, nodes + edi * 8u);
+    const uint32_t next_edi = w0 & 0xFFFFFFu;
+    const uint32_t tag = w0 & 0xFF000000u;
+    if (tag != 0x02000000u) {
+      const uint32_t obj = Rd<uint32_t>(B, nodes + edi * 8u + 4u);
+      const uint32_t st = Rd<uint32_t>(B, obj + 0x38u);
+      if (st != stamp_id && st != visit_id && st != 0xFFFFFFFFu) {
+        if (tag == 0x01000000u) {
+          const uint32_t bits = ComputeUnitFilterBits_6F47D750(B, obj);
+          const uint32_t cond = (bits & self_mask) | ((Rd<uint32_t>(B, obj + 0x40u) >> 28) & 1u);
+          if (cond == 0u) {
+            const uint32_t cur_len = Rd<uint32_t>(B, self + 0x1Cu);
+            const uint32_t cur_cap = Rd<uint32_t>(B, self + 0x18u);
+            if (cur_len < cur_cap) {
+              const uint32_t arr_va = Rd<uint32_t>(B, self + 0x0Cu);
+              Wr<uint32_t>(B, arr_va + cur_len * 8u + 0u, obj);
+              Wr<uint32_t>(B, arr_va + cur_len * 8u + 4u, 0u);
+              Wr<uint32_t>(B, self + 0x1Cu, cur_len + 1u);
+            } else {
+              const uint32_t saved_esp = c.esp, saved_ebx = c.ebx, saved_ebp = c.ebp;
+              const uint32_t saved_esi = c.esi, saved_edi = c.edi;
+              const uint32_t pair_va = c.esp - 8u;
+              Wr<uint32_t>(B, pair_va + 0u, obj);
+              Wr<uint32_t>(B, pair_va + 4u, 0u);
+              c.esp = pair_va - 12u;
+              Wr<uint32_t>(B, c.esp + 0u, 0x6F47D949u);
+              Wr<uint32_t>(B, c.esp + 4u, pair_va);
+              Wr<uint32_t>(B, c.esp + 8u, 1u);
+              c.ecx = self;
+              f_6F47D810(c);
+              c.esp = saved_esp; c.ebx = saved_ebx; c.ebp = saved_ebp;
+              c.esi = saved_esi; c.edi = saved_edi;
+            }
+          }
+          Wr<uint32_t>(B, obj + 0x38u, stamp_id);
+        } else {
+          Wr<uint32_t>(B, obj + 0x38u, visit_id);
+        }
+      }
+    }
+    edi = next_edi;
+  }
+  c.esp += 16u;
+}
+
+// Helper: inline hash lookup matching f_6F7B55B0(table=0x6FADBF94, bucket, &key).
+static inline uint32_t LookupLightCell_6F7B55B0(const uint8_t* B, uint32_t bucket, uint32_t key) {
+  constexpr uint32_t kTable = 0x6FADBF94u;
+  const uint32_t mask = Rd<uint32_t>(B, kTable + 0x24u);
+  if (mask == 0xFFFFFFFFu) return 0u;
+  const uint32_t buckets = Rd<uint32_t>(B, kTable + 0x1Cu);
+  const uint32_t slot_va = buckets + (mask & bucket) * 12u;
+  int32_t entry = Rd<int32_t>(B, slot_va + 8u);
+  if (entry <= 0) return 0u;
+  const int32_t link_off = Rd<int32_t>(B, slot_va);
+  while (entry > 0) {
+    const uint32_t e = static_cast<uint32_t>(entry);
+    if (Rd<uint32_t>(B, e) == bucket && Rd<uint32_t>(B, e + 0x14u) == key) return e;
+    entry = Rd<int32_t>(B, static_cast<uint32_t>(entry + link_off) + 4u);
+  }
+  return 0u;
+}
+
+// f_6F7B5F20: Spatial light cache lookup & apply (render-only, active under REFROZEN_FAST_FP=1).
+// __thiscall: ecx=max_lights, [esp+4]=x, [esp+8]=y, [esp+12]=z, ret 0x0C.
+void f_6F7B5F20(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F7B5F20_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  if (Rd<uint32_t>(B, 0x6FADBF58u) == 0u) {
+    c.esp += 16u;
+    return;
+  }
+
+  const float x = Rd<float>(B, c.esp + 4u);
+  const float y = Rd<float>(B, c.esp + 8u);
+  const float off = Rd<float>(B, 0x6FAAC968u);
+  const float inv_cell = Rd<float>(B, 0x6F985BC0u);
+  const int32_t ix = static_cast<int32_t>(std::floor((x + off) * inv_cell));
+  const int32_t iy = static_cast<int32_t>(std::floor((y + off) * inv_cell));
+  const uint32_t key = (static_cast<uint32_t>(iy) << 16) | (static_cast<uint32_t>(ix) & 0xFFFFu);
+  const uint32_t bucket = key % 8191u;
+
+  const uint32_t entry = LookupLightCell_6F7B55B0(B, bucket, key);
+  const uint32_t frame_id = Rd<uint32_t>(B, 0x6FADBF4Cu);
+  const bool cache_hit = (entry != 0u && Rd<uint32_t>(B, entry + 0x28u) == frame_id);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0, hits = 0, misses = 0;
+    if (cache_hit) ++hits; else ++misses;
+    if (cache_hit && checks < 64) {
+      ++checks;
+      const uint32_t prev_bucket = Rd<uint32_t>(B, 0x6FADBF50u);
+      const uint8_t prev_dirty = Rd<uint8_t>(B, 0x6FAAC95Cu);
+      ::recomp::Ctx ref = c;
+      f_6F7B5F20_lifted(ref);
+      const uint32_t ref_bucket = Rd<uint32_t>(B, 0x6FADBF50u);
+      const uint8_t ref_dirty = Rd<uint8_t>(B, 0x6FAAC95Cu);
+      if (ref_bucket != bucket || ref_dirty != 0u || ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_6F7B5F20 MISMATCH #%d: bucket=%u/%u dirty=%u prev=(%u,%u)\n",
+                        checks, bucket, ref_bucket, ref_dirty, prev_bucket, prev_dirty);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F7B5F20: 64/64 PASS (hits=%d misses=%d)\n", hits, misses);
+      }
+      c = ref;
+      return;
+    }
+    if ((hits + misses) == 5000) {
+      ::recomp::WarnF("stats f_6F7B5F20: hits=%d misses=%d\n", hits, misses);
+    }
+  }
+
+  if (!cache_hit) {
+    // Cache miss: run exact lifted light evaluation & heap insert.
+    LIFT_MUSTTAIL return f_6F7B5F20_lifted(c);
+  }
+
+  if (Rd<uint32_t>(B, 0x6FADBF50u) != bucket || Rd<uint8_t>(B, 0x6FAAC95Cu) != 0u) {
+    const uint32_t saved_esp = c.esp, saved_ebx = c.ebx, saved_ebp = c.ebp;
+    const uint32_t saved_esi = c.esi, saved_edi = c.edi;
+    const uint32_t nlights = Rd<uint32_t>(B, entry + 0x1Cu);
+    const uint32_t list_va = Rd<uint32_t>(B, entry + 0x20u);
+    uint32_t i = 0u;
+    for (; i < nlights; ++i) {
+      c.ecx = i;
+      c.edx = Rd<uint32_t>(B, list_va + i * 4u);
+      c.esp = saved_esp - 4u;
+      Wr<uint32_t>(B, c.esp, 0x6F7B620Eu);
+      f_6F526030(c);
+    }
+    for (; i < 8u; ++i) {
+      c.ecx = i;
+      c.edx = 0u;
+      c.esp = saved_esp - 4u;
+      Wr<uint32_t>(B, c.esp, 0x6F7B6229u);
+      f_6F526060(c);
+    }
+    c.esp = saved_esp; c.ebx = saved_ebx; c.ebp = saved_ebp;
+    c.esi = saved_esi; c.edi = saved_edi;
+    Wr<uint8_t>(B, 0x6FAAC95Cu, 0u);
+    Wr<uint32_t>(B, 0x6FADBF50u, bucket);
+  }
+  c.esp += 16u;
 }
 
 }  // namespace recomp::gen
