@@ -134,3 +134,27 @@
 
 เป้าหมายคือลดเวลาโหลด DotA AI จาก ~164s เหลือ <= 90–110s และ LostTemple จาก ~55–66s เหลือ <= 40–45s โดยไม่ลด Gameplay FPS จาก Phase 11B (LostTemple ~30 FPS med, DotA AI ~21–24 FPS) โดยไม่ต้องหยุดถามระหว่างทาง (รันจนจบพร้อมตรวจ screenshot, คืน playfe/governors, ลบไฟล์ชั่วคราวบน /roms, export patches ถ้ามี, อัปเดต R36H_KNOWLEDGE.md + CHANGELOG.md และ commit locally บน branch r36h ครับ)
 ```
+
+---
+
+## 5. Roadmap ถัดไป (Phase 13 — Core 0 Gameplay FPS Push)
+
+> เก็บไว้ต่อจาก Phase 12 เมื่อลดเวลาโหลดเรียบร้อยแล้ว — เป้าหมายดัน Gameplay FPS ต่อให้ใกล้เพดาน GPU Core 1 มากที่สุด (**DotA AI `>= 28–32+ FPS`**, **`(4)LostTemple.w3x >= 38–45+ FPS`**, Pure Native `640×480`, Online-Ready 100%)
+
+อ้างอิงข้อมูลจริงจาก `game/pgo/p11b_all_funcs.txt` หลังจบ Phase 11B (GPU Core 1 เหลือ headroom อีก ~17–22 ms):
+
+1. **Dead-Flag Elimination ในตัว Lifter (`recomp_lift`, ROI สูงสุดระยะยาว +20–35% Core 0):**
+   - เพิ่ม **intra-basic-block EFLAGS liveness analysis** ใน `tools/x86recomp` เพื่อข้ามการคำนวณ `cf`/`of`/`af`/`zf`/`sf`/`pf` (`SetSZP`/`Parity`) ที่ถูกเขียนทับก่อนถูกอ่าน
+   - Re-lift ทั้ง 242 TUs รอบเดียว (100% bit-exact Online-safe) + Weighted PGO Pass 1+2 → ลดขนาด `.text` ~25–35% ช่วย **32 KB L1 I-cache** ของ Cortex-A35 และเร่งทั้งเกมเพลย์ + ช่วงโหลดพร้อมกัน
+2. **`gl::Context` & `GlesDevice` 3D Lit Fast-Path (`~25%` ของ block weight รวม, ลดได้ ~2–4 ms/เฟรม):**
+   - `gl::Context::DrawElements`: เพิ่ม fast-path ส่งช่วง index `[min_idx..max_idx]` ตรงๆ เมื่อ vertex density สูง (ข้าม `Compact<uint16_t>` remapping บน 3D meshes)
+   - `gl::Context::DrawVertices`: ทำ ARM64 NEON vertex gather สำหรับ 3D lit meshes (`248–295` draws/เฟรม) และรีด CPU staging ใน `GlesDevice::DrawImpl`
+3. **Top `game.dll` Hotspots รอบ 2 (`src/replaced.cpp`, ลดได้ ~3–5 ms บน DotA / ~2–3 ms บน LostTemple):**
+   - `f_6F356240` (`2.85%` game, `10.8M` calls — #1 ที่เหลืออยู่ใน `game.dll`)
+   - `f_6F512D40` (`2.68%` game, `x87=525` — bone/model transform)
+   - `f_6F7B5F20_lifted` cache-miss path (`2.09%` game, `1.37M` misses — native light attenuation + heap insert)
+   - `f_6F4A8240` (`1.18%` game, 21 blocks — spatial grid visitor pure-integer 100%)
+   - `f_6F4D4100` (`1.65%`), `f_6F00C910` (`1.48%`), `f_6F47DB20` (`1.41%`), `f_6F5083C0` (`1.30%`), `f_6F719ED0` (`1.11%`)
+4. **Miles Audio (`Mss32.dll`) + Inline Thunk Dispatch (`~7.5%` รวม):**
+   - `Mss32.dll` (`f_2113D205` / `f_21120FC0` / `f_2113A432` / `f_2113D047` = `~5.3%` block weight รวม): แทนที่หรือเร่ง software mixer/resampler ด้วย NEON ลดการแย่ง DDR3L bandwidth
+   - Inline thunk lookup (`target - kThunkBase < kThunkRegionSize`) ใน `lifted.h` เพื่อตัด PLT call ของ `DispatchFallback` (`11.3M` calls) + `hle::CallThunk` (`12.5M` calls)
