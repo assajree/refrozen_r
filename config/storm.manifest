@@ -12,3 +12,6 @@ replace 15033C60  # SStrCmp (eliminates 16.6M strncmp DispatchFallback calls)
 replace 150340F0  # SStrVPrintf (direct FastVsnprintf32)
 replace 15034150  # SStrPrintf (direct FastVsnprintf32, eliminates 5.17M DispatchFallback)
 replace 15034440  # SStrHashHT (9.7M calls pure-integer hash)
+# Phase 18A: Bit-exact Storm zlib inflate loading hotspots (src/replaced.cpp; always-on Online-safe).
+replace 1503F4F0  # zlib inflate_flush (memcpy instead of rep movsd)
+replace 1503F630  # zlib inflate_fast (native bit-exact decoder)
