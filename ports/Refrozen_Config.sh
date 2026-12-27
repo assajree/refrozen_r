@@ -1,0 +1,816 @@
+#!/bin/bash
+# ==============================================================================
+# Tool: Refrozen Config (reFrozen Settings & Key Mapping TUI for R36H / playOS)
+# Standard: Native /dev/tty1 Console + gptokeyb (Zero fb0_mirror)
+# UI Language: 100% Pure ASCII English (Console Font Invariant), Unix LF
+# ==============================================================================
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo -E "$0" "$@"
+fi
+
+REAL_SCRIPT="$(realpath "$0" 2>/dev/null || readlink -f "$0" 2>/dev/null || echo "$0")"
+SCRIPT_NAME="$(basename "$REAL_SCRIPT")"
+
+PORT_DIR="/roms/ports/refrozen"
+CFG_FILE="$PORT_DIR/refrozen.cfg"
+CTRL_DIR="$PORT_DIR/controllers"
+REG_DIR="/home/ark/.local/share/refrozen"
+REG_FILE="$REG_DIR/registry.txt"
+
+mkdir -p "$CTRL_DIR" 2>/dev/null || true
+
+IS_SSH=0
+if [ -n "${SSH_TTY:-}" ] || [ -n "${SSH_CLIENT:-}" ] || [ -n "${SSH_CONNECTION:-}" ]; then
+    IS_SSH=1
+fi
+
+GPTOKEYB_PID=""
+GPTOKEYB_BIN=""
+CHOICE_TMP="/tmp/refrozen_cfg_choice.$$"
+DIALOGRC_TMP="/tmp/refrozen_cfg_dialogrc.$$"
+GPTK_CONF="/tmp/refrozen_cfg_keys.gptk"
+
+cleanup() {
+    rm -f "$CHOICE_TMP" "$DIALOGRC_TMP" "$GPTK_CONF" 2>/dev/null || true
+    if [ -n "$GPTOKEYB_PID" ]; then
+        kill -9 "$GPTOKEYB_PID" 2>/dev/null || true
+    fi
+    pkill -9 -f "gptokeyb" 2>/dev/null || true
+    killall -9 gptokeyb 2>/dev/null || true
+    if [ "$IS_SSH" -eq 0 ]; then
+        printf "\033c\e[?25h" > /dev/tty1 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
+if [ "$IS_SSH" -eq 0 ]; then
+    if [ -x "/opt/inttools/gptokeyb" ]; then
+        GPTOKEYB_BIN="/opt/inttools/gptokeyb"
+    elif [ -x "/usr/local/bin/gptokeyb" ]; then
+        GPTOKEYB_BIN="/usr/local/bin/gptokeyb"
+    elif command -v gptokeyb >/dev/null 2>&1; then
+        GPTOKEYB_BIN="$(command -v gptokeyb)"
+    fi
+
+    if [ -n "$GPTOKEYB_BIN" ]; then
+        chmod 666 /dev/uinput 2>/dev/null || true
+        export SDL_GAMECONTROLLERCONFIG_FILE="/opt/inttools/gamecontrollerdb.txt"
+        pkill -9 -f "gptokeyb" 2>/dev/null || true
+        killall -9 gptokeyb 2>/dev/null || true
+        sleep 0.1
+
+        # Dynamic A/B resolution: playOS (playfe.cfg) first, then dArkOS/ArkOS/ES.
+        OK_BUTTON="b"
+        CANCEL_BUTTON="a"
+        PLAYFE_CFG="/home/ark/.config/playfe/playfe.cfg"
+        if [ -f "$PLAYFE_CFG" ]; then
+            SWAP_VAL=$(grep -i '^swap_ab=' "$PLAYFE_CFG" 2>/dev/null | cut -d'=' -f2 | tr -d ' "\r\n' | tr '[:upper:]' '[:lower:]')
+            if [ "$SWAP_VAL" = "true" ] || [ "$SWAP_VAL" = "1" ] || [ "$SWAP_VAL" = "yes" ]; then
+                OK_BUTTON="a"
+                CANCEL_BUTTON="b"
+            fi
+        elif [ -f "/var/cache/Switch_AB" ] || grep -q '<bool name="InvertButtons" value="true"' /home/ark/.emulationstation/es_settings.cfg 2>/dev/null; then
+            OK_BUTTON="b"
+            CANCEL_BUTTON="a"
+        else
+            OK_BUTTON="a"
+            CANCEL_BUTTON="b"
+        fi
+
+        cat > "$GPTK_CONF" << EOF
+guide = esc
+back = esc
+start = enter
+up = up
+down = down
+left = left
+right = right
+left_analog_up = up
+left_analog_down = down
+left_analog_left = left
+left_analog_right = right
+${OK_BUTTON} = enter
+${CANCEL_BUTTON} = esc
+x = esc
+y = esc
+EOF
+
+        TARGET_NAME="$SCRIPT_NAME"
+        if [ "$TARGET_NAME" = "bash" ] || [ "$TARGET_NAME" = "sh" ]; then
+            TARGET_NAME="Refrozen_Config.sh"
+        fi
+        "$GPTOKEYB_BIN" -1 "$TARGET_NAME" -c "$GPTK_CONF" >/dev/null 2>&1 &
+        GPTOKEYB_PID=$!
+        sleep 0.2
+    fi
+
+    setfont /usr/share/consolefonts/Lat7-TerminusBold20x10.psf.gz -C /dev/tty1 2>/dev/null || \
+    setfont /usr/share/consolefonts/Lat7-Terminus16.psf.gz -C /dev/tty1 2>/dev/null || true
+    printf "\033c\e[?25l" > /dev/tty1 2>/dev/null || true
+
+    DIALOG_IN="/dev/tty1"
+    DIALOG_OUT="/dev/tty1"
+    export TERM=linux
+else
+    DIALOG_IN="/dev/stdin"
+    DIALOG_OUT="/dev/stdout"
+    if [ -z "${TERM:-}" ] || [ "${TERM:-}" = "unknown" ]; then
+        export TERM=linux
+    fi
+fi
+
+if ! command -v dialog >/dev/null 2>&1; then
+    echo "[!] ERROR: 'dialog' package is not installed." >&2
+    if [ "$IS_SSH" -eq 0 ]; then
+        printf "\n[!] ERROR: 'dialog' package is not installed.\n" > /dev/tty1 2>/dev/null || true
+        sleep 4
+    fi
+    exit 1
+fi
+
+# ------------------------------------------------------------------------------
+# Helpers: safe INI get/set (pure ASCII, LF)
+# ------------------------------------------------------------------------------
+cfg_get() {
+    local file="$1" key="$2" def="$3" val
+    if [ -r "$file" ]; then
+        val=$(sed -nE "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*(.*)[[:space:]]*\$/\1/p" "$file" | tail -n 1 | tr -d '\r')
+        if [ -n "$val" ]; then
+            printf '%s' "$val"
+            return 0
+        fi
+    fi
+    printf '%s' "$def"
+}
+
+cfg_set() {
+    local file="$1" key="$2" val="$3" tmp
+    tmp="${file}.tmp.$$"
+    if [ ! -f "$file" ]; then
+        printf '%s=%s\n' "$key" "$val" > "$file"
+        return 0
+    fi
+    if grep -qE "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
+        awk -v k="$key" -v v="$val" '
+            BEGIN { pat = "^[[:space:]]*" k "[[:space:]]*=" }
+            $0 ~ pat { print k "=" v; next }
+            { print }
+        ' "$file" > "$tmp" && mv -f "$tmp" "$file"
+    else
+        cat "$file" > "$tmp"
+        printf '\n%s=%s\n' "$key" "$val" >> "$tmp"
+        mv -f "$tmp" "$file"
+    fi
+}
+
+write_default_refrozen_cfg() {
+    cat > "$CFG_FILE" << 'EOF'
+# reFrozen configuration for R36H / playOS
+fps_osd=1
+cursor_speed=320
+cursor_deadzone=0.18
+cursor_poll_hz=60
+cursor_smoothing=0.35
+controller_profile=rts.cfg
+controller_profile_toggle=select_l3
+auto_snap_menu=1
+auto_snap_dialog_target=first
+render_scale=1.0
+graphics_preset=story_high
+EOF
+}
+
+# ------------------------------------------------------------------------------
+# Helpers: WC3 Video Graphics Presets (registry.txt + render_scale)
+# ------------------------------------------------------------------------------
+reg_video_get() {
+    local key="$1"
+    [ -r "$REG_FILE" ] || return 1
+    awk -F'\t' -v k="$key" '
+        BEGIN { in_v = 0; lk = tolower(k) }
+        /^\[/ {
+            s = tolower($0); gsub(/\r$/, "", s)
+            in_v = (s == "[hkcu\\software\\blizzard entertainment\\warcraft iii\\video]")
+            next
+        }
+        in_v && tolower($1) == lk {
+            v = $3; gsub(/\r$/, "", v)
+            print tolower(v)
+            exit
+        }
+    ' "$REG_FILE"
+}
+
+detect_graphics_preset() {
+    local scale md aq tq li pa sf us oc sig
+    scale=$(cfg_get "$CFG_FILE" render_scale "1.0")
+    if [ ! -r "$REG_FILE" ]; then
+        printf 'Custom'
+        return 0
+    fi
+    md=$(reg_video_get modeldetail)
+    aq=$(reg_video_get animquality)
+    tq=$(reg_video_get texquality)
+    li=$(reg_video_get lights)
+    pa=$(reg_video_get particles)
+    sf=$(reg_video_get spellfilter)
+    us=$(reg_video_get unitshadows)
+    oc=$(reg_video_get occlusion)
+    sig="${md}:${aq}:${tq}:${li}:${pa}:${sf}:${us}:${oc}"
+    case "$sig" in
+        "00000000:00000000:00000000:00000000:00000000:00000000:01000000:00000000")
+            if [ "$scale" = "0.75" ]; then printf 'Performance'; else printf 'Custom'; fi
+            ;;
+        "01000000:01000000:02000000:01000000:01000000:01000000:00000000:01000000")
+            if [ "$scale" = "1.0" ] || [ "$scale" = "1.00" ]; then printf 'Balanced'; else printf 'Custom'; fi
+            ;;
+        "02000000:02000000:02000000:02000000:01000000:01000000:01000000:01000000")
+            if [ "$scale" = "1.0" ] || [ "$scale" = "1.00" ]; then printf 'Story High'; else printf 'Custom'; fi
+            ;;
+        "02000000:02000000:02000000:02000000:02000000:02000000:01000000:01000000")
+            if [ "$scale" = "1.0" ] || [ "$scale" = "1.00" ]; then printf 'Max Quality'; else printf 'Custom'; fi
+            ;;
+        *)
+            printf 'Custom'
+            ;;
+    esac
+}
+
+apply_graphics_preset() {
+    local preset="$1" scale md aq tq li pa sf us oc tmp
+    case "$preset" in
+        performance)
+            scale="0.75"
+            md="00000000"; aq="00000000"; tq="00000000"; li="00000000"
+            pa="00000000"; sf="00000000"; us="01000000"; oc="00000000"
+            ;;
+        balanced)
+            scale="1.0"
+            md="01000000"; aq="01000000"; tq="02000000"; li="01000000"
+            pa="01000000"; sf="01000000"; us="00000000"; oc="01000000"
+            ;;
+        story_high)
+            scale="1.0"
+            md="02000000"; aq="02000000"; tq="02000000"; li="02000000"
+            pa="01000000"; sf="01000000"; us="01000000"; oc="01000000"
+            ;;
+        max)
+            scale="1.0"
+            md="02000000"; aq="02000000"; tq="02000000"; li="02000000"
+            pa="02000000"; sf="02000000"; us="01000000"; oc="01000000"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    cfg_set "$CFG_FILE" render_scale "$scale"
+    cfg_set "$CFG_FILE" graphics_preset "$preset"
+
+    mkdir -p "$REG_DIR" 2>/dev/null || true
+    tmp="${REG_FILE}.tmp.$$"
+    if [ ! -f "$REG_FILE" ]; then
+        cat > "$tmp" << EOF
+[hkcu\software\blizzard entertainment\warcraft iii\video]
+animquality	4	${aq}
+lights	4	${li}
+modeldetail	4	${md}
+occlusion	4	${oc}
+particles	4	${pa}
+spellfilter	4	${sf}
+texquality	4	${tq}
+unitshadows	4	${us}
+EOF
+        mv -f "$tmp" "$REG_FILE"
+    else
+        awk -F'\t' -v OFS='\t' \
+            -v md="$md" -v aq="$aq" -v tq="$tq" -v li="$li" \
+            -v pa="$pa" -v sf="$sf" -v us="$us" -v oc="$oc" '
+            BEGIN {
+                vals["modeldetail"] = md; vals["animquality"] = aq
+                vals["texquality"]  = tq; vals["lights"]      = li
+                vals["particles"]   = pa; vals["spellfilter"] = sf
+                vals["unitshadows"] = us; vals["occlusion"]   = oc
+                in_v = 0; has_v = 0
+            }
+            function flush_missing() {
+                for (k in vals) {
+                    if (!(k in seen)) print k, "4", vals[k]
+                }
+            }
+            /^\[/ {
+                if (in_v) { flush_missing(); in_v = 0 }
+                s = tolower($0); gsub(/\r$/, "", s)
+                if (s == "[hkcu\\software\\blizzard entertainment\\warcraft iii\\video]") {
+                    in_v = 1; has_v = 1
+                }
+                print $0
+                next
+            }
+            in_v && NF >= 3 {
+                lk = tolower($1)
+                if (lk in vals) {
+                    seen[lk] = 1
+                    print $1, $2, vals[lk]
+                    next
+                }
+            }
+            { print $0 }
+            END {
+                if (in_v) {
+                    flush_missing()
+                } else if (!has_v) {
+                    print "[hkcu\\software\\blizzard entertainment\\warcraft iii\\video]"
+                    flush_missing()
+                }
+            }
+        ' "$REG_FILE" > "$tmp" && mv -f "$tmp" "$REG_FILE"
+    fi
+    if id ark >/dev/null 2>&1; then
+        chown -R ark:ark "$REG_DIR" 2>/dev/null || true
+    fi
+    sync
+}
+
+write_default_rts_cfg() {
+    cat > "$CTRL_DIR/rts.cfg" << 'EOF'
+# reFrozen Controller Profile: RTS (Default)
+name=RTS (Default)
+description=Classic Warcraft III RTS controls with cursor on left stick and pan on right stick/D-Pad
+author=reFrozen R36H
+left_stick_mode=cursor
+right_stick_mode=pan
+dpad_mode=pan
+camera_follow=0
+move_radius=110
+move_interval_ms=140
+move_world_dist=250
+bind_x=key:A
+bind_y=key:S
+bind_l1=key:Left Shift
+bind_r1=key:Left Ctrl
+bind_l2=key:A
+bind_r2=key:S
+bind_l3=key:F1
+bind_r3=none
+bind_select=key:F1
+bind_start=key:F10
+bind_l1_x=key:M
+bind_l1_y=key:P
+bind_l1_confirm=key:Space
+bind_l1_back=key:Tab
+bind_r1_x=key:1
+bind_r1_y=key:2
+bind_r1_confirm=key:Space
+bind_r1_back=key:F8
+bind_sel_x=key:Space
+bind_sel_y=key:Escape
+bind_sel_back=box_select_all
+bind_sel_l2=key:Tab
+bind_sel_r2=key:Space
+bind_dpad_up=none
+bind_dpad_right=none
+bind_dpad_left=none
+bind_dpad_down=none
+EOF
+}
+
+write_default_moba_cfg() {
+    cat > "$CTRL_DIR/moba.cfg" << 'EOF'
+# reFrozen Controller Profile: MOBA (DotA / Custom Maps)
+name=MOBA (DotA / Custom)
+description=Left stick hero move + camera follow, Right stick cursor, D-Pad items, QWER skills on ABXY+L1
+author=reFrozen R36H
+left_stick_mode=move_click
+right_stick_mode=cursor
+dpad_mode=items
+camera_follow=1
+move_radius=110
+move_interval_ms=140
+move_world_dist=250
+bind_x=key:Q
+bind_y=key:W
+bind_l1=none
+bind_r1=none
+bind_l2=key:A
+bind_r2=key:S
+bind_l3=key:F1
+bind_r3=none
+bind_select=none
+bind_start=key:F10
+bind_l1_x=key:E
+bind_l1_y=key:R
+bind_l1_confirm=key:D
+bind_l1_back=key:F
+bind_r1_x=key:Keypad 7
+bind_r1_y=key:Keypad 8
+bind_r1_confirm=key:Keypad 4
+bind_r1_back=key:Keypad 5
+bind_sel_x=key:Return
+bind_sel_y=key:Escape
+bind_sel_l2=key:Keypad 1
+bind_sel_r2=key:Keypad 2
+bind_dpad_up=key:Keypad 7
+bind_dpad_right=key:Keypad 8
+bind_dpad_left=key:Keypad 4
+bind_dpad_down=key:Keypad 5
+EOF
+}
+
+[ -f "$CFG_FILE" ] || write_default_refrozen_cfg
+[ -f "$CTRL_DIR/rts.cfg" ] || write_default_rts_cfg
+[ -f "$CTRL_DIR/moba.cfg" ] || write_default_moba_cfg
+
+dlg_menu_sub() {
+    local title="$1" prompt="$2" default_item="$3"
+    shift 3
+    dialog --clear --backtitle "reFrozen Config (R36H)" \
+        --title "$title" \
+        --ok-label "Select" --extra-button --extra-label "Back" --cancel-label "Exit" \
+        --default-item "$default_item" \
+        --menu "$prompt" 18 60 10 "$@" \
+        2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
+    return $?
+}
+
+dlg_msg() {
+    dialog --clear --backtitle "reFrozen Config (R36H)" \
+        --title "$1" --msgbox "$2" 8 52 \
+        < "$DIALOG_IN" > "$DIALOG_OUT"
+}
+
+active_profile_path() {
+    local p
+    p=$(cfg_get "$CFG_FILE" "controller_profile" "rts.cfg")
+    printf '%s/%s' "$CTRL_DIR" "$p"
+}
+
+# ------------------------------------------------------------------------------
+# Sub-menu: Select Action for a button key
+# ------------------------------------------------------------------------------
+pick_action_for_key() {
+    local pfile="$1" key="$2" label="$3" cur rc sel
+    cur=$(cfg_get "$pfile" "$key" "none")
+    dialog --clear --backtitle "reFrozen Config (R36H)" \
+        --title "Bind: $label" \
+        --ok-label "Set" --extra-button --extra-label "Back" --cancel-label "Exit" \
+        --default-item "$cur" \
+        --menu "Current: $cur" 20 60 12 \
+        "none" "Unbound" \
+        "box_select_all" "Select All Visible Units" \
+        "lclick" "Mouse Left Click" \
+        "rclick" "Mouse Right Click" \
+        "key:A" "Key A (Attack-Move)" \
+        "key:S" "Key S (Stop)" \
+        "key:H" "Key H (Hold Position)" \
+        "key:M" "Key M (Move)" \
+        "key:P" "Key P (Patrol)" \
+        "key:Q" "Key Q (Skill 1)" \
+        "key:W" "Key W (Skill 2)" \
+        "key:E" "Key E (Skill 3)" \
+        "key:R" "Key R (Skill 4 / Ult)" \
+        "key:D" "Key D (Skill 5)" \
+        "key:F" "Key F (Skill 6)" \
+        "key:F1" "Key F1 (Select Hero)" \
+        "key:F2" "Key F2 (Select Hero 2)" \
+        "key:F8" "Key F8 (Idle Worker)" \
+        "key:F10" "Key F10 (Pause Menu)" \
+        "key:Space" "Key Space (Last Event/Hero)" \
+        "key:Tab" "Key Tab (Next Subgroup)" \
+        "key:Return" "Key Return / Enter" \
+        "key:Escape" "Key Escape / Cancel" \
+        "key:Left Shift" "Key Left Shift" \
+        "key:Left Ctrl" "Key Left Ctrl" \
+        "key:1" "Key 1 (Group 1)" \
+        "key:2" "Key 2 (Group 2)" \
+        "key:3" "Key 3 (Group 3)" \
+        "key:4" "Key 4 (Group 4)" \
+        "key:Keypad 7" "Key Keypad 7 (Item 1)" \
+        "key:Keypad 8" "Key Keypad 8 (Item 2)" \
+        "key:Keypad 4" "Key Keypad 4 (Item 3)" \
+        "key:Keypad 5" "Key Keypad 5 (Item 4)" \
+        "key:Keypad 1" "Key Keypad 1 (Item 5)" \
+        "key:Keypad 2" "Key Keypad 2 (Item 6)" \
+        2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        sel=$(cat "$CHOICE_TMP")
+        cfg_set "$pfile" "$key" "$sel"
+        return 0
+    elif [ "$rc" -eq 3 ]; then
+        return 0
+    else
+        exit 0
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Sub-menu: Key Mapping Editor
+# ------------------------------------------------------------------------------
+menu_keymap() {
+    local pfile pname last="bind_x" rc sel cur
+    pfile=$(active_profile_path)
+    if [ ! -f "$pfile" ]; then
+        dlg_msg "Profile Missing" "File not found: $pfile"
+        return
+    fi
+    while true; do
+        pname=$(basename "$pfile")
+        dlg_menu_sub "Key Mapping: $pname" "Edit sticks and bindings (saved immediately):" "$last" \
+            "left_stick_mode" "Left Stick: $(cfg_get "$pfile" left_stick_mode cursor)" \
+            "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
+            "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
+            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
+            "bind_x" "X = $(cfg_get "$pfile" bind_x none)" \
+            "bind_y" "Y = $(cfg_get "$pfile" bind_y none)" \
+            "bind_l1" "L1 = $(cfg_get "$pfile" bind_l1 none)" \
+            "bind_r1" "R1 = $(cfg_get "$pfile" bind_r1 none)" \
+            "bind_l2" "L2 = $(cfg_get "$pfile" bind_l2 none)" \
+            "bind_r2" "R2 = $(cfg_get "$pfile" bind_r2 none)" \
+            "bind_l3" "L3 = $(cfg_get "$pfile" bind_l3 none)" \
+            "bind_r3" "R3 = $(cfg_get "$pfile" bind_r3 none)" \
+            "bind_select" "Select (tap) = $(cfg_get "$pfile" bind_select none)" \
+            "bind_start" "Start (tap) = $(cfg_get "$pfile" bind_start key:F10)" \
+            "bind_sel_back" "Select+A = $(cfg_get "$pfile" bind_sel_back none)" \
+            "bind_sel_x" "Select+X = $(cfg_get "$pfile" bind_sel_x none)" \
+            "bind_sel_y" "Select+Y = $(cfg_get "$pfile" bind_sel_y none)" \
+            "bind_l1_x" "L1+X = $(cfg_get "$pfile" bind_l1_x none)" \
+            "bind_l1_y" "L1+Y = $(cfg_get "$pfile" bind_l1_y none)" \
+            "bind_l1_confirm" "L1+Confirm = $(cfg_get "$pfile" bind_l1_confirm none)" \
+            "bind_l1_back" "L1+Back = $(cfg_get "$pfile" bind_l1_back none)" \
+            "bind_r1_x" "R1+X = $(cfg_get "$pfile" bind_r1_x none)" \
+            "bind_r1_y" "R1+Y = $(cfg_get "$pfile" bind_r1_y none)" \
+            "bind_r1_confirm" "R1+Confirm = $(cfg_get "$pfile" bind_r1_confirm none)" \
+            "bind_r1_back" "R1+Back = $(cfg_get "$pfile" bind_r1_back none)" \
+            "bind_dpad_up" "D-Pad Up (items) = $(cfg_get "$pfile" bind_dpad_up none)" \
+            "bind_dpad_right" "D-Pad Right (items) = $(cfg_get "$pfile" bind_dpad_right none)" \
+            "bind_dpad_left" "D-Pad Left (items) = $(cfg_get "$pfile" bind_dpad_left none)" \
+            "bind_dpad_down" "D-Pad Down (items) = $(cfg_get "$pfile" bind_dpad_down none)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            left_stick_mode)
+                cur=$(cfg_get "$pfile" left_stick_mode cursor)
+                dlg_menu_sub "Left Stick Mode" "Gameplay mode (menus always use cursor):" "$cur" \
+                    "cursor" "Virtual Cursor (60Hz smoothing)" \
+                    "move_click" "Hero Move (Virtual Right-Click)" \
+                    "move_order" "Hero Move (Direct Order / fallback)"
+                [ $? -eq 0 ] && cfg_set "$pfile" left_stick_mode "$(cat "$CHOICE_TMP")"
+                ;;
+            right_stick_mode)
+                cur=$(cfg_get "$pfile" right_stick_mode pan)
+                dlg_menu_sub "Right Stick Mode" "Gameplay mode:" "$cur" \
+                    "pan" "Camera Pan (Arrow keys)" \
+                    "cursor" "Virtual Cursor"
+                [ $? -eq 0 ] && cfg_set "$pfile" right_stick_mode "$(cat "$CHOICE_TMP")"
+                ;;
+            dpad_mode)
+                cur=$(cfg_get "$pfile" dpad_mode pan)
+                dlg_menu_sub "D-Pad Mode" "Gameplay mode (menus always snap):" "$cur" \
+                    "pan" "Camera Pan (Arrow keys)" \
+                    "cursor" "Fine Cursor Step" \
+                    "items" "Item/Custom Bindings"
+                [ $? -eq 0 ] && cfg_set "$pfile" dpad_mode "$(cat "$CHOICE_TMP")"
+                ;;
+            camera_follow)
+                cur=$(cfg_get "$pfile" camera_follow 0)
+                if [ "$cur" = "1" ]; then cfg_set "$pfile" camera_follow "0"; else cfg_set "$pfile" camera_follow "1"; fi
+                ;;
+            bind_*)
+                pick_action_for_key "$pfile" "$sel" "$sel"
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Sub-menu: Controller Profile Manager
+# ------------------------------------------------------------------------------
+menu_profiles() {
+    local last="select" rc sel cur f base name items n
+    while true; do
+        cur=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
+        dlg_menu_sub "Controller Profiles" "Active: $cur" "$last" \
+            "select" "Select Active Profile ($cur)" \
+            "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
+            "duplicate" "Duplicate Active Profile" \
+            "reset_rts" "Reset rts.cfg to Default" \
+            "reset_moba" "Reset moba.cfg to Default"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            select)
+                items=()
+                for f in "$CTRL_DIR"/*.cfg; do
+                    [ -f "$f" ] || continue
+                    base=$(basename "$f")
+                    name=$(cfg_get "$f" name "$base")
+                    items+=("$base" "$name")
+                done
+                if [ "${#items[@]}" -eq 0 ]; then
+                    dlg_msg "No Profiles" "No .cfg files found in $CTRL_DIR"
+                else
+                    dlg_menu_sub "Select Profile" "Choose controller profile:" "$cur" "${items[@]}"
+                    if [ $? -eq 0 ]; then
+                        cfg_set "$CFG_FILE" controller_profile "$(cat "$CHOICE_TMP")"
+                    fi
+                fi
+                ;;
+            toggle)
+                local tg
+                tg=$(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)
+                if [ "$tg" = "none" ]; then
+                    cfg_set "$CFG_FILE" controller_profile_toggle "select_l3"
+                else
+                    cfg_set "$CFG_FILE" controller_profile_toggle "none"
+                fi
+                ;;
+            duplicate)
+                n=1
+                while [ -f "$CTRL_DIR/custom_${n}.cfg" ]; do n=$((n + 1)); done
+                cp "$(active_profile_path)" "$CTRL_DIR/custom_${n}.cfg" 2>/dev/null && \
+                    cfg_set "$CTRL_DIR/custom_${n}.cfg" name "Custom ${n}" && \
+                    cfg_set "$CFG_FILE" controller_profile "custom_${n}.cfg" && \
+                    dlg_msg "Profile Created" "Created and selected custom_${n}.cfg"
+                ;;
+            reset_rts)
+                write_default_rts_cfg
+                dlg_msg "Reset Complete" "rts.cfg restored to defaults."
+                ;;
+            reset_moba)
+                write_default_moba_cfg
+                dlg_msg "Reset Complete" "moba.cfg restored to defaults."
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Sub-menu: Cursor Settings
+# ------------------------------------------------------------------------------
+menu_cursor() {
+    local last="speed" rc sel cur
+    while true; do
+        dlg_menu_sub "Cursor Settings" "Virtual cursor tuning:" "$last" \
+            "speed" "Speed: $(cfg_get "$CFG_FILE" cursor_speed 320) px/s" \
+            "deadzone" "Deadzone: $(cfg_get "$CFG_FILE" cursor_deadzone 0.18)" \
+            "poll" "Poll Rate: $(cfg_get "$CFG_FILE" cursor_poll_hz 60) Hz" \
+            "smooth" "Smoothing: $(cfg_get "$CFG_FILE" cursor_smoothing 0.35)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            speed)
+                cur=$(cfg_get "$CFG_FILE" cursor_speed 320)
+                dlg_menu_sub "Cursor Speed" "Pixels per second:" "$cur" \
+                    "200" "Slow (200)" "260" "Medium-Slow (260)" "320" "Default (320)" \
+                    "420" "Fast (420)" "550" "Very Fast (550)" "700" "Ultra (700)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" cursor_speed "$(cat "$CHOICE_TMP")"
+                ;;
+            deadzone)
+                cur=$(cfg_get "$CFG_FILE" cursor_deadzone 0.18)
+                dlg_menu_sub "Cursor Deadzone" "Stick deadzone fraction:" "$cur" \
+                    "0.08" "Tight (0.08)" "0.12" "Low (0.12)" "0.18" "Default (0.18)" \
+                    "0.25" "Wide (0.25)" "0.35" "Very Wide (0.35)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" cursor_deadzone "$(cat "$CHOICE_TMP")"
+                ;;
+            poll)
+                cur=$(cfg_get "$CFG_FILE" cursor_poll_hz 60)
+                dlg_menu_sub "Cursor Poll Rate" "Input polling thread Hz:" "$cur" \
+                    "30" "30 Hz" "60" "60 Hz (Default)" "120" "120 Hz" "240" "240 Hz"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" cursor_poll_hz "$(cat "$CHOICE_TMP")"
+                ;;
+            smooth)
+                cur=$(cfg_get "$CFG_FILE" cursor_smoothing 0.35)
+                dlg_menu_sub "Cursor Smoothing" "Exponential smoothing factor:" "$cur" \
+                    "0.00" "Off (0.00)" "0.20" "Light (0.20)" "0.35" "Default (0.35)" \
+                    "0.55" "Smooth (0.55)" "0.70" "Heavy (0.70)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" cursor_smoothing "$(cat "$CHOICE_TMP")"
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Sub-menu: Auto-Snap & Display/Performance
+# ------------------------------------------------------------------------------
+menu_autosnap() {
+    local last="enabled" rc sel cur
+    while true; do
+        dlg_menu_sub "Auto-Snap Settings" "Menu and dialog cursor snap:" "$last" \
+            "enabled" "Auto-Snap on New Menu: $(cfg_get "$CFG_FILE" auto_snap_menu 1)" \
+            "target" "Confirm Dialog Target: $(cfg_get "$CFG_FILE" auto_snap_dialog_target first)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            enabled)
+                cur=$(cfg_get "$CFG_FILE" auto_snap_menu 1)
+                if [ "$cur" = "1" ]; then cfg_set "$CFG_FILE" auto_snap_menu "0"; else cfg_set "$CFG_FILE" auto_snap_menu "1"; fi
+                ;;
+            target)
+                cur=$(cfg_get "$CFG_FILE" auto_snap_dialog_target first)
+                if [ "$cur" = "first" ]; then cfg_set "$CFG_FILE" auto_snap_dialog_target "last"; else cfg_set "$CFG_FILE" auto_snap_dialog_target "first"; fi
+                ;;
+        esac
+    done
+}
+
+menu_display() {
+    local last="preset" rc sel cur cur_preset chosen
+    while true; do
+        cur_preset=$(detect_graphics_preset)
+        dlg_menu_sub "Display & Performance" "Graphics presets and render options:" "$last" \
+            "preset" "Graphics Preset: $cur_preset" \
+            "scale" "3D Render Scale: $(cfg_get "$CFG_FILE" render_scale 1.0)" \
+            "osd" "FPS OSD at Startup: $(cfg_get "$CFG_FILE" fps_osd 1)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            preset)
+                cur=$(cfg_get "$CFG_FILE" graphics_preset "story_high")
+                dlg_menu_sub "Graphics Preset" "Sets WC3 Video Options + 3D Render Scale:" "$cur" \
+                    "performance" "Performance (Low + Shadows + 0.75x, DotA)" \
+                    "balanced" "Balanced (Med + High Tex, 1.0x)" \
+                    "story_high" "Story High (High + Shadows, 30+ FPS)" \
+                    "max" "Max Quality (All High + Shadows, 1.0x)"
+                if [ $? -eq 0 ]; then
+                    chosen=$(cat "$CHOICE_TMP")
+                    apply_graphics_preset "$chosen"
+                    dlg_msg "Preset Applied" "Graphics preset set to: $(detect_graphics_preset)\n3D Render Scale: $(cfg_get "$CFG_FILE" render_scale 1.0)"
+                fi
+                ;;
+            scale)
+                cur=$(cfg_get "$CFG_FILE" render_scale 1.0)
+                dlg_menu_sub "3D Render Scale" "Lower values speed up 3D rendering:" "$cur" \
+                    "1.0" "100% Native (640x480)" "0.90" "90% Scale" "0.80" "80% Scale" \
+                    "0.75" "75% Scale" "0.65" "65% Scale" "0.50" "50% Scale"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" render_scale "$(cat "$CHOICE_TMP")"
+                ;;
+            osd)
+                cur=$(cfg_get "$CFG_FILE" fps_osd 1)
+                if [ "$cur" = "1" ]; then cfg_set "$CFG_FILE" fps_osd "0"; else cfg_set "$CFG_FILE" fps_osd "1"; fi
+                ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
+# Main Menu (2 buttons: Select, Exit)
+# ------------------------------------------------------------------------------
+LAST_MAIN="keymap"
+while true; do
+    ACTIVE_PROF=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
+    dialog --clear --backtitle "reFrozen Config (R36H)" \
+        --title "reFrozen Settings" \
+        --ok-label "Select" --cancel-label "Exit" \
+        --default-item "$LAST_MAIN" \
+        --menu "Active profile: $ACTIVE_PROF" 17 58 8 \
+        "profiles" "Controller Profiles (rts / moba / custom)" \
+        "keymap" "Key Mapping Editor ($ACTIVE_PROF)" \
+        "cursor" "Cursor Speed, Deadzone & 60Hz Smoothing" \
+        "autosnap" "Menu & Confirm Exit Auto-Snap" \
+        "display" "Graphics Presets, Render Scale & FPS OSD" \
+        "reset" "Reset All Settings to Defaults" \
+        2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
+    RC=$?
+    if [ "$RC" -ne 0 ]; then
+        exit 0
+    fi
+    CHOICE=$(cat "$CHOICE_TMP")
+    LAST_MAIN="$CHOICE"
+    case "$CHOICE" in
+        profiles) menu_profiles ;;
+        keymap) menu_keymap ;;
+        cursor) menu_cursor ;;
+        autosnap) menu_autosnap ;;
+        display) menu_display ;;
+        reset)
+            dialog --clear --backtitle "reFrozen Config (R36H)" \
+                --title "Confirm Reset" \
+                --yesno "Reset refrozen.cfg, controllers, and graphics to Story High?" 7 58 \
+                < "$DIALOG_IN" > "$DIALOG_OUT"
+            if [ $? -eq 0 ]; then
+                write_default_refrozen_cfg
+                write_default_rts_cfg
+                write_default_moba_cfg
+                apply_graphics_preset "story_high"
+                dlg_msg "Reset Complete" "All settings restored to defaults (Story High)."
+            fi
+            ;;
+    esac
+done
