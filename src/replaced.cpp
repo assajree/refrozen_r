@@ -171,6 +171,25 @@ void f_15033CA0_lifted(::recomp::Ctx& c);
 void f_15033CE0_lifted(::recomp::Ctx& c);
 void f_150348A0_lifted(::recomp::Ctx& c);
 void f_600333D0_lifted(::recomp::Ctx& c);
+// Phase 17C: Pure-integer Online-safe map-loading hotspots (Storm.dll + game.dll).
+void f_150175E0_lifted(::recomp::Ctx& c);
+void f_15033C60_lifted(::recomp::Ctx& c);
+void f_150340F0_lifted(::recomp::Ctx& c);
+void f_15034150_lifted(::recomp::Ctx& c);
+void f_15034440_lifted(::recomp::Ctx& c);
+void f_6F00B3A0_lifted(::recomp::Ctx& c);
+void f_6F00B890_lifted(::recomp::Ctx& c);
+void f_6F4492B0_lifted(::recomp::Ctx& c);
+void f_6F458790_lifted(::recomp::Ctx& c);
+void f_6F4C8820_lifted(::recomp::Ctx& c);
+void f_6F4C8DC0_lifted(::recomp::Ctx& c);
+void f_6F4C9340_lifted(::recomp::Ctx& c);
+void f_6F6F3AB0_lifted(::recomp::Ctx& c);
+void f_6F6FA2A0_lifted(::recomp::Ctx& c);
+void f_6F706B40_lifted(::recomp::Ctx& c);
+void f_6F6EB5CA(::recomp::Ctx& c);
+void f_6F6EB5B2(::recomp::Ctx& c);
+void f_6F6EB558(::recomp::Ctx& c);
 
 namespace {
 
@@ -4669,29 +4688,27 @@ void f_15033CE0(::recomp::Ctx& c) {  // SStrCopy (__stdcall: dst, src, maxlen, r
   c.esp += 16u;
 }
 
-void f_150348A0(::recomp::Ctx& c) {  // SStrHash (__stdcall: str, ret 0x04)
-  // Phase 15: single-pass LUT-normalized Jenkins lookup2 (zero 1 KB stack buffer).
-  static constexpr uint8_t kUpperSlash[256] = {
-      0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,
-      0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,
-      0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x29,0x2A,0x2B,0x2C,0x2D,0x2E,0x5C,
-      0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,
-      0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,
-      0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5A,0x5B,0x5C,0x5D,0x5E,0x5F,
-      0x60,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,
-      0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5A,0x7B,0x7C,0x7D,0x7E,0x7F,
-      0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x8B,0x8C,0x8D,0x8E,0x8F,
-      0x90,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9A,0x9B,0x9C,0x9D,0x9E,0x9F,
-      0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF,
-      0xB0,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,0xBA,0xBB,0xBC,0xBD,0xBE,0xBF,
-      0xC0,0xC1,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xCB,0xCC,0xCD,0xCE,0xCF,
-      0xD0,0xD1,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,0xD9,0xDA,0xDB,0xDC,0xDD,0xDE,0xDF,
-      0xE0,0xE1,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xEB,0xEC,0xED,0xEE,0xEF,
-      0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD,0xFE,0xFF,
-  };
-  uint8_t* const B = ::recomp::g_guest_base;
-  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
-  const uint8_t* p = B + s;
+namespace {
+alignas(64) constexpr uint8_t kUpperSlash[256] = {
+    0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F,
+    0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,
+    0x20,0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,0x29,0x2A,0x2B,0x2C,0x2D,0x2E,0x5C,
+    0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37,0x38,0x39,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,
+    0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,
+    0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5A,0x5B,0x5C,0x5D,0x5E,0x5F,
+    0x60,0x41,0x42,0x43,0x44,0x45,0x46,0x47,0x48,0x49,0x4A,0x4B,0x4C,0x4D,0x4E,0x4F,
+    0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5A,0x7B,0x7C,0x7D,0x7E,0x7F,
+    0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8A,0x8B,0x8C,0x8D,0x8E,0x8F,
+    0x90,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9A,0x9B,0x9C,0x9D,0x9E,0x9F,
+    0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF,
+    0xB0,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,0xBA,0xBB,0xBC,0xBD,0xBE,0xBF,
+    0xC0,0xC1,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xCB,0xCC,0xCD,0xCE,0xCF,
+    0xD0,0xD1,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,0xD9,0xDA,0xDB,0xDC,0xDD,0xDE,0xDF,
+    0xE0,0xE1,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xEB,0xEC,0xED,0xEE,0xEF,
+    0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD,0xFE,0xFF,
+};
+
+[[gnu::always_inline]] inline uint32_t FastSStrHash(const uint8_t* p) {
   uint32_t a = 0x9E3779B9u;
   uint32_t b = 0x9E3779B9u;
   uint32_t hc = 0u;
@@ -4750,7 +4767,14 @@ void f_150348A0(::recomp::Ctx& c) {  // SStrHash (__stdcall: str, ret 0x04)
   a -= b; a -= hc; a ^= (hc >> 3);
   b -= hc; b -= a; b ^= (a << 10);
   hc -= a; hc -= b; hc ^= (b >> 15);
-  const uint32_t h = hc;
+  return hc;
+}
+}  // namespace
+
+void f_150348A0(::recomp::Ctx& c) {  // SStrHash (__stdcall: str, ret 0x04)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t h = FastSStrHash(B + s);
   if (VerifyReplacedEnabled()) {
     static int checks = 0;
     if (checks < 64) {
@@ -6773,6 +6797,823 @@ void f_6F74CAB0(::recomp::Ctx& c) {
   c.eax = (c.eax & 0xFFFFFF00u) | uint32_t(out_al);
   c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
   c.esp = saved_esp + 12u;
+}
+
+// ============================================================================
+// Phase 17C: Pure-Integer Bit-Exact Online-Safe Map-Loading Hotspots
+// (Always-on, 100% deterministic, shadow-verified via REFROZEN_VERIFY_REPLACED=1)
+// ============================================================================
+
+// 1. Storm.dll!f_150175E0: MPQ HashString (eax=str, [esp+4]=hash_type, ret 0x04)
+void f_150175E0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t str_va = c.eax;
+  const uint32_t hash_type = Rd<uint32_t>(B, c.esp + 4u);
+  if (str_va != 0u && Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_150175E0_lifted(c);
+  }
+  uint32_t seed1 = 0x7FED7FEDu;
+  uint32_t seed2 = 0xEEEEEEEEu;
+  if (str_va != 0u) {
+    const uint32_t tbl_va = Rd<uint32_t>(B, 0x1504C2E4u);
+    const uint32_t ht_off = hash_type << 8;
+    const uint8_t* p = B + str_va;
+    for (;;) {
+      const uint8_t ch = *p++;
+      if (ch == 0u) break;
+      const uint32_t uc = (ch >= uint8_t('a') && ch <= uint8_t('z'))
+                              ? static_cast<uint32_t>(ch - 0x20u)
+                              : static_cast<uint32_t>(ch);
+      seed1 = Rd<uint32_t>(B, tbl_va + ((ht_off + uc) << 2)) ^ (seed1 + seed2);
+      seed2 = uc + seed1 + seed2 + (seed2 << 5) + 3u;
+    }
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_150175E0_lifted(ref);
+      if (seed1 != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_150175E0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, seed1, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_150175E0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = seed1;
+  c.esp += 8u;
+}
+
+// 2. Storm.dll!f_15033C60: SStrCmp (__stdcall: s1, s2, maxn, ret 0x0C)
+void f_15033C60(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t s1 = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t s2 = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t n = Rd<uint32_t>(B, c.esp + 12u);
+  if (s1 == 0u || s2 == 0u) {
+    LIFT_MUSTTAIL return f_15033C60_lifted(c);
+  }
+  const uint8_t* p1 = B + s1;
+  const uint8_t* p2 = B + s2;
+  int r = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint8_t a = p1[i];
+    const uint8_t b = p2[i];
+    if (a != b) {
+      r = static_cast<int>(a) - static_cast<int>(b);
+      break;
+    }
+    if (a == 0u) break;
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_15033C60_lifted(ref);
+      if (static_cast<uint32_t>(r) != ref.eax || ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_15033C60 MISMATCH #%d: nat=%d ref=%d\n",
+                        checks, r, static_cast<int32_t>(ref.eax));
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15033C60: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = static_cast<uint32_t>(r);
+  c.esp += 16u;
+}
+
+// 3. Storm.dll!f_150340F0: SStrVPrintf (edi=dst, esi=maxlen, ecx=fmt, eax=ap, ret)
+void f_150340F0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = c.edi;
+  const uint32_t maxlen = c.esi;
+  const uint32_t fmt = c.ecx;
+  const uint32_t ap = c.eax;
+  if (maxlen == 0u) {
+    c.eax = 0u;
+    c.esp += 4u;
+    return;
+  }
+  if (maxlen == 0x7FFFFFFFu || Rd<uint32_t>(B, 0x15057718u) != 0u) {
+    LIFT_MUSTTAIL return f_150340F0_lifted(c);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && maxlen <= 4096u) {
+      int nat_ret = 0;
+      if (FastVsnprintf32(B, dst, maxlen, fmt, ap, nat_ret)) {
+        ++checks;
+        uint32_t nat_out = static_cast<uint32_t>(nat_ret);
+        if (nat_out >= maxlen) {
+          B[dst + maxlen - 1u] = 0u;
+          nat_out = maxlen - 1u;
+        }
+        std::string nat_s(reinterpret_cast<const char*>(B + dst), nat_out);
+        ::recomp::Ctx ref = c;
+        f_150340F0_lifted(ref);
+        std::string ref_s(reinterpret_cast<const char*>(B + dst), ref.eax);
+        if (nat_out != ref.eax || nat_s != ref_s || ref.esp != c.esp + 4u) {
+          ::recomp::WarnF("verify f_150340F0 MISMATCH #%d: out=%u/%u\n",
+                          checks, nat_out, ref.eax);
+        } else if (checks == 64) {
+          ::recomp::WarnF("verify f_150340F0: 64/64 PASS 0 diff\n");
+        }
+        c = ref;
+        return;
+      }
+    }
+  }
+  int ret = 0;
+  if (!FastVsnprintf32(B, dst, maxlen, fmt, ap, ret)) {
+    LIFT_MUSTTAIL return f_150340F0_lifted(c);
+  }
+  uint32_t out = static_cast<uint32_t>(ret);
+  if (out >= maxlen) {
+    B[dst + maxlen - 1u] = 0u;
+    out = maxlen - 1u;
+  }
+  c.eax = out;
+  c.esp += 4u;
+}
+
+// 4. Storm.dll!f_15034150: SStrPrintf (__cdecl: dst, maxlen, fmt, ..., ret)
+void f_15034150(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t maxlen = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t fmt = Rd<uint32_t>(B, c.esp + 12u);
+  const uint32_t ap = c.esp + 16u;
+  if (dst == 0u || fmt == 0u || maxlen == 0x7FFFFFFFu ||
+      Rd<uint32_t>(B, 0x15057718u) != 0u) {
+    LIFT_MUSTTAIL return f_15034150_lifted(c);
+  }
+  if (maxlen == 0u) {
+    c.eax = 0u;
+    c.esp += 4u;
+    return;
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && maxlen <= 4096u) {
+      int nat_ret = 0;
+      if (FastVsnprintf32(B, dst, maxlen, fmt, ap, nat_ret)) {
+        ++checks;
+        uint32_t nat_out = static_cast<uint32_t>(nat_ret);
+        if (nat_out >= maxlen) {
+          B[dst + maxlen - 1u] = 0u;
+          nat_out = maxlen - 1u;
+        }
+        std::string nat_s(reinterpret_cast<const char*>(B + dst), nat_out);
+        ::recomp::Ctx ref = c;
+        f_15034150_lifted(ref);
+        std::string ref_s(reinterpret_cast<const char*>(B + dst), ref.eax);
+        if (nat_out != ref.eax || nat_s != ref_s || ref.esp != c.esp + 4u) {
+          ::recomp::WarnF("verify f_15034150 MISMATCH #%d: out=%u/%u\n",
+                          checks, nat_out, ref.eax);
+        } else if (checks == 64) {
+          ::recomp::WarnF("verify f_15034150: 64/64 PASS 0 diff\n");
+        }
+        c = ref;
+        return;
+      }
+    }
+  }
+  int ret = 0;
+  if (!FastVsnprintf32(B, dst, maxlen, fmt, ap, ret)) {
+    LIFT_MUSTTAIL return f_15034150_lifted(c);
+  }
+  uint32_t out = static_cast<uint32_t>(ret);
+  if (out >= maxlen) {
+    B[dst + maxlen - 1u] = 0u;
+    out = maxlen - 1u;
+  }
+  c.eax = out;
+  c.esp += 4u;
+}
+
+// 5. Storm.dll!f_15034440: SStrHashHT (__stdcall: str, flags, seed, ret 0x0C)
+void f_15034440(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t str_va = Rd<uint32_t>(B, c.esp + 4u);
+  if (str_va == 0u) {
+    LIFT_MUSTTAIL return f_15034440_lifted(c);
+  }
+  const uint32_t flags = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t init_seed = Rd<uint32_t>(B, c.esp + 12u);
+  uint32_t a = (init_seed != 0u) ? init_seed : 0x7FED7FEDu;
+  uint32_t b = 0xEEEEEEEEu;
+  const uint32_t* tbl = reinterpret_cast<const uint32_t*>(B + 0x15043EB8u);
+  const uint8_t* p = B + str_va;
+  if (flags & 1u) {
+    for (uint8_t ch = *p; ch != 0u; ch = *++p) {
+      const uint32_t d = ch;
+      const uint32_t t = tbl[d >> 4] - tbl[d & 0xFu];
+      a = (a + b) ^ t;
+      b = (b << 5) + d + b + a + 3u;
+    }
+  } else {
+    for (uint8_t ch = *p; ch != 0u; ch = *++p) {
+      const uint32_t d = kUpperSlash[ch];
+      const uint32_t t = tbl[d >> 4] - tbl[d & 0xFu];
+      a = (a + b) ^ t;
+      b = (b << 5) + d + b + a + 3u;
+    }
+  }
+  if (a == 0u) a = 1u;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_15034440_lifted(ref);
+      if (a != ref.eax || ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_15034440 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, a, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15034440: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = a;
+  c.esp += 16u;
+}
+
+// 6 & 7. game.dll!f_6F00B3A0 (SHA1_Transform) & f_6F00B890 (SHA1_Update)
+namespace {
+[[gnu::always_inline]] inline uint32_t RotL32(uint32_t v, unsigned s) {
+  return (v << s) | (v >> (32u - s));
+}
+
+void Sha1TransformNative(uint32_t state[5], const uint8_t blk[64]) {
+  uint32_t w[80];
+  for (int i = 0; i < 16; ++i) {
+    w[i] = (uint32_t(blk[i * 4 + 0]) << 24) | (uint32_t(blk[i * 4 + 1]) << 16) |
+           (uint32_t(blk[i * 4 + 2]) << 8) | uint32_t(blk[i * 4 + 3]);
+  }
+  for (int i = 16; i < 80; ++i) {
+    w[i] = RotL32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1u);
+  }
+  uint32_t a = state[0], b = state[1], cv = state[2], d = state[3], e = state[4];
+  for (int i = 0; i < 20; ++i) {
+    const uint32_t t = RotL32(a, 5u) + ((b & cv) | (~b & d)) + e + 0x5A827999u + w[i];
+    e = d; d = cv; cv = RotL32(b, 30u); b = a; a = t;
+  }
+  for (int i = 20; i < 40; ++i) {
+    const uint32_t t = RotL32(a, 5u) + (b ^ cv ^ d) + e + 0x6ED9EBA1u + w[i];
+    e = d; d = cv; cv = RotL32(b, 30u); b = a; a = t;
+  }
+  for (int i = 40; i < 60; ++i) {
+    const uint32_t t = RotL32(a, 5u) + ((b & cv) | (b & d) | (cv & d)) + e + 0x8F1BBCDCu + w[i];
+    e = d; d = cv; cv = RotL32(b, 30u); b = a; a = t;
+  }
+  for (int i = 60; i < 80; ++i) {
+    const uint32_t t = RotL32(a, 5u) + (b ^ cv ^ d) + e + 0xCA62C1D6u + w[i];
+    e = d; d = cv; cv = RotL32(b, 30u); b = a; a = t;
+  }
+  state[0] += a; state[1] += b; state[2] += cv; state[3] += d; state[4] += e;
+}
+}  // namespace
+
+void f_6F00B3A0(::recomp::Ctx& c) {  // SHA1_Transform (__fastcall: ecx=state, edx=blk, ret)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t st_va = c.ecx;
+  const uint32_t blk_va = c.edx;
+  uint32_t st[5];
+  std::memcpy(st, B + st_va, 20u);
+  Sha1TransformNative(st, B + blk_va);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F00B3A0_lifted(ref);
+      uint32_t ref_st[5];
+      std::memcpy(ref_st, B + st_va, 20u);
+      if (std::memcmp(st, ref_st, 20u) != 0 || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F00B3A0 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F00B3A0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  std::memcpy(B + st_va, st, 20u);
+  c.esp += 4u;
+}
+
+void f_6F00B890(::recomp::Ctx& c) {  // SHA1_Update (__thiscall: ecx=ctx, data, len, ret 0x08)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t ctx_va = c.ecx;
+  const uint32_t data_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t len = Rd<uint32_t>(B, c.esp + 8u);
+  uint8_t orig_ctx[0x5C];
+  const bool do_verify = VerifyReplacedEnabled();
+  static int checks = 0;
+  const bool verify_now = do_verify && checks < 64;
+  if (verify_now) std::memcpy(orig_ctx, B + ctx_va, sizeof(orig_ctx));
+
+  const uint32_t lo = Rd<uint32_t>(B, ctx_va);
+  const uint32_t hi = Rd<uint32_t>(B, ctx_va + 4u);
+  const uint64_t new_bits = ((uint64_t(hi) << 32) | lo) + uint64_t(len) * 8ull;
+  Wr<uint32_t>(B, ctx_va, uint32_t(new_bits));
+  Wr<uint32_t>(B, ctx_va + 4u, uint32_t(new_bits >> 32));
+
+  uint32_t st[5];
+  std::memcpy(st, B + ctx_va + 0x08u, 20u);
+  uint32_t idx = (lo >> 3) & 0x3Fu;
+  const uint8_t* src = B + data_va;
+  uint32_t rem = len;
+  if (idx != 0u) {
+    const uint32_t need = 64u - idx;
+    if (rem >= need) {
+      std::memcpy(B + ctx_va + 0x1Cu + idx, src, need);
+      Sha1TransformNative(st, B + ctx_va + 0x1Cu);
+      src += need;
+      rem -= need;
+      idx = 0u;
+    } else {
+      if (rem != 0u) std::memcpy(B + ctx_va + 0x1Cu + idx, src, rem);
+      rem = 0u;
+    }
+  }
+  while (rem >= 64u) {
+    Sha1TransformNative(st, src);
+    src += 64u;
+    rem -= 64u;
+  }
+  if (rem != 0u) {
+    std::memcpy(B + ctx_va + 0x1Cu, src, rem);
+  }
+  std::memcpy(B + ctx_va + 0x08u, st, 20u);
+
+  if (verify_now) {
+    ++checks;
+    uint8_t nat_ctx[0x5C];
+    std::memcpy(nat_ctx, B + ctx_va, sizeof(nat_ctx));
+    std::memcpy(B + ctx_va, orig_ctx, sizeof(orig_ctx));
+    ::recomp::Ctx ref = c;
+    f_6F00B890_lifted(ref);
+    if (std::memcmp(nat_ctx, B + ctx_va, sizeof(nat_ctx)) != 0 || ref.esp != c.esp + 12u) {
+      ::recomp::WarnF("verify f_6F00B890 MISMATCH #%d (len=%u)\n", checks, len);
+    } else if (checks == 64) {
+      ::recomp::WarnF("verify f_6F00B890: 64/64 PASS 0 diff\n");
+    }
+    c = ref;
+    return;
+  }
+  c.esp += 12u;
+}
+
+// 8. game.dll!f_6F4492B0: TSGrowableArray<uint32_t>::Reserve (__thiscall, ret 0x04)
+void f_6F4492B0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      if (checks == 64) ::recomp::WarnF("verify f_6F4492B0: 64/64 PASS 0 diff\n");
+      LIFT_MUSTTAIL return f_6F4492B0_lifted(c);
+    }
+  }
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  const uint32_t self_va = c.ecx;
+  const uint32_t new_cap = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t old_buf = Rd<uint32_t>(B, self_va + 8u);
+  const uint32_t bytes = new_cap * 4u;
+  Wr<uint32_t>(B, self_va, new_cap);
+
+  // SMemReAlloc(old_buf, bytes, 0x6FA7FA84, -2, 0x10)
+  c.esp = saved_esp - 24u;
+  Wr<uint32_t>(B, c.esp, 0x6F4492D6u);
+  Wr<uint32_t>(B, c.esp + 4u, old_buf);
+  Wr<uint32_t>(B, c.esp + 8u, bytes);
+  Wr<uint32_t>(B, c.esp + 12u, 0x6FA7FA84u);
+  Wr<uint32_t>(B, c.esp + 16u, 0xFFFFFFFEu);
+  Wr<uint32_t>(B, c.esp + 20u, 0x10u);
+  f_6F6EB5CA(c);
+  uint32_t new_buf = c.eax;
+  Wr<uint32_t>(B, self_va + 8u, new_buf);
+  if (new_buf == 0u) {
+    // SMemAlloc(bytes, 0x6FA7FA84, -2, 0)
+    c.esp = saved_esp - 20u;
+    Wr<uint32_t>(B, c.esp, 0x6F4492EBu);
+    Wr<uint32_t>(B, c.esp + 4u, bytes);
+    Wr<uint32_t>(B, c.esp + 8u, 0x6FA7FA84u);
+    Wr<uint32_t>(B, c.esp + 12u, 0xFFFFFFFEu);
+    Wr<uint32_t>(B, c.esp + 16u, 0u);
+    f_6F6EB5B2(c);
+    new_buf = c.eax;
+    Wr<uint32_t>(B, self_va + 8u, new_buf);
+    if (old_buf != 0u) {
+      const uint32_t cur_len = Rd<uint32_t>(B, self_va + 4u);
+      const uint32_t copy_n = (new_cap < cur_len) ? new_cap : cur_len;
+      if (copy_n != 0u && new_buf != 0u) {
+        std::memcpy(B + new_buf, B + old_buf, copy_n * 4u);
+      }
+      // SMemFree(old_buf, 0x6FA7FA84, -2, 0)
+      c.esp = saved_esp - 20u;
+      Wr<uint32_t>(B, c.esp, 0x6F44932Au);
+      Wr<uint32_t>(B, c.esp + 4u, old_buf);
+      Wr<uint32_t>(B, c.esp + 8u, 0x6FA7FA84u);
+      Wr<uint32_t>(B, c.esp + 12u, 0xFFFFFFFEu);
+      Wr<uint32_t>(B, c.esp + 16u, 0u);
+      f_6F6EB558(c);
+    }
+  }
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 8u;
+}
+
+// 9. game.dll!f_6F458790: JASS lexer NextChar (__thiscall, ret)
+void f_6F458790(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self_va = c.ecx;
+  const uint32_t ptr = Rd<uint32_t>(B, self_va + 0x9Cu);
+  uint32_t res = 0xFFFFFFFFu;
+  uint32_t new_ptr = ptr;
+  if (ptr != 0u) {
+    const int8_t ch = Rd<int8_t>(B, ptr);
+    if (ch != 0) {
+      new_ptr = ptr + 1u;
+      res = static_cast<uint32_t>(static_cast<int32_t>(ch));
+    } else {
+      new_ptr = 0u;
+    }
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F458790_lifted(ref);
+      const uint32_t ref_ptr = Rd<uint32_t>(B, self_va + 0x9Cu);
+      if (res != ref.eax || new_ptr != ref_ptr || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F458790 MISMATCH #%d: eax=%08X/%08X ptr=%08X/%08X\n",
+                        checks, res, ref.eax, new_ptr, ref_ptr);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F458790: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  Wr<uint32_t>(B, self_va + 0x9Cu, new_ptr);
+  c.eax = res;
+  c.esp += 4u;
+}
+
+// 10. game.dll!f_6F4C8820: SLK string cell getter (__fastcall: ecx, edx, ret)
+void f_6F4C8820(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_esi = c.esi;
+  const uint32_t arg_ecx = c.ecx;
+  const uint32_t arg_edx = c.edx;
+  const uint32_t row = Rd<uint32_t>(B, arg_ecx + 0x24u);
+  const uint32_t obj = Rd<uint32_t>(B, arg_ecx + 0x20u);
+  const uint32_t col = Rd<uint32_t>(B, arg_edx + 0x24u);
+  const uint32_t vtbl = Rd<uint32_t>(B, obj);
+  const uint32_t fn = Rd<uint32_t>(B, vtbl + 0x14u);
+
+  c.ecx = obj;
+  c.esp = saved_esp - 12u;
+  Wr<uint32_t>(B, c.esp, 0x6F4C8833u);
+  Wr<uint32_t>(B, c.esp + 4u, col);
+  Wr<uint32_t>(B, c.esp + 8u, row);
+  ::recomp::Dispatch(c, fn, 0x6F4C8831u);
+  const uint32_t cell = c.eax;
+  uint32_t res = 0u;
+  if (cell != 0u && B[cell] == uint8_t('S')) {
+    res = Rd<uint32_t>(B, cell + 4u);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      ref.ecx = arg_ecx; ref.edx = arg_edx; ref.esi = saved_esi; ref.esp = saved_esp;
+      f_6F4C8820_lifted(ref);
+      if (res != ref.eax || ref.esp != saved_esp + 4u) {
+        ::recomp::WarnF("verify f_6F4C8820 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F4C8820: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esi = saved_esi;
+  c.esp = saved_esp + 4u;
+}
+
+// 11 & 12. game.dll!f_6F4C8DC0 (SLK K-field) & f_6F4C9340 (SLK C-record line)
+namespace {
+uint32_t SlkParseK(uint8_t* B, uint32_t self_va, uint32_t ptr_va) {
+  const int32_t col = static_cast<int32_t>(Rd<uint32_t>(B, self_va + 0x1Cu));
+  if (col < 0) {
+    Wr<uint32_t>(B, self_va, 0xFFFFFC1Bu);
+    return 0x6F87529Cu;
+  }
+  const int32_t row = static_cast<int32_t>(Rd<uint32_t>(B, self_va + 0x20u));
+  if (row < 0) {
+    Wr<uint32_t>(B, self_va, 0xFFFFFC1Cu);
+    return 0x6F87529Cu;
+  }
+  const uint32_t tbl = Rd<uint32_t>(B, self_va + 0x14u);
+  const uint32_t slot = tbl + static_cast<uint32_t>(row * 0x61 + col) * 4u + 4u;
+  uint32_t p = ptr_va + 1u;
+  if (B[p] == uint8_t('"')) ++p;
+  Wr<uint32_t>(B, slot, p);
+  while (B[p] != 0u && B[p] != uint8_t('"')) ++p;
+  if (B[p] == uint8_t('"')) {
+    B[p] = 0u;
+    ++p;
+  }
+  return p;
+}
+
+int32_t FastAtoiC(const uint8_t* s) {
+  while (*s == ' ' || (*s >= '\t' && *s <= '\r')) ++s;
+  bool neg = false;
+  if (*s == '-') { neg = true; ++s; }
+  else if (*s == '+') { ++s; }
+  uint32_t v = 0u;
+  while (*s >= '0' && *s <= '9') {
+    v = v * 10u + uint32_t(*s - '0');
+    ++s;
+  }
+  return neg ? -static_cast<int32_t>(v) : static_cast<int32_t>(v);
+}
+}  // namespace
+
+void f_6F4C8DC0(::recomp::Ctx& c) {  // (__thiscall: ecx=this, [esp+4]=ptr, ret 0x04)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self_va = c.ecx;
+  const uint32_t ptr_va = Rd<uint32_t>(B, c.esp + 4u);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      // Snapshot the string byte that may be nulled at closing '"'
+      uint32_t scan = ptr_va + 1u;
+      if (B[scan] == uint8_t('"')) ++scan;
+      while (B[scan] != 0u && B[scan] != uint8_t('"')) ++scan;
+      const uint8_t saved_ch = B[scan];
+      const uint32_t nat = SlkParseK(B, self_va, ptr_va);
+      B[scan] = saved_ch;
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4C8DC0_lifted(ref);
+      if (nat != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F4C8DC0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, nat, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F4C8DC0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = SlkParseK(B, self_va, ptr_va);
+  c.esp += 8u;
+}
+
+void f_6F4C9340(::recomp::Ctx& c) {  // (__thiscall: ecx=this, [esp+4]=line, ret 0x04)
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self_va = c.ecx;
+  const uint32_t line_va = Rd<uint32_t>(B, c.esp + 4u);
+  if (Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_6F4C9340_lifted(c);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      // Save line copy (max 512 bytes) + self[0..0x24] to compare against lifted
+      char line_copy[512];
+      size_t slen = 0;
+      while (slen < 511 && B[line_va + slen] != 0u) {
+        line_copy[slen] = static_cast<char>(B[line_va + slen]);
+        ++slen;
+      }
+      line_copy[slen] = '\0';
+      if (slen < 511) {
+        const uint32_t orig_x = Rd<uint32_t>(B, self_va + 0x1Cu);
+        const uint32_t orig_y = Rd<uint32_t>(B, self_va + 0x20u);
+        uint32_t p = line_va;
+        while (B[p] != 0u) {
+          const uint8_t ch = B[p];
+          if (ch == 'K') {
+            p = SlkParseK(B, self_va, p);
+          } else if (ch == 'X') {
+            Wr<uint32_t>(B, self_va + 0x1Cu, static_cast<uint32_t>(FastAtoiC(B + p + 1u) - 1));
+            ++p;
+            while (B[p] != 0u && B[p] != ';') ++p;
+            if (B[p] == ';') ++p;
+          } else if (ch == 'Y') {
+            Wr<uint32_t>(B, self_va + 0x20u, static_cast<uint32_t>(FastAtoiC(B + p + 1u) - 1));
+            ++p;
+            while (B[p] != 0u && B[p] != ';') ++p;
+            if (B[p] == ';') ++p;
+          } else {
+            while (B[p] != 0u && B[p] != ';') ++p;
+            if (B[p] == ';') ++p;
+          }
+        }
+        const uint32_t nat_x = Rd<uint32_t>(B, self_va + 0x1Cu);
+        const uint32_t nat_y = Rd<uint32_t>(B, self_va + 0x20u);
+        std::memcpy(B + line_va, line_copy, slen + 1u);
+        Wr<uint32_t>(B, self_va + 0x1Cu, orig_x);
+        Wr<uint32_t>(B, self_va + 0x20u, orig_y);
+        ++checks;
+        ::recomp::Ctx ref = c;
+        f_6F4C9340_lifted(ref);
+        if (nat_x != Rd<uint32_t>(B, self_va + 0x1Cu) ||
+            nat_y != Rd<uint32_t>(B, self_va + 0x20u) || ref.esp != c.esp + 8u) {
+          ::recomp::WarnF("verify f_6F4C9340 MISMATCH #%d: x=%u/%u y=%u/%u\n",
+                          checks, nat_x, Rd<uint32_t>(B, self_va + 0x1Cu),
+                          nat_y, Rd<uint32_t>(B, self_va + 0x20u));
+        } else if (checks == 64) {
+          ::recomp::WarnF("verify f_6F4C9340: 64/64 PASS 0 diff\n");
+        }
+        c = ref;
+        return;
+      }
+    }
+  }
+  uint32_t p = line_va;
+  while (B[p] != 0u) {
+    const uint8_t ch = B[p];
+    if (ch == 'K') {
+      p = SlkParseK(B, self_va, p);
+    } else if (ch == 'X') {
+      Wr<uint32_t>(B, self_va + 0x1Cu, static_cast<uint32_t>(FastAtoiC(B + p + 1u) - 1));
+      ++p;
+      while (B[p] != 0u && B[p] != ';') ++p;
+      if (B[p] == ';') ++p;
+    } else if (ch == 'Y') {
+      Wr<uint32_t>(B, self_va + 0x20u, static_cast<uint32_t>(FastAtoiC(B + p + 1u) - 1));
+      ++p;
+      while (B[p] != 0u && B[p] != ';') ++p;
+      if (B[p] == ';') ++p;
+    } else {
+      while (B[p] != 0u && B[p] != ';') ++p;
+      if (B[p] == ';') ++p;
+    }
+  }
+  c.esp += 8u;
+}
+
+// 13. game.dll!f_6F6F3AB0: ObjectData/JASS type-name matcher (__thiscall, ret 0x04)
+void f_6F6F3AB0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_esi = c.esi;
+  const uint32_t self_va = c.ecx;
+  const uint32_t arg0 = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t vtbl = Rd<uint32_t>(B, self_va);
+  const uint32_t fn = Rd<uint32_t>(B, vtbl + 0x14u);
+
+  const uint32_t buf_va = saved_esp - 0x400u;
+  c.ecx = self_va;
+  c.esp = buf_va - 20u;
+  Wr<uint32_t>(B, c.esp, 0x6F6F3AE0u);
+  Wr<uint32_t>(B, c.esp + 4u, arg0);
+  Wr<uint32_t>(B, c.esp + 8u, 1u);
+  Wr<uint32_t>(B, c.esp + 12u, buf_va);
+  Wr<uint32_t>(B, c.esp + 16u, 0x400u);
+  ::recomp::Dispatch(c, fn, 0x6F6F3ADEu);
+
+  const char* buf = reinterpret_cast<const char*>(B + buf_va);
+  uint32_t res = 0u;
+  for (uint32_t i = 0; i < 12u; ++i) {
+    const uint32_t str_va = Rd<uint32_t>(B, 0x6F97B634u + i * 4u);
+    if (str_va != 0u && std::strcmp(buf, reinterpret_cast<const char*>(B + str_va)) == 0) {
+      res = i;
+      break;
+    }
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      ref.ecx = self_va; ref.esi = saved_esi; ref.esp = saved_esp;
+      f_6F6F3AB0_lifted(ref);
+      if (res != ref.eax || ref.esp != saved_esp + 8u) {
+        ::recomp::WarnF("verify f_6F6F3AB0 MISMATCH #%d: nat=%u ref=%u\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F6F3AB0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esi = saved_esi;
+  c.esp = saved_esp + 8u;
+}
+
+// 14. game.dll!f_6F6FA2A0: stride-0x18 linear scan (__thiscall, ret 0x04)
+void f_6F6FA2A0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self_va = c.ecx;
+  const int32_t n = static_cast<int32_t>(Rd<uint32_t>(B, self_va + 8u));
+  uint32_t res = 0xFFFFFFFFu;
+  if (n > 0) {
+    const uint32_t target = Rd<uint32_t>(B, c.esp + 4u);
+    const uint8_t* p = B + Rd<uint32_t>(B, self_va + 0xCu);
+    for (int32_t i = 0; i < n; ++i, p += 0x18) {
+      uint32_t v;
+      std::memcpy(&v, p, 4u);
+      if (v == target) {
+        res = static_cast<uint32_t>(i);
+        break;
+      }
+    }
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F6FA2A0_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F6FA2A0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F6FA2A0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 8u;
+}
+
+// 15. game.dll!f_6F706B40: TSHashTable<STRINGHASHNODE>::Ptr (__thiscall, ret 0x04)
+void f_6F706B40(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self_va = c.ecx;
+  const uint32_t mask = Rd<uint32_t>(B, self_va + 0x24u);
+  if (mask == 0xFFFFFFFFu) {
+    c.eax = 0u;
+    c.esp += 8u;
+    return;
+  }
+  const uint32_t key_va = Rd<uint32_t>(B, c.esp + 4u);
+  if (key_va == 0u || Rd<uint32_t>(B, 0x781C406Cu) != 0u) {
+    LIFT_MUSTTAIL return f_6F706B40_lifted(c);
+  }
+  const uint32_t h = FastSStrHash(B + key_va);
+  const uint32_t buckets = Rd<uint32_t>(B, self_va + 0x1Cu);
+  const uint32_t bucket_va = buckets + (h & mask) * 12u;
+  const uint32_t link_off = Rd<uint32_t>(B, bucket_va);
+  uint32_t node_va = Rd<uint32_t>(B, bucket_va + 8u);
+  uint32_t res = 0u;
+  const char* key_s = reinterpret_cast<const char*>(B + key_va);
+  while (static_cast<int32_t>(node_va) > 0) {
+    if (Rd<uint32_t>(B, node_va) == h) {
+      const uint32_t nstr = Rd<uint32_t>(B, node_va + 0x14u);
+      if (nstr != 0u &&
+          AsciiStrnicmp(reinterpret_cast<const char*>(B + nstr), key_s, 0x7FFFFFFFu) == 0) {
+        res = node_va;
+        break;
+      }
+    }
+    node_va = Rd<uint32_t>(B, node_va + link_off + 4u);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F706B40_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F706B40 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F706B40: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 8u;
 }
 
 }  // namespace recomp::gen

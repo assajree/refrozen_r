@@ -67,3 +67,14 @@ replace 6F4C8520  # 4-byte key hash leaf (always-on, 100% bit-exact integer)
 replace 6F759D60  # 2D fog-of-war tile visibility sync loop (always-on, 100% bit-exact integer)
 replace 6F47DA10  # 2D spatial grid cell visitor loop (always-on, 100% bit-exact integer)
 replace 6F74CAB0  # terrain fog/cell byte lookup (REFROZEN_FAST_FP=1, *_lifted fallback)
+# Phase 17C: Bit-exact game.dll map-loading hotspots (src/replaced.cpp; always-on Online-safe).
+replace 6F00B3A0  # SHA1_Transform (pure-integer big-endian SHA-1)
+replace 6F00B890  # SHA1_Update (pure-integer SHA-1 streaming update)
+replace 6F4492B0  # TSGrowableArray<uint32_t>::Reserve (memcpy copy loop)
+replace 6F458790  # JASS lexer NextChar (12.1M calls leaf)
+replace 6F4C8820  # SLK string cell getter
+replace 6F4C8DC0  # SLK K-field parser
+replace 6F4C9340  # SLK C-record line parser (inlines atoi + f_6F4C8DC0)
+replace 6F6F3AB0  # ObjectData/JASS type-name matcher (eliminates 16.6M SStrCmp DispatchFallback)
+replace 6F6FA2A0  # stride-0x18 linear search (95M loop iters)
+replace 6F706B40  # TSHashTable<STRINGHASHNODE>::Ptr (inlines SStrHash + SStrCmpI)

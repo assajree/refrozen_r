@@ -6,3 +6,9 @@ replace 15033CE0  # SStrCopy
 replace 150348A0  # SStrHash
 # Phase 16: Bit-exact Storm CRC32 leaf hotspot (src/replaced.cpp; always-on Online-safe).
 replace 15001000  # Storm CRC32
+# Phase 17C: Bit-exact Storm loading hotspots (src/replaced.cpp; always-on Online-safe).
+replace 150175E0  # MPQ HashString (eliminates 31.6M toupper DispatchFallback calls)
+replace 15033C60  # SStrCmp (eliminates 16.6M strncmp DispatchFallback calls)
+replace 150340F0  # SStrVPrintf (direct FastVsnprintf32)
+replace 15034150  # SStrPrintf (direct FastVsnprintf32, eliminates 5.17M DispatchFallback)
+replace 15034440  # SStrHashHT (9.7M calls pure-integer hash)

@@ -1,0 +1,125 @@
+From f6ba6bd682814439c3bfe58940d15b050b303a91 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:47:12 +0700
+Subject: [PATCH] perf(r36h): loading-bar VSync throttle and coalesced
+ GuestMemory::Decommit
+
+---
+ src/runtime/gfx/gles_device.cpp | 27 +++++++++++++++++++++++++++
+ src/runtime/guest_memory.cpp    | 29 ++++++++++++++++++++++++-----
+ 2 files changed, 51 insertions(+), 5 deletions(-)
+
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 304e9c0..057dee5 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2025,6 +2025,8 @@ class GlesDevice final : public Device {
+     bake_3d_lit_ = env_bake_lit && env_bake_lit[0] == '1';
+     const char* env_no_mtex = std::getenv("REFROZEN_NO_MTEX_BATCH");
+     no_mtex_batch_ = env_no_mtex && env_no_mtex[0] == '1';
++    const char* env_no_lt = std::getenv("REFROZEN_NO_LOAD_THROTTLE");
++    no_load_throttle_ = env_no_lt && env_no_lt[0] == '1';
+     const char* env_dump = std::getenv("REFROZEN_GLES_DUMP_FRAME");
+     dump_frame_ = env_dump ? uint64_t(std::strtoull(env_dump, nullptr, 10)) : 0;
+     const char* env_sync = std::getenv("REFROZEN_GLES_SYNC");
+@@ -3945,11 +3947,25 @@ class GlesDevice final : public Device {
+     sl.acc_wait_ms = mt_last_wait_ms_;
+     sl.has_present = true;
+ 
++    bool throttle_swap = false;
++    if (!no_load_throttle_ && draws_in_frame_ > 0 && draws_in_frame_ <= 24 &&
++        draws_f1_lit_ == 0 && draws_uber_ == 0) {
++      const uint64_t now_mt_ns = SDL_GetTicksNS();
++      if (last_load_swap_ns_ != 0 && (now_mt_ns - last_load_swap_ns_) < 120000000ull) {
++        throttle_swap = true;
++      } else {
++        last_load_swap_ns_ = now_mt_ns;
++      }
++    } else {
++      last_load_swap_ns_ = 0;
++    }
++
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kPresent;
+     op.win_w = cur_ww;
+     op.win_h = cur_wh;
+     op.u32_a = (hybrid_3d_bb_ && mt_hybrid_on_fbo0_) ? 1u : 0u;
++    op.u32_b = throttle_swap ? 1u : 0u;
+     sl.ops.push_back(op);
+ 
+     draws_in_frame_ = 0;
+@@ -4618,6 +4634,15 @@ class GlesDevice final : public Device {
+         }
+         case AsyncOpKind::kPresent: {
+           if (prof) rt_acc_draw_ms_ += (SDL_GetTicksNS() - t_slot0) / 1e6;
++          if (op.u32_b != 0u) {
++            if (hybrid_3d_bb_) {
++              rt_hybrid_on_fbo0_ = false;
++              BindTargetGl(rt_cur_color_, rt_cur_level_, rt_cur_depth_);
++            }
++            rt_batches_in_frame_ = 0;
++            rt_acc_draw_ms_ = rt_acc_vb_ms_ = rt_acc_ubo_ms_ = rt_acc_gl_ms_ = rt_acc_swap_ms_ = 0.0;
++            break;
++          }
+           front_dirty_ = true;
+           osd_last_draws_ = sl.draws_in_frame;
+           osd_last_batches_ = rt_batches_in_frame_;
+@@ -6983,6 +7008,8 @@ class GlesDevice final : public Device {
+   GLenum c_df_ = GL_LEQUAL;
+   float c_po_slope_ = 0.0f, c_po_const_ = 0.0f;
+   uint64_t last_present_ns_ = 0;
++  uint64_t last_load_swap_ns_ = 0;
++  bool no_load_throttle_ = false;
+   uint64_t osd_t0_ns_ = 0;
+   uint32_t osd_frames_ = 0;
+   uint32_t osd_last_draws_ = 0;
+diff --git a/src/runtime/guest_memory.cpp b/src/runtime/guest_memory.cpp
+index f0f9e1c..116c086 100644
+--- a/src/runtime/guest_memory.cpp
++++ b/src/runtime/guest_memory.cpp
+@@ -87,18 +87,37 @@ bool GuestMemory::Protect(gaddr va, uint32_t size, Prot prot) {
+ void GuestMemory::Decommit(gaddr va, uint32_t size, bool zero) {
+   if (!size) return;
+   uint64_t first = va / kPageSize, last = (uint64_t(va) + size - 1) / kPageSize;
++  const bool need_subpage_zero = zero && (host_page_ > kPageSize);
+   for (uint64_t g = first; g <= last; g++) {
+-    if (zero && (pages_[g] & kCommitted))
++    if (need_subpage_zero && (pages_[g] & kCommitted))
+       std::memset(base_ + g * kPageSize, 0, kPageSize);  // reads back as zero
+     pages_[g] = 0;
+   }
+-  // Return host pages no committed guest page still uses. Remapping (not
+-  // madvise) is used because MADV_DONTNEED does not zero on macOS.
++  // Return host pages no committed guest page still uses. Coalesce contiguous
++  // unused host pages into a single mmap() call (instead of one per 4 KB page)
++  // to avoid thousands of syscalls + TLB shootdowns during large frees.
++  // Remapping (not madvise) is used because MADV_DONTNEED does not zero on macOS.
+   uint64_t s, e;
+   HostRange(va, size, &s, &e);
++  if (host_page_ == kPageSize) {
++    mmap(base_ + s, e - s, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0);
++    return;
++  }
++  uint64_t run_start = 0;
++  bool in_run = false;
+   for (uint64_t h = s; h < e; h += host_page_) {
+-    if (HostPageInUse(h)) continue;
+-    mmap(base_ + h, host_page_, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0);
++    if (!HostPageInUse(h)) {
++      if (!in_run) {
++        run_start = h;
++        in_run = true;
++      }
++    } else if (in_run) {
++      mmap(base_ + run_start, h - run_start, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0);
++      in_run = false;
++    }
++  }
++  if (in_run) {
++    mmap(base_ + run_start, e - run_start, PROT_NONE, kReserveFlags | MAP_FIXED, -1, 0);
+   }
+ }
+ 
+-- 
+2.43.0
+
