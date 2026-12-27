@@ -32,3 +32,5 @@ replace 781500C0  # strrchr
 replace 78178768  # _vsnprintf
 replace 78180440  # strcpy
 replace 78180680  # strncpy
+# Phase 19A: Bit-exact C runtime string search (src/replaced.cpp; always-on Online-safe).
+replace 78144ED0  # strstr

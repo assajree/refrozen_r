@@ -15,3 +15,6 @@ replace 15034440  # SStrHashHT (9.7M calls pure-integer hash)
 # Phase 18A: Bit-exact Storm zlib inflate loading hotspots (src/replaced.cpp; always-on Online-safe).
 replace 1503F4F0  # zlib inflate_flush (memcpy instead of rep movsd)
 replace 1503F630  # zlib inflate_fast (native bit-exact decoder)
+# Phase 19A: Bit-exact Storm loading hotspots (src/replaced.cpp; always-on Online-safe).
+replace 1503EEB0  # zlib 1.1.x huft_build (pure-integer bit-exact)
+replace 1500D240  # MPQ Wave ADPCM 16-bit decompressor (pure-integer bit-exact)
