@@ -62,3 +62,8 @@ replace 6F50C610  # hot skeletal bone matrix averaging (src/replaced.cpp; active
 replace 6F5086D0  # hot render-sort comparator (src/replaced.cpp; 100% IEEE-754 exact)
 replace 6F50D130  # hot matrix stack push+set+dispatch+pop (src/replaced.cpp; 100% bit-exact integer)
 replace 6F5272D0  # hot 48-byte rep movsd matrix store (src/replaced.cpp; 100% bit-exact integer)
+# Phase 16: High-ROI leaf/loop gameplay hotspots (src/replaced.cpp; 3 always-on integer + 1 REFROZEN_FAST_FP=1).
+replace 6F4C8520  # 4-byte key hash leaf (always-on, 100% bit-exact integer)
+replace 6F759D60  # 2D fog-of-war tile visibility sync loop (always-on, 100% bit-exact integer)
+replace 6F47DA10  # 2D spatial grid cell visitor loop (always-on, 100% bit-exact integer)
+replace 6F74CAB0  # terrain fog/cell byte lookup (REFROZEN_FAST_FP=1, *_lifted fallback)

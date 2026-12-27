@@ -51,6 +51,7 @@ fi
 FPS_OSD="0"
 CURSOR_SPEED="320"
 CURSOR_DEADZONE="0.18"
+RENDER_SCALE="1.0"
 REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
 if [ -r "$REFROZEN_CFG" ]; then
     if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
@@ -60,6 +61,8 @@ if [ -r "$REFROZEN_CFG" ]; then
     [ -n "$CFG_SPEED" ] && CURSOR_SPEED="$CFG_SPEED"
     CFG_DZ=$(sed -nE 's/^\s*cursor_deadzone\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_DZ" ] && CURSOR_DEADZONE="$CFG_DZ"
+    CFG_SCALE=$(sed -nE 's/^\s*render_scale\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_SCALE" ] && RENDER_SCALE="$CFG_SCALE"
 fi
 
 export LD_LIBRARY_PATH="$PORT_DIR:/usr/lib/aarch64-linux-gnu"
@@ -69,6 +72,7 @@ export SDL_AUDIODRIVER="alsa"
 export REFROZEN_GFX="gles"
 export REFROZEN_GLES_TEX16="1"
 export REFROZEN_FAST_FP="1"
+export REFROZEN_RENDER_SCALE="${REFROZEN_RENDER_SCALE:-$RENDER_SCALE}"
 export REFROZEN_FPS_OSD="${REFROZEN_FPS_OSD:-$FPS_OSD}"
 export REFROZEN_RES_W="640"
 export REFROZEN_RES_H="480"

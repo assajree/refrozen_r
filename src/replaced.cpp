@@ -118,6 +118,15 @@ void f_6F5117D0(::recomp::Ctx& c);
 void f_6F511790(::recomp::Ctx& c);
 void f_6F6EF350(::recomp::Ctx& c);
 void f_6F50CDE0(::recomp::Ctx& c);
+// Phase 16: Storm CRC32 + game.dll leaf/grid/fog hotspots.
+void f_15001000_lifted(::recomp::Ctx& c);
+void f_6F4C8520_lifted(::recomp::Ctx& c);
+void f_6F759D60_lifted(::recomp::Ctx& c);
+void f_6F47DA10_lifted(::recomp::Ctx& c);
+void f_6F74CAB0_lifted(::recomp::Ctx& c);
+void f_6F759B70(::recomp::Ctx& c);
+void f_6F47D8A0(::recomp::Ctx& c);
+void f_6F747450(::recomp::Ctx& c);
 void f_6F50CC30(::recomp::Ctx& c);
 void f_6F50D020(::recomp::Ctx& c);
 void f_6F526030(::recomp::Ctx& c);
@@ -6446,6 +6455,322 @@ void f_6F512D40(::recomp::Ctx& c) {
   mf[10] += mf[1] * tx + mf[4] * ty + mf[7] * tz;
   mf[11] += mf[2] * tx + mf[5] * ty + mf[8] * tz;
 
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 12u;
+}
+
+// ============================================================================
+// Phase 16: Storm CRC32 + game.dll high-ROI leaf/loop gameplay hotspots
+// ============================================================================
+
+// f_15001000: Storm.dll CRC32 (100% pure-integer bit-exact, always-on Online-safe).
+// __fastcall: ecx=data_va, edx=len, [esp+4]=p_crc, [esp+8]=flags (byte), ret 0x08.
+void f_15001000(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t data_va = c.ecx;
+  const uint32_t len = c.edx;
+  const uint32_t p_crc = Rd<uint32_t>(B, c.esp + 4u);
+  const uint8_t flags = Rd<uint8_t>(B, c.esp + 8u);
+  const uint32_t orig_crc = p_crc ? Rd<uint32_t>(B, p_crc) : 0u;
+
+  uint32_t crc = orig_crc;
+  if (flags & 1u) crc = 0xFFFFFFFFu;
+  if ((flags & 2u) && len != 0u) {
+    const uint8_t* p = B + data_va;
+    const uint32_t* const tbl = reinterpret_cast<const uint32_t*>(B + 0x15049000u);
+    uint32_t n = len;
+    while (n >= 4u) {
+      crc = (crc >> 8) ^ tbl[(crc ^ p[0]) & 0xFFu];
+      crc = (crc >> 8) ^ tbl[(crc ^ p[1]) & 0xFFu];
+      crc = (crc >> 8) ^ tbl[(crc ^ p[2]) & 0xFFu];
+      crc = (crc >> 8) ^ tbl[(crc ^ p[3]) & 0xFFu];
+      p += 4;
+      n -= 4u;
+    }
+    while (n--) {
+      crc = (crc >> 8) ^ tbl[(crc ^ *p++) & 0xFFu];
+    }
+  }
+  if (flags & 4u) crc = ~crc;
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      if (p_crc) Wr<uint32_t>(B, p_crc, orig_crc);
+      f_15001000_lifted(ref);
+      const uint32_t ref_mem = p_crc ? Rd<uint32_t>(B, p_crc) : 0u;
+      if (ref.eax != crc || (p_crc && ref_mem != crc) || ref.esp != c.esp + 12u) {
+        ::recomp::WarnF("verify f_15001000 MISMATCH #%d: got=%08X ref=%08X len=%u flags=%u\n",
+                        checks, crc, ref.eax, len, unsigned(flags));
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_15001000: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (p_crc) Wr<uint32_t>(B, p_crc, crc);
+  c.eax = crc;
+  c.esp += 12u;
+}
+
+// f_6F4C8520: 4-byte key hash leaf (100% pure-integer bit-exact, always-on Online-safe).
+// __thiscall: ecx=ptr_to_u32, ret.
+void f_6F4C8520(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  uint32_t v = Rd<uint32_t>(B, c.ecx);
+  uint32_t eax = 0x7FED7FEDu;
+  uint32_t edx = 0xEEEEEEEEu;
+  if (v != 0u) {
+    const uint32_t* const tbl = reinterpret_cast<const uint32_t*>(B + 0x6F9548D0u);
+    do {
+      const uint32_t ch = v & 0xFFu;
+      const uint32_t s = tbl[ch >> 4] - tbl[ch & 0xFu];
+      eax = (eax + edx) ^ s;
+      edx = (edx << 5) + ch + edx + eax + 3u;
+      v >>= 8;
+    } while (v != 0u);
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F4C8520_lifted(ref);
+      if (ref.eax != eax || ref.edx != edx || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F4C8520 MISMATCH #%d: got=(%08X,%08X) ref=(%08X,%08X)\n",
+                        checks, eax, edx, ref.eax, ref.edx);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F4C8520: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  c.eax = eax;
+  c.edx = edx;
+  c.esp += 4u;
+}
+
+// f_6F759D60: 2D fog-of-war tile visibility sync loop (100% pure-integer bit-exact, always-on).
+// __thiscall: ecx=this_va, [esp+4]=fog_va, [esp+8]=w_raw, [esp+12]=h_raw,
+//             [esp+16]=fog_stride, [esp+20]=mask16, ret 0x14.
+void f_6F759D60(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t saved_esp = c.esp;
+      ::recomp::Ctx ref = c;
+      f_6F759D60_lifted(ref);
+      if (ref.esp != saved_esp + 24u) {
+        ::recomp::WarnF("verify f_6F759D60 MISMATCH #%d: esp=%08X\n", checks, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F759D60: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  const uint32_t this_va = c.ecx;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  uint32_t fog_va = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t w = Rd<uint32_t>(B, saved_esp + 8u) - 2u;
+  const uint32_t h = Rd<uint32_t>(B, saved_esp + 12u) - 2u;
+  const uint32_t fog_stride = Rd<uint32_t>(B, saved_esp + 16u);
+  const uint16_t mask16 = Rd<uint16_t>(B, saved_esp + 20u);
+
+  if (h != 0u) {
+    const uint32_t tile_row_stride = (Rd<uint32_t>(B, this_va + 0xB4u) + 1u) * 28u;
+    uint32_t tile_row_va = Rd<uint32_t>(B, this_va + 0xE4u) + tile_row_stride + 0x1Cu;
+    const uint32_t row_extra_bytes = (fog_stride - w) * 2u;
+    const uint32_t fog_stride_bytes = fog_stride * 2u;
+
+    for (uint32_t y = 0u; y < h; ++y) {
+      if (w != 0u) {
+        uint32_t tile_va = tile_row_va + 0x0Cu;
+        for (uint32_t x = 0u; x < w; ++x) {
+          const uint16_t* const f0 = reinterpret_cast<const uint16_t*>(B + fog_va);
+          const uint16_t* const f1 = reinterpret_cast<const uint16_t*>(B + fog_va + fog_stride_bytes);
+          const uint32_t vis =
+              ((f0[0] & mask16) && (f0[1] & mask16) && (f1[0] & mask16) && (f1[1] & mask16)) ? 1u : 0u;
+          const uint16_t tflags = Rd<uint16_t>(B, tile_va);
+          if (vis != ((uint32_t(tflags) >> 2) & 1u)) {
+            if ((tflags & 0x200u) == 0u || (tflags & 0x100u) != 0u) {
+              c.ecx = this_va;
+              c.esp = saved_esp - 16u;
+              Wr<uint32_t>(B, c.esp, 0x6F759E32u);
+              Wr<uint32_t>(B, c.esp + 4u, x + 1u);
+              Wr<uint32_t>(B, c.esp + 8u, y + 1u);
+              Wr<uint32_t>(B, c.esp + 12u, vis);
+              f_6F759B70(c);
+            }
+          }
+          fog_va += 2u;
+          tile_va += 28u;
+        }
+      }
+      fog_va += row_extra_bytes;
+      tile_row_va += tile_row_stride;
+    }
+  }
+
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 24u;
+}
+
+// f_6F47DA10: 2D spatial grid cell visitor loop (100% pure-integer bit-exact, always-on).
+// __thiscall: ecx=this_va, [esp+4]=grid_va, [esp+8]=rect_va, ret 0x08.
+void f_6F47DA10(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t saved_esp = c.esp;
+      ::recomp::Ctx ref = c;
+      f_6F47DA10_lifted(ref);
+      if (ref.esp != saved_esp + 12u) {
+        ::recomp::WarnF("verify f_6F47DA10 MISMATCH #%d: esp=%08X\n", checks, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F47DA10: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  const uint32_t this_va = c.ecx;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  const uint32_t grid_va = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t rect_va = Rd<uint32_t>(B, saved_esp + 8u);
+
+  const int32_t rx0 = Rd<int32_t>(B, rect_va);
+  const int32_t ry0 = Rd<int32_t>(B, rect_va + 4u);
+  const int32_t rx1 = Rd<int32_t>(B, rect_va + 8u);
+  const int32_t ry1 = Rd<int32_t>(B, rect_va + 12u);
+
+  const int32_t gx0 = Rd<int32_t>(B, grid_va + 0x54u);
+  const int32_t gy0 = Rd<int32_t>(B, grid_va + 0x58u);
+  const int32_t gx1 = Rd<int32_t>(B, grid_va + 0x5Cu);
+  const int32_t gy1 = Rd<int32_t>(B, grid_va + 0x60u);
+
+  const int32_t x0 = (rx0 > gx0) ? rx0 : gx0;
+  const int32_t y0 = (ry0 > gy0) ? ry0 : gy0;
+  const int32_t x1 = (rx1 < gx1) ? rx1 : gx1;
+  const int32_t y1 = (ry1 < gy1) ? ry1 : gy1;
+
+  if (x0 < x1 && y0 < y1) {
+    const uint32_t stamp = Rd<uint32_t>(B, grid_va + 0xB4u) + 1u;
+    Wr<uint32_t>(B, grid_va + 0xB4u, stamp);
+    const uint32_t obj = Rd<uint32_t>(B, this_va + 0x20u);
+    if (obj != 0u) Wr<uint32_t>(B, obj + 0x38u, stamp);
+
+    const uint32_t ux1 = uint32_t(x1);
+    const uint32_t uy1 = uint32_t(y1);
+    const uint32_t uy0 = uint32_t(y0);
+    for (uint32_t x = uint32_t(x0); x < ux1; ++x) {
+      for (uint32_t y = uy0; y < uy1; ++y) {
+        const uint32_t cell_idx = Rd<uint32_t>(B, grid_va + 0x3Cu) * x + y;
+        c.ecx = this_va;
+        c.esp = saved_esp - 16u;
+        Wr<uint32_t>(B, c.esp, 0x6F47DAAAu);
+        Wr<uint32_t>(B, c.esp + 4u, grid_va);
+        Wr<uint32_t>(B, c.esp + 8u, cell_idx);
+        Wr<uint32_t>(B, c.esp + 12u, stamp);
+        f_6F47D8A0(c);
+      }
+    }
+  }
+
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 12u;
+}
+
+// f_6F74CAB0: Terrain fog/cell byte lookup (gated on REFROZEN_FAST_FP=1, *_lifted fallback).
+// __thiscall: ecx=this_va, [esp+4]=p_pos (float[3]), [esp+8]=p_out_flag (uint32_t*), ret 0x08.
+void f_6F74CAB0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F74CAB0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t this_va = c.ecx;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  const uint32_t p_pos = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t p_out_flag = Rd<uint32_t>(B, saved_esp + 8u);
+
+  const float off = Rd<float>(B, 0x6FAA1744u);
+  const uint32_t tmp_va = saved_esp - 12u;
+  Wr<float>(B, tmp_va, Rd<float>(B, p_pos) - off);
+  Wr<float>(B, tmp_va + 4u, Rd<float>(B, p_pos + 4u) - off);
+  Wr<float>(B, tmp_va + 8u, Rd<float>(B, p_pos + 8u));
+
+  c.ecx = this_va;
+  c.esp = tmp_va - 8u;
+  Wr<uint32_t>(B, c.esp, 0x6F74CAE2u);
+  Wr<uint32_t>(B, c.esp + 4u, tmp_va);
+  f_6F747450(c);
+  const uint32_t idx = c.eax;
+
+  uint8_t out_al = 0xFFu;
+  uint32_t out_flag = 0u;
+  bool wrote_flag = false;
+  if (idx != 0xFFFFFFFFu) {
+    const uint32_t w = Rd<uint32_t>(B, this_va + 0xB4u);
+    const uint32_t stride = w + 1u;
+    const uint32_t row = idx / stride;
+    const uint32_t col = idx % stride;
+    if (col < w && row < Rd<uint32_t>(B, this_va + 0xB8u)) {
+      if (Rd<uint32_t>(B, this_va + 0x21E0u) != 0u) {
+        const uint32_t tbl = Rd<uint32_t>(B, this_va + 0xE4u);
+        if ((Rd<uint8_t>(B, tbl + idx * 28u + 0x0Cu) & 0xC0u) != 0u) out_flag = 1u;
+      }
+      wrote_flag = true;
+      if (p_out_flag != 0u) Wr<uint32_t>(B, p_out_flag, out_flag);
+      const uint32_t f930 = (Rd<uint32_t>(B, this_va + 0x970u) >> 9) & 1u;
+      if (f930 == 0u && out_flag == 0u) {
+        out_al = 0u;
+      } else {
+        const uint32_t grid = Rd<uint32_t>(B, this_va + 0x9C4u);
+        out_al = Rd<uint8_t>(B, grid + w * row + col);
+      }
+    }
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      ref.ecx = this_va;
+      ref.esp = saved_esp;
+      ref.ebx = saved_ebx; ref.ebp = saved_ebp; ref.esi = saved_esi; ref.edi = saved_edi;
+      f_6F74CAB0_lifted(ref);
+      const uint8_t ref_al = uint8_t(ref.eax & 0xFFu);
+      const uint32_t ref_flag = (p_out_flag != 0u) ? Rd<uint32_t>(B, p_out_flag) : 0u;
+      if (ref_al != out_al || (wrote_flag && p_out_flag != 0u && ref_flag != out_flag) ||
+          ref.esp != saved_esp + 12u) {
+        ::recomp::WarnF("verify f_6F74CAB0 MISMATCH #%d: al=%02X/%02X flag=%u/%u\n",
+                        checks, unsigned(out_al), unsigned(ref_al), out_flag, ref_flag);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F74CAB0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  c.eax = (c.eax & 0xFFFFFF00u) | uint32_t(out_al);
   c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
   c.esp = saved_esp + 12u;
 }

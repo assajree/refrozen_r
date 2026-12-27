@@ -1,0 +1,621 @@
+From dff7306408b3f2b72d444cfef3f3e44a1bae01a5 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 12:43:34 +0700
+Subject: [PATCH] perf(r36h): static runtime ThinLTO, inline thunk dispatch,
+ FastThunk, hybrid 3D-only scale
+
+---
+ CMakeLists.txt                  |  33 ++++--
+ src/runtime/gfx/gles_device.cpp | 180 +++++++++++++++++++++++++++-----
+ src/runtime/hle/hle.cpp         |  56 +++++++---
+ src/runtime/hle/kernel32.cpp    |   4 +
+ src/runtime/lifted.h            |   8 ++
+ 5 files changed, 229 insertions(+), 52 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7ad54c5..1adf07e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -52,9 +52,17 @@ if(NOT APPLE)
+   string(APPEND CMAKE_SHARED_LINKER_FLAGS " -Wl,--no-undefined")
+ endif()
+ 
++# Static runtime on R36H GLES-only builds eliminates PLT/GOT overhead and enables
++# cross-TU ThinLTO across lifted code, replaced.cpp, runtime, OpenGL, GLES, and x87.
++if(RECOMP_GFX_GLES_ONLY)
++  set(_rt_lib_type STATIC)
++else()
++  set(_rt_lib_type SHARED)
++endif()
++
+ # Guest address space + PE mapping, and logging (runtime/log.h). Shared by
+ # the runtime, the x87 model and the lifter.
+-add_library(recomp_image SHARED
++add_library(recomp_image ${_rt_lib_type}
+   src/runtime/guest_memory.cpp
+   src/runtime/pe_image.cpp
+   src/runtime/log.cpp)
+@@ -67,7 +75,7 @@ option(REFROZEN_PGO_GENERATE "Build R36H targets with LLVM IR PGO instrumentatio
+ set(REFROZEN_PGO_PROFILE "" CACHE FILEPATH "Path to merged LLVM .profdata for PGO-use builds")
+ option(RECOMP_GFX_GLES_ONLY "Build only OpenGL ES 3.2 gfx backend (no Vulkan/glslang)" OFF)
+ include(cmake/softfloat.cmake)  # defines target `softfloat`
+-add_library(recomp_x87 SHARED src/runtime/x87.cpp src/runtime/sse.cpp)
++add_library(recomp_x87 ${_rt_lib_type} src/runtime/x87.cpp src/runtime/sse.cpp)
+ target_include_directories(recomp_x87 PUBLIC src)
+ target_compile_features(recomp_x87 PUBLIC cxx_std_20)
+ target_link_libraries(recomp_x87 PRIVATE softfloat recomp_image)
+@@ -98,7 +106,7 @@ endif()
+ 
+ # Runtime core and the Win32 HLE. HLE handlers register themselves from
+ # static initialisers, which run when their library is loaded.
+-add_library(recomp_runtime SHARED
++add_library(recomp_runtime ${_rt_lib_type}
+   src/runtime/dispatch.cpp
+   src/runtime/pacing.cpp
+   src/runtime/platform.cpp
+@@ -197,7 +205,7 @@ endif()
+ 
+ # HLSL (D3DX 9's dialect) to GLSL (runtime/hlsl/hlsl.h); no HLE in it,
+ # also used by the recomp_hlslc dev tool.
+-add_library(recomp_hlsl SHARED
++add_library(recomp_hlsl ${_rt_lib_type}
+   src/runtime/hlsl/preprocess.cpp
+   src/runtime/hlsl/parse.cpp
+   src/runtime/hlsl/check.cpp
+@@ -217,14 +225,14 @@ endif()
+ # - d3d9 through dxvk-native (gfx/d3d9_device.cpp): when DXVK_NATIVE_DIR
+ #   is set (Linux), with RECOMP_HAVE_D3D9 defined for the runtime too.
+ if(RECOMP_GFX_GLES_ONLY)
+-  add_library(recomp_gfx SHARED
++  add_library(recomp_gfx ${_rt_lib_type}
+     src/runtime/gfx/format.cpp
+     src/runtime/gfx/device.cpp
+     src/runtime/gfx/gles_device.cpp)
+   target_include_directories(recomp_gfx PUBLIC src)
+   target_compile_features(recomp_gfx PUBLIC cxx_std_20)
+-  target_compile_definitions(recomp_gfx PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY)
+-  target_compile_definitions(recomp_runtime PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY)
++  target_compile_definitions(recomp_gfx PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY RECOMP_STATIC_RUNTIME=1)
++  target_compile_definitions(recomp_runtime PUBLIC RECOMP_HAVE_GLES RECOMP_GFX_GLES_ONLY RECOMP_STATIC_RUNTIME=1)
+   target_link_libraries(recomp_gfx PUBLIC SDL3::SDL3 recomp_hlsl
+     PRIVATE recomp_image GLESv2 EGL)
+   set_source_files_properties(src/runtime/gfx/format.cpp src/runtime/gfx/gles_device.cpp
+@@ -328,7 +336,7 @@ set_source_files_properties(src/runtime/hle/d3dx9.cpp TARGET_DIRECTORY recomp_d3
+   PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+ 
+ # OpenGL 1.x (opengl32, wgl, gdi32 pixel formats) over gfx::Device.
+-add_library(recomp_opengl SHARED
++add_library(recomp_opengl ${_rt_lib_type}
+   src/runtime/gl/context.cpp
+   src/runtime/hle/opengl32.cpp)
+ target_link_libraries(recomp_opengl PUBLIC recomp_runtime recomp_gfx)
+@@ -505,12 +513,17 @@ if(REFROZEN_PGO_GENERATE)
+     endif()
+   endforeach()
+ elseif(REFROZEN_PGO_PROFILE AND EXISTS "${REFROZEN_PGO_PROFILE}")
+-  foreach(_pt IN ITEMS recomp_runtime recomp_gfx recomp_opengl recomp_x87)
++  set(_pgo_rt_extra "")
++  if(RECOMP_GFX_GLES_ONLY)
++    set(_pgo_rt_extra -flto=thin)
++  endif()
++  foreach(_pt IN ITEMS recomp_runtime recomp_gfx recomp_opengl recomp_x87 recomp_image)
+     if(TARGET ${_pt})
+       target_compile_options(${_pt} PRIVATE
+         "-fprofile-use=${REFROZEN_PGO_PROFILE}"
+         -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+-        -fsplit-machine-functions -mllvm -enable-ext-tsp-block-placement)
++        -fsplit-machine-functions -mllvm -enable-ext-tsp-block-placement
++        ${_pgo_rt_extra})
+     endif()
+   endforeach()
+ endif()
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 9853e9c..304e9c0 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -36,6 +36,10 @@
+ #ifdef REFROZEN_PGO_GENERATE
+ #include <dlfcn.h>
+ #include <unistd.h>
++#ifdef RECOMP_STATIC_RUNTIME
++extern "C" void recomp_reset_pgo_profiles(void);
++extern "C" void recomp_flush_pgo_profiles(void);
++#endif
+ #endif
+ 
+ #if defined(__aarch64__)
+@@ -2013,6 +2017,8 @@ class GlesDevice final : public Device {
+     tex16_ = env_tex16 && env_tex16[0] == '1';
+     const char* env_no_dbb = std::getenv("REFROZEN_GLES_NO_DIRECT_BB");
+     no_direct_bb_ = env_no_dbb && env_no_dbb[0] == '1';
++    const char* env_hybrid = std::getenv("REFROZEN_HYBRID_SCALE");
++    no_hybrid_scale_ = env_hybrid && env_hybrid[0] == '0';
+     const char* env_no_uib = std::getenv("REFROZEN_NO_UI_BATCH");
+     no_ui_batch_ = env_no_uib && env_no_uib[0] == '1';
+     const char* env_bake_lit = std::getenv("REFROZEN_BAKE_3D_LIT");
+@@ -2140,6 +2146,9 @@ class GlesDevice final : public Device {
+     win_h_ = cur_wh;
+     direct_bb_ = (!no_direct_bb_) && (render_scale_ >= 0.999f) && (bb_w_ == win_w_) &&
+                  (bb_h_ == win_h_);
++    hybrid_3d_bb_ = (!no_direct_bb_) && (!no_hybrid_scale_) && (render_scale_ < 0.999f) &&
++                    (logical_w_ == win_w_) && (logical_h_ == win_h_);
++    mt_hybrid_on_fbo0_ = false;
+     UpdateMtPassState();
+     RunOnRenderThread([&] { ResetSwapChainGl(w, h, vsync, cur_ww, cur_wh); });
+   }
+@@ -2471,7 +2480,8 @@ class GlesDevice final : public Device {
+     std::lock_guard<std::recursive_mutex> l(mu_);
+     RunOnRenderThread([&] {
+       SyncFrontIfDirty();
+-      ReadFbo(front_fbo_, false, bb_w_, bb_h_, r, dst, pitch, fmt);
++      ReadFbo(front_fbo_, false, hybrid_3d_bb_ ? win_w_ : bb_w_, hybrid_3d_bb_ ? win_h_ : bb_h_,
++              r, dst, pitch, fmt);
+     });
+   }
+ 
+@@ -2536,29 +2546,43 @@ class GlesDevice final : public Device {
+     vs_dirty_ = true;
+   }
+ 
+-  void SetViewport(const Viewport& v) override {
+-    std::lock_guard<std::recursive_mutex> l(mu_);
+-    Viewport sv = v;
+-    if (render_scale_ < 0.999f && current_color_ == 0) {
++  Viewport ScaleViewport(const Viewport& v) const {
++    if (render_scale_ < 0.999f && current_color_ == 0 && !mt_hybrid_on_fbo0_) {
++      Viewport sv = v;
+       sv.x = uint32_t(std::lround(v.x * render_scale_));
+       sv.y = uint32_t(std::lround(v.y * render_scale_));
+       sv.width = uint32_t(std::max(1L, std::lround(v.width * render_scale_)));
+       sv.height = uint32_t(std::max(1L, std::lround(v.height * render_scale_)));
++      return sv;
+     }
+-    if (std::memcmp(&viewport_, &sv, sizeof(sv)) == 0) return;
+-    viewport_ = sv;
+-    vs_dirty_ = true;
++    return v;
+   }
+ 
+-  void SetScissor(const Rect& r) override {
+-    std::lock_guard<std::recursive_mutex> l(mu_);
+-    Rect sr = r;
+-    if (render_scale_ < 0.999f && current_color_ == 0) {
++  Rect ScaleScissor(const Rect& r) const {
++    if (render_scale_ < 0.999f && current_color_ == 0 && !mt_hybrid_on_fbo0_) {
++      Rect sr = r;
+       sr.left = int32_t(std::lround(r.left * render_scale_));
+       sr.top = int32_t(std::lround(r.top * render_scale_));
+       sr.right = int32_t(std::lround(r.right * render_scale_));
+       sr.bottom = int32_t(std::lround(r.bottom * render_scale_));
++      return sr;
+     }
++    return r;
++  }
++
++  void SetViewport(const Viewport& v) override {
++    std::lock_guard<std::recursive_mutex> l(mu_);
++    raw_viewport_ = v;
++    Viewport sv = ScaleViewport(v);
++    if (std::memcmp(&viewport_, &sv, sizeof(sv)) == 0) return;
++    viewport_ = sv;
++    vs_dirty_ = true;
++  }
++
++  void SetScissor(const Rect& r) override {
++    std::lock_guard<std::recursive_mutex> l(mu_);
++    raw_scissor_ = r;
++    Rect sr = ScaleScissor(r);
+     if (std::memcmp(&scissor_, &sr, sizeof(sr)) == 0) return;
+     scissor_ = sr;
+   }
+@@ -2706,6 +2730,10 @@ class GlesDevice final : public Device {
+       last_decoded_stride_ = stride;
+     }
+     const FvfLayout& lay = last_decoded_lay_;
++    if (hybrid_3d_bb_ && current_color_ == 0 && !mt_hybrid_on_fbo0_ &&
++        (lay.pos_kind == 1 || std::fabs(proj_[15]) > 0.5f)) {
++      TransitionHybridToFbo0();
++    }
+     Rect sc = {0, 0, mt_pass_w_, mt_pass_h_};
+     if (rs_[174]) sc = Intersect(sc, scissor_);
+     if (lay.pos_kind == 1) sc = Intersect(sc, ViewportRectMt());
+@@ -3921,6 +3949,7 @@ class GlesDevice final : public Device {
+     op.kind = AsyncOpKind::kPresent;
+     op.win_w = cur_ww;
+     op.win_h = cur_wh;
++    op.u32_a = (hybrid_3d_bb_ && mt_hybrid_on_fbo0_) ? 1u : 0u;
+     sl.ops.push_back(op);
+ 
+     draws_in_frame_ = 0;
+@@ -3934,6 +3963,13 @@ class GlesDevice final : public Device {
+     mt_acc_tex_ms_ = 0.0;
+ 
+     SubmitCurrentSlot(true);
++    if (hybrid_3d_bb_ && mt_hybrid_on_fbo0_) {
++      mt_hybrid_on_fbo0_ = false;
++      UpdateMtPassState();
++      viewport_ = ScaleViewport(raw_viewport_);
++      scissor_ = ScaleScissor(raw_scissor_);
++      vs_dirty_ = true;
++    }
+ #ifdef REFROZEN_PGO_GENERATE
+     {
+       static uint32_t pgo_poll_frames = 0;
+@@ -3941,16 +3977,24 @@ class GlesDevice final : public Device {
+         if (const char* rf = std::getenv("REFROZEN_PGO_RESET_FILE"); rf && *rf && access(rf, F_OK) == 0) {
+           unlink(rf);
+           RunOnRenderThread([] {});
++#ifdef RECOMP_STATIC_RUNTIME
++          recomp_reset_pgo_profiles();
++#else
+           if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "recomp_reset_pgo_profiles"))) {
+             fn();
+           }
++#endif
+         }
+         if (const char* ff = std::getenv("REFROZEN_PGO_FLUSH_FILE"); ff && *ff && access(ff, F_OK) == 0) {
+           unlink(ff);
+           RunOnRenderThread([] {});
++#ifdef RECOMP_STATIC_RUNTIME
++          recomp_flush_pgo_profiles();
++#else
+           if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, "recomp_flush_pgo_profiles"))) {
+             fn();
+           }
++#endif
+           std::_Exit(0);
+         }
+       }
+@@ -4124,6 +4168,7 @@ class GlesDevice final : public Device {
+     kDestroyTex,
+     kSetTarget,
+     kClear,
++    kHybridBlit3D,
+     kDrawPass,
+     kPresent,
+   };
+@@ -4233,6 +4278,21 @@ class GlesDevice final : public Device {
+     sl.ops.push_back(op);
+   }
+ 
++  void TransitionHybridToFbo0() {
++    StagingSlot& sl = CurSlot();
++    SealOpenDrawPass(sl);
++    AsyncOp op{};
++    op.kind = AsyncOpKind::kHybridBlit3D;
++    sl.ops.push_back(op);
++    mt_hybrid_on_fbo0_ = true;
++    mt_pass_is_default_ = true;
++    mt_pass_w_ = win_w_;
++    mt_pass_h_ = win_h_;
++    viewport_ = raw_viewport_;
++    scissor_ = raw_scissor_;
++    vs_dirty_ = true;
++  }
++
+   void UpdateMtPassState() {
+     if (current_color_ && current_color_ < tex_meta_.size() &&
+         tex_meta_[current_color_].alive && tex_meta_[current_color_].rt &&
+@@ -4244,10 +4304,11 @@ class GlesDevice final : public Device {
+       mt_pass_h_ = LevelSize(t.h, current_level_);
+       mt_pass_alpha_ = HasAlpha(t.fmt);
+     } else {
+-      mt_pass_is_default_ = direct_bb_;
++      const bool on_def = direct_bb_ || (hybrid_3d_bb_ && mt_hybrid_on_fbo0_);
++      mt_pass_is_default_ = on_def;
+       mt_pass_valid_ = true;
+-      mt_pass_w_ = bb_w_;
+-      mt_pass_h_ = bb_h_;
++      mt_pass_w_ = on_def ? win_w_ : bb_w_;
++      mt_pass_h_ = on_def ? win_h_ : bb_h_;
+       mt_pass_alpha_ = false;
+     }
+     auto dit = depth_meta_.find(current_depth_);
+@@ -4545,6 +4606,9 @@ class GlesDevice final : public Device {
+         case AsyncOpKind::kClear:
+           ExecuteClearGl(op, sl.clear_rects);
+           break;
++        case AsyncOpKind::kHybridBlit3D:
++          ExecuteHybridBlit3DGl();
++          break;
+         case AsyncOpKind::kDrawPass: {
+           uint64_t t_gl0 = prof ? SDL_GetTicksNS() : 0;
+           ExecuteDrawPassGl(sl, op.cmd_begin, op.cmd_end, vb_base, ib_base, vs_base, fs_base);
+@@ -4557,11 +4621,15 @@ class GlesDevice final : public Device {
+           front_dirty_ = true;
+           osd_last_draws_ = sl.draws_in_frame;
+           osd_last_batches_ = rt_batches_in_frame_;
+-          if (direct_bb_) {
++          if (direct_bb_ || op.u32_a != 0u) {
+             PresentDirectGl();
+           } else {
+             ShowTexGl(bb_tex_, op.win_w, op.win_h);
+           }
++          if (hybrid_3d_bb_) {
++            rt_hybrid_on_fbo0_ = false;
++            BindTargetGl(rt_cur_color_, rt_cur_level_, rt_cur_depth_);
++          }
+           frame_count_++;
+           osd_frames_++;
+           const uint64_t now_ns = SDL_GetTicksNS();
+@@ -5367,6 +5435,9 @@ class GlesDevice final : public Device {
+ 
+     direct_bb_ = (!no_direct_bb_) && (render_scale_ >= 0.999f) && (bb_w_ == win_w_) &&
+                  (bb_h_ == win_h_);
++    hybrid_3d_bb_ = (!no_direct_bb_) && (!no_hybrid_scale_) && (render_scale_ < 0.999f) &&
++                    (logical_w_ == win_w_) && (logical_h_ == win_h_);
++    rt_hybrid_on_fbo0_ = false;
+ 
+     if (!direct_bb_) {
+       RecreateColorTarget(bb_tex_, bb_fbo_, bb_w_, bb_h_);
+@@ -5374,7 +5445,8 @@ class GlesDevice final : public Device {
+       if (bb_fbo_) { glDeleteFramebuffers(1, &bb_fbo_); bb_fbo_ = 0; }
+       if (bb_tex_) { glDeleteTextures(1, &bb_tex_); bb_tex_ = 0; }
+     }
+-    RecreateColorTarget(front_tex_, front_fbo_, bb_w_, bb_h_);
++    RecreateColorTarget(front_tex_, front_fbo_, hybrid_3d_bb_ ? win_w_ : bb_w_,
++                        hybrid_3d_bb_ ? win_h_ : bb_h_);
+ 
+     glDisable(GL_SCISSOR_TEST);
+     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+@@ -5390,7 +5462,8 @@ class GlesDevice final : public Device {
+                       FitRect(logical_w_, logical_h_, win_w_, win_h_)});
+     std::fprintf(stderr, "gles: back buffer %dx%d (logical %dx%d scale=%.2f) -> window %dx%d%s%s\n",
+                  bb_w_, bb_h_, logical_w_, logical_h_, render_scale_, win_w_, win_h_,
+-                 eff_vsync ? " (vsync)" : "", direct_bb_ ? " [direct-bb]" : "");
++                 eff_vsync ? " (vsync)" : "",
++                 direct_bb_ ? " [direct-bb]" : (hybrid_3d_bb_ ? " [hybrid-3d]" : ""));
+     std::fflush(stderr);
+   }
+ 
+@@ -5450,10 +5523,11 @@ class GlesDevice final : public Device {
+   }
+ 
+   void BindTargetGl(TextureId color, int level, DepthId depth) {
+-    GLuint fbo = direct_bb_ ? 0 : bb_fbo_;
+-    int w = bb_w_, h = bb_h_;
++    const bool use_def = direct_bb_ || (hybrid_3d_bb_ && rt_hybrid_on_fbo0_);
++    GLuint fbo = use_def ? 0 : bb_fbo_;
++    int w = use_def ? win_w_ : bb_w_, h = use_def ? win_h_ : bb_h_;
+     bool alpha = false;
+-    bool is_default = direct_bb_;
++    bool is_default = use_def;
+     if (color && color < tex_gl_.size() && tex_gl_[color].valid && tex_gl_[color].rt &&
+         level < tex_gl_[color].levels) {
+       TexGl& t = tex_gl_[color];
+@@ -5503,16 +5577,64 @@ class GlesDevice final : public Device {
+ 
+   // ---- present & readback
+ 
++  void ExecuteHybridBlit3DGl() {
++    if (!ctx_ || !bb_fbo_ || !bb_tex_) return;
++    // Discard scaled 3D FBO depth/stencil before leaving bb_fbo_ so Mali-G31 skips DDR3L writeback.
++    if (pass_depth_) {
++      glBindFramebuffer(GL_FRAMEBUFFER, bb_fbo_);
++      const GLenum inv[2] = {GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT};
++      glInvalidateFramebuffer(GL_FRAMEBUFFER, pass_stencil_ ? 2 : 1, inv);
++    }
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    bound_fbo_ = 0;
++    if (bound_vao_ != vao_) {
++      glBindVertexArray(vao_);
++      bound_vao_ = vao_;
++    }
++    glDisable(GL_SCISSOR_TEST);
++    glDisable(GL_DEPTH_TEST);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_BLEND);
++    glDisable(GL_CULL_FACE);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glDepthMask(GL_TRUE);
++    glClearDepthf(1.0f);
++    glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
++
++    glViewport(0, 0, win_w_, win_h_);
++    UseProgram(present_prog_);
++    if (active_tex_unit_ != 0) {
++      glActiveTexture(GL_TEXTURE0);
++      active_tex_unit_ = 0;
++    }
++    glBindTexture(GL_TEXTURE_2D, bb_tex_);
++    glBindSampler(0, 0);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++
++    rt_hybrid_on_fbo0_ = true;
++    pass_fbo_ = 0;
++    pass_is_default_ = true;
++    pass_valid_ = true;
++    pass_w_ = win_w_;
++    pass_h_ = win_h_;
++    InvalidateState();
++  }
++
+   void SyncFrontIfDirty() {
+     if (!front_dirty_ || !front_fbo_) return;
+-    if (!direct_bb_ && !bb_fbo_) return;
+-    glBindFramebuffer(GL_READ_FRAMEBUFFER, direct_bb_ ? 0 : bb_fbo_);
++    const bool from_def = direct_bb_ || hybrid_3d_bb_;
++    if (!from_def && !bb_fbo_) return;
++    const int fw = from_def ? win_w_ : bb_w_;
++    const int fh = from_def ? win_h_ : bb_h_;
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, from_def ? 0 : bb_fbo_);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, front_fbo_);
+     glDisable(GL_SCISSOR_TEST);
+-    if (direct_bb_) {
+-      glBlitFramebuffer(0, bb_h_, bb_w_, 0, 0, 0, bb_w_, bb_h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    if (from_def) {
++      glBlitFramebuffer(0, fh, fw, 0, 0, 0, fw, fh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+     } else {
+-      glBlitFramebuffer(0, 0, bb_w_, bb_h_, 0, 0, bb_w_, bb_h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++      glBlitFramebuffer(0, 0, fw, fh, 0, 0, fw, fh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+     }
+     front_dirty_ = false;
+   }
+@@ -6695,6 +6817,12 @@ class GlesDevice final : public Device {
+   bool has_aniso_ = false;
+   bool tex16_ = false;
+   bool no_direct_bb_ = false;
++  bool no_hybrid_scale_ = false;
++  bool hybrid_3d_bb_ = false;
++  bool mt_hybrid_on_fbo0_ = false;
++  bool rt_hybrid_on_fbo0_ = false;
++  Viewport raw_viewport_{0, 0, 640, 480, 0.0f, 1.0f};
++  Rect raw_scissor_{0, 0, 640, 480};
+   bool no_ui_batch_ = false;
+   bool bake_3d_lit_ = false;
+   bool no_mtex_batch_ = false;
+diff --git a/src/runtime/hle/hle.cpp b/src/runtime/hle/hle.cpp
+index 487d201..214a93d 100644
+--- a/src/runtime/hle/hle.cpp
++++ b/src/runtime/hle/hle.cpp
+@@ -52,6 +52,14 @@ std::deque<Slot> g_slots;  // under g_slots_mu; stable refs
+ // stores each pointer with release once its Slot is complete.
+ constexpr size_t kMaxSlots = (kReturnToHost - kThunkBase) / kThunkStride;
+ std::atomic<const Slot*> g_slot_table[kMaxSlots];
++// Flat cache-friendly dispatch entry (16 B/slot) avoiding Slot + std::map Def
++// pointer chases and runtime esp_pop calculation on the 16M+ CallThunk fast path.
++struct FastThunk {
++  std::atomic<Fn> fn{nullptr};
++  uint32_t esp_pop = 4;
++  uint32_t flags = 0;  // bit 0: graphics lock required
++};
++FastThunk g_fast_thunks[kMaxSlots];
+ 
+ // Pseudo HMODULEs for DLLs we provide. Real modules are guest pointers to
+ // a PE header; nothing in the game dereferences these, so a recognisable
+@@ -76,8 +84,13 @@ uint32_t AddSlot(const std::string& dll, const std::string& name) {
+   auto it = Registry().find({dll, name});
+   g_slots.push_back({dll, name, it == Registry().end() ? nullptr : &it->second,
+                      dll == "ddraw.dll", stall::ImportCategory(dll.c_str(), name.c_str())});
+-  g_slot_table[g_slots.size() - 1].store(&g_slots.back(),
+-                                         std::memory_order_release);
++  const size_t idx = g_slots.size() - 1;
++  g_slot_table[idx].store(&g_slots.back(), std::memory_order_release);
++  if (const Def* d = g_slots.back().def) {
++    g_fast_thunks[idx].esp_pop = 4u + (d->nargs > 0 ? 4u * uint32_t(d->nargs) : 0u);
++    g_fast_thunks[idx].flags = g_slots.back().graphics ? 1u : 0u;
++    g_fast_thunks[idx].fn.store(d->fn, std::memory_order_release);
++  }
+   return thunk;
+ }
+ 
+@@ -168,28 +181,39 @@ namespace {
+   c.esp += 4 + (d.nargs > 0 ? 4 * uint32_t(d.nargs) : 0);
+ }
+ 
+-}  // namespace
+-
+-void CallThunk(Ctx& c, uint32_t thunk) {
++[[gnu::noinline, gnu::cold]] void CallThunkSlowPath(Ctx& c, uint32_t thunk) {
+   const uint32_t delta = thunk - kThunkBase;
+   const size_t idx = delta / kThunkStride;
+   const Slot* s = nullptr;
+-  if (__builtin_expect((delta & (kThunkStride - 1u)) == 0 && idx < kMaxSlots, 1)) {
++  if ((delta & (kThunkStride - 1u)) == 0 && idx < kMaxSlots) {
+     s = g_slot_table[idx].load(std::memory_order_acquire);
+   }
+-  if (__builtin_expect(!s || !s->def, 0)) {
++  if (!s || !s->def) {
+     FatalBadThunk(c, thunk, s);
+   }
+-  const Def& d = *s->def;
+-  if (__builtin_expect(g_trace || stall::g_on || g_watchdog_enabled || s->graphics, 0)) {
+-    CallThunkSlow(c, s, d);
+-    return;
++  CallThunkSlow(c, s, *s->def);
++}
++
++}  // namespace
++
++void CallThunk(Ctx& c, uint32_t thunk) {
++  const uint32_t delta = thunk - kThunkBase;
++  const size_t idx = delta / kThunkStride;
++  if (__builtin_expect(((delta & (kThunkStride - 1u)) == 0) && (idx < kMaxSlots), 1)) {
++    const FastThunk& ft = g_fast_thunks[idx];
++    if (Fn fn = ft.fn.load(std::memory_order_acquire)) {
++      if (__builtin_expect((uint32_t(g_trace) | uint32_t(stall::g_on) |
++                            uint32_t(g_watchdog_enabled) | ft.flags) == 0, 1)) {
++        ++t_hle_depth;
++        const uint32_t r = fn(c);
++        --t_hle_depth;
++        c.eax = r;
++        c.esp += ft.esp_pop;
++        return;
++      }
++    }
+   }
+-  ++t_hle_depth;
+-  const uint32_t r = d.fn(c);
+-  --t_hle_depth;
+-  c.eax = r;
+-  c.esp += 4 + (d.nargs > 0 ? 4 * uint32_t(d.nargs) : 0);
++  CallThunkSlowPath(c, thunk);
+ }
+ 
+ uint32_t ModuleHandle(const std::string& dll) {
+diff --git a/src/runtime/hle/kernel32.cpp b/src/runtime/hle/kernel32.cpp
+index eed132f..a5118d4 100644
+--- a/src/runtime/hle/kernel32.cpp
++++ b/src/runtime/hle/kernel32.cpp
+@@ -437,6 +437,7 @@ HLE("kernel32.dll", GetCurrentThreadId, 0) { return CurrentThread()->tid; }
+ #ifdef REFROZEN_PGO_GENERATE
+ extern "C" __attribute__((visibility("default"))) void recomp_reset_pgo_profiles(void) {
+   int found = 0;
++#ifndef RECOMP_STATIC_RUNTIME
+   for (const char* sym : {"recomp_pgo_reset_exe", "recomp_pgo_reset_gfx",
+                           "recomp_pgo_reset_opengl", "recomp_pgo_reset_x87"}) {
+     if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, sym))) {
+@@ -444,12 +445,14 @@ extern "C" __attribute__((visibility("default"))) void recomp_reset_pgo_profiles
+       found++;
+     }
+   }
++#endif
+   __llvm_profile_reset_counters();
+   std::fprintf(stderr, "pgo: reset LLVM profile counters (dso_found=%d)\n", found);
+   std::fflush(stderr);
+ }
+ extern "C" __attribute__((visibility("default"))) void recomp_flush_pgo_profiles(void) {
+   int found = 0;
++#ifndef RECOMP_STATIC_RUNTIME
+   for (const char* sym : {"recomp_pgo_write_exe", "recomp_pgo_write_gfx",
+                           "recomp_pgo_write_opengl", "recomp_pgo_write_x87"}) {
+     if (auto* fn = reinterpret_cast<void (*)()>(dlsym(RTLD_DEFAULT, sym))) {
+@@ -457,6 +460,7 @@ extern "C" __attribute__((visibility("default"))) void recomp_flush_pgo_profiles
+       found++;
+     }
+   }
++#endif
+   int rc = __llvm_profile_write_file();
+   std::fprintf(stderr, "pgo: flushed LLVM profile data (dso_found=%d rt_rc=%d)\n", found, rc);
+   std::fflush(stderr);
+diff --git a/src/runtime/lifted.h b/src/runtime/lifted.h
+index 4cd3eaf..fbb51c5 100644
+--- a/src/runtime/lifted.h
++++ b/src/runtime/lifted.h
+@@ -46,6 +46,10 @@ struct FastRange {
+   uint32_t size = 0;
+   const GuestFn* table = nullptr;
+ };
++namespace hle {
++void CallThunk(Ctx& c, uint32_t thunk);
++}
++
+ extern FastRange g_primary_dispatch;
+ void DispatchFallback(Ctx& c, uint32_t target, uint32_t va);
+ inline void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
+@@ -56,6 +60,10 @@ inline void Dispatch(Ctx& c, uint32_t target, uint32_t va) {
+       return;
+     }
+   }
++  if (__builtin_expect(target - 0x7F000000u < 0x00100000u, 1)) {
++    hle::CallThunk(c, target);
++    return;
++  }
+   DispatchFallback(c, target, va);
+ }
+ // Dispatches to r.target, and again for each later GuestResume into the
+-- 
+2.43.0
+

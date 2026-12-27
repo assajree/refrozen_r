@@ -4,3 +4,5 @@ replace 15033C00  # SStrChr
 replace 15033CA0  # SStrCmpI
 replace 15033CE0  # SStrCopy
 replace 150348A0  # SStrHash
+# Phase 16: Bit-exact Storm CRC32 leaf hotspot (src/replaced.cpp; always-on Online-safe).
+replace 15001000  # Storm CRC32

@@ -119,7 +119,14 @@ if(NOT REFROZEN_DYNAMIC_MODULE)
     REFROZEN_DEFAULT_GAME_DIR="${CMAKE_CURRENT_SOURCE_DIR}/game/native-install")
 endif()
 # recomp_opengl: game.dll imports opengl32.dll (its OpenGL renderer, "Gfx OpenGL").
-target_link_libraries(refrozen PRIVATE recomp_runtime recomp_opengl)
+if(RECOMP_GFX_GLES_ONLY)
+  # Static runtime with WHOLE_ARCHIVE so every HLE static Registrar runs.
+  target_link_libraries(refrozen PRIVATE
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,recomp_runtime>"
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,recomp_opengl>")
+else()
+  target_link_libraries(refrozen PRIVATE recomp_runtime recomp_opengl)
+endif()
 if(REFROZEN_AVCODEC_FOUND)
   target_link_libraries(refrozen PRIVATE PkgConfig::REFROZEN_AVCODEC)
 endif()
