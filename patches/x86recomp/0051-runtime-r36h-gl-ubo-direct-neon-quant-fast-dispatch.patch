@@ -1,0 +1,326 @@
+From 6a073e93e5dea872722a35c1d001c7a79646d0d8 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 07:33:47 +0700
+Subject: [PATCH] perf(runtime): add NEON quantized ToArgb, direct 3D lit UBO
+ pack, and flat secondary DispatchFallback
+
+---
+ src/runtime/dispatch.cpp        |  69 ++++++++++++++----
+ src/runtime/gfx/gles_device.cpp |  35 ++++++++-
+ src/runtime/gl/context.cpp      | 122 +++++++++++++++++++++++++++++---
+ 3 files changed, 201 insertions(+), 25 deletions(-)
+
+diff --git a/src/runtime/dispatch.cpp b/src/runtime/dispatch.cpp
+index 40bf99e..09fd5d3 100644
+--- a/src/runtime/dispatch.cpp
++++ b/src/runtime/dispatch.cpp
+@@ -43,6 +43,11 @@ struct CodeRange {
+ };
+ CodeRange g_exe;
+ std::vector<CodeRange> g_dlls;
++// Flat contiguous secondary-module table (16 B/entry, sorted by descending code size)
++// for hot indirect calls into Storm.dll / Mss32.dll / msvcr80.dll without chasing std::vector.
++constexpr uint32_t kMaxFastRanges = 32;
++FastRange g_sec_ranges[kMaxFastRanges]{};
++uint32_t g_sec_range_count = 0;
+ const LiftedFn* g_lifted = nullptr;
+ uint32_t g_lifted_count = 0;
+ 
+@@ -380,6 +385,27 @@ void InitDispatch() {
+     if (d.size > best->size) best = &d;
+   }
+   g_primary_dispatch = {best->lo, best->size, best->table.data()};
++
++  // Populate flat secondary-module dispatch table (all non-primary modules, largest first).
++  g_sec_range_count = 0;
++  auto push_sec = [](const CodeRange& r) {
++    if (r.size && g_sec_range_count < kMaxFastRanges) {
++      g_sec_ranges[g_sec_range_count++] = {r.lo, r.size, r.table.data()};
++    }
++  };
++  for (const CodeRange& d : g_dlls) {
++    if (&d != best) push_sec(d);
++  }
++  if (&g_exe != best) push_sec(g_exe);
++  for (uint32_t i = 1; i < g_sec_range_count; i++) {
++    FastRange cur = g_sec_ranges[i];
++    uint32_t j = i;
++    while (j > 0 && g_sec_ranges[j - 1].size < cur.size) {
++      g_sec_ranges[j] = g_sec_ranges[j - 1];
++      j--;
++    }
++    g_sec_ranges[j] = cur;
++  }
+ }
+ 
+ // "game.dll+0x52C3F8" for an address inside a mapped image, else the VA.
+@@ -397,19 +423,23 @@ static std::string Where(uint32_t va) {
+   return buf;
+ }
+ 
+-[[gnu::noinline, gnu::cold]] static void DispatchSlow(Ctx& c, uint32_t target, uint32_t va) {
+-  const CodeRange* r = nullptr;
+-  if (target - g_exe.lo < g_exe.size) {
+-    r = &g_exe;
+-  } else {
++[[gnu::noinline, gnu::cold]] static void DispatchSlowError(Ctx& c, uint32_t target, uint32_t va,
++                                                          const FastRange* hit) {
++  if (!hit) {
++    // Fallback check beyond kMaxFastRanges (if ever >32 DLLs loaded).
+     for (const CodeRange& d : g_dlls) {
+       if (target - d.lo < d.size) {
+-        r = &d;
++        if (GuestFn fn = d.table[target - d.lo]) {
++          fn(c);
++          return;
++        }
++        FastRange tmp{d.lo, d.size, d.table.data()};
++        hit = &tmp;
+         break;
+       }
+     }
+   }
+-  if (!r) {
++  if (!hit) {
+     // Nothing there: Windows raises an access violation (execute), which
+     // the guest's handlers (or the loader's frame) may take. Committed
+     // memory outside the lifted code is data, which cannot be run.
+@@ -421,15 +451,11 @@ static std::string Where(uint32_t va) {
+     FatalF("indirect branch from %s to %s: not in any lifted module's code (data)",
+            Where(va).c_str(), Where(target).c_str());
+   }
+-  if (GuestFn fn = r->table[target - r->lo]) {
+-    fn(c);
+-    return;
+-  }
+   // The lifted function the target lies in, if any (searching back 64 KiB).
+   uint32_t inside = 0;
+-  for (uint32_t off = target - r->lo; off > 0 && (target - r->lo) - off < 0x10000;)
+-    if (r->table[--off]) {
+-      inside = r->lo + off;
++  for (uint32_t off = target - hit->lo; off > 0 && (target - hit->lo) - off < 0x10000;)
++    if (hit->table[--off]) {
++      inside = hit->lo + off;
+       break;
+     }
+   FatalF("indirect branch from %s to %s: not a lifted function entry%s%s. If it is "
+@@ -444,7 +470,20 @@ void DispatchFallback(Ctx& c, uint32_t target, uint32_t va) {
+     hle::CallThunk(c, target);
+     return;
+   }
+-  DispatchSlow(c, target, va);
++  const uint32_t n = g_sec_range_count;
++  for (uint32_t i = 0; i < n; i++) {
++    const FastRange& r = g_sec_ranges[i];
++    const uint32_t off = target - r.lo;
++    if (off < r.size) {
++      if (GuestFn fn = r.table[off]) {
++        fn(c);
++        return;
++      }
++      DispatchSlowError(c, target, va, &r);
++      return;
++    }
++  }
++  DispatchSlowError(c, target, va, nullptr);
+ }
+ 
+ // The continuation runs in the owning function's catch handler, where a
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 152d83b..262bf18 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -3096,10 +3096,41 @@ class GlesDevice final : public Device {
+       const uint8_t lkey = bake_verts ? 5u : 4u;
+       if (q_has_last_vs_ && q_last_vs_gen_ == vs_gen_ && q_last_vs_kind_ == lkey) {
+         vs_off = q_last_vs_off_;
++      } else if (!bake_verts) {
++        // Phase 14: 3D perspective lit draws carry unique per-object world_view matrices and
++        // never merge non-adjacently (has_aabb == false). Write directly into sl.vs_ubos,
++        // skipping 1,504-byte stack zero-init, HashBytes (188 words), q_vs_cache_ scan, and
++        // double memcpy. Consecutive draws sharing vs_gen_ still reuse q_last_vs_off_.
++        const uint32_t off = uint32_t(sl.vs_ubos.size());
++        const uint32_t slot = AlignUp(uint32_t(sizeof(Fast1VsLitUniforms)), ubo_align_);
++        sl.vs_ubos.resize(off + slot);
++        auto* u = reinterpret_cast<Fast1VsLitUniforms*>(sl.vs_ubos.data() + off);
++        std::memcpy(u->world_view, vs_cur_.world_view[0], 64u);
++        std::memcpy(u->normal, vs_cur_.normal[0], 64u);
++        std::memcpy(u->proj, vs_cur_.proj, 64u);
++        std::memcpy(u->tex0, vs_cur_.tex[0], 64u);
++        std::memcpy(u->viewport, vs_cur_.viewport, 144u);  // viewport..fog contiguous
++        const int nl = std::clamp(vs_cur_.mode4[3], 0, 8);
++        if (nl > 0) std::memcpy(u->lights, vs_cur_.lights, size_t(nl) * sizeof(GpuLight));
++        std::memcpy(u->layout, vs_cur_.layout, 96u);  // layout..tex_size
++        std::memcpy(u->mode, vs_cur_.mode, 80u);      // mode..mode5
++        u->tex0_ctl[0] = vs_cur_.tci[0];
++        u->tex0_ctl[1] = vs_cur_.ttf[0];
++        u->tex0_ctl[2] = 0;
++        u->tex0_ctl[3] = 0;
++        u->point[0] = vs_cur_.point[0];
++        u->point[1] = 0.0f;
++        u->point[2] = 0.0f;
++        u->point[3] = 0.0f;
++        vs_off = off;
++        q_last_vs_off_ = vs_off;
++        q_last_vs_gen_ = vs_gen_;
++        q_last_vs_kind_ = lkey;
++        q_has_last_vs_ = true;
+       } else {
+         Fast1VsLitUniforms u{};
+-        std::memcpy(u.world_view, bake_verts ? kIdentMat : vs_cur_.world_view[0], 64u);
+-        std::memcpy(u.normal, (bake_verts && !wv_pure_trans) ? kIdentMat : vs_cur_.normal[0], 64u);
++        std::memcpy(u.world_view, kIdentMat, 64u);
++        std::memcpy(u.normal, !wv_pure_trans ? kIdentMat : vs_cur_.normal[0], 64u);
+         std::memcpy(u.proj, vs_cur_.proj, 64u);
+         std::memcpy(u.tex0, vs_cur_.tex[0], 64u);
+         std::memcpy(u.viewport, vs_cur_.viewport, 144u);  // viewport..fog contiguous
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 6dde327..8bb6e86 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -1845,6 +1845,81 @@ bool ToArgb(Enum internal, Enum format, int w, int h, int row_length, int alignm
+       lut_r && lut_g && lut_b && lut_a) {
+     const bool is_rgba = (format == RGBA);
+     const bool keep_a = base.has_alpha;
++#if defined(__aarch64__)
++    const bool is_444x = (bits[0] == 4 && bits[1] == 4 && bits[2] == 4 &&
++                          (bits[3] == 4 || bits[3] == 0));
++    const bool is_555x = (bits[0] == 5 && bits[1] == 5 && bits[2] == 5 &&
++                          (bits[3] == 1 || bits[3] == 0));
++    if (is_444x || is_555x) {
++      static constexpr uint8_t kLut5[32] = {
++          0,   8,   16,  25,  33,  41,  49,  58,  66,  74,  82,  90,  99,  107, 115, 123,
++          132, 140, 148, 156, 165, 173, 181, 189, 197, 206, 214, 222, 230, 239, 247, 255};
++      const uint8x16x2_t lut5_tbl = {vld1q_u8(kLut5), vld1q_u8(kLut5 + 16)};
++      const uint8x16_t v255 = vdupq_n_u8(255);
++      const uint8x16_t v128 = vdupq_n_u8(128);
++      const uint8x8_t v15 = vdup_n_u8(15);
++      const uint16x8_t v135 = vdupq_n_u16(135);
++      const uint8x8_t v31 = vdup_n_u8(31);
++      const uint16x8_t v127 = vdupq_n_u16(127);
++      const uint16x8_t v1 = vdupq_n_u16(1);
++      auto q4 = [&](uint8x16_t v) -> uint8x16_t {
++        uint16x8_t lo = vmlal_u8(v135, vget_low_u8(v), v15);
++        uint16x8_t hi = vmlal_u8(v135, vget_high_u8(v), v15);
++        uint8x16_t q = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
++        return vorrq_u8(vshlq_n_u8(q, 4), q);
++      };
++      auto q5 = [&](uint8x16_t v) -> uint8x16_t {
++        uint16x8_t lo = vmlal_u8(v127, vget_low_u8(v), v31);
++        uint16x8_t hi = vmlal_u8(v127, vget_high_u8(v), v31);
++        lo = vaddq_u16(vaddq_u16(lo, vshrq_n_u16(lo, 8)), v1);
++        hi = vaddq_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), v1);
++        uint8x16_t q = vcombine_u8(vshrn_n_u16(lo, 8), vshrn_n_u16(hi, 8));
++        return vqtbl2q_u8(lut5_tbl, q);
++      };
++      for (int y = 0; y < h; y++) {
++        const uint8_t* s = src + size_t(y) * stride;
++        uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
++        int x = 0;
++        if (is_444x) {
++          for (; x + 16 <= w; x += 16, s += 64, d += 64) {
++            uint8x16x4_t px = vld4q_u8(s);
++            uint8x16x4_t res;
++            res.val[0] = q4(is_rgba ? px.val[2] : px.val[0]);
++            res.val[1] = q4(px.val[1]);
++            res.val[2] = q4(is_rgba ? px.val[0] : px.val[2]);
++            res.val[3] = keep_a ? (bits[3] == 4 ? q4(px.val[3]) : px.val[3]) : v255;
++            vst4q_u8(d, res);
++          }
++        } else {
++          for (; x + 16 <= w; x += 16, s += 64, d += 64) {
++            uint8x16x4_t px = vld4q_u8(s);
++            uint8x16x4_t res;
++            res.val[0] = q5(is_rgba ? px.val[2] : px.val[0]);
++            res.val[1] = q5(px.val[1]);
++            res.val[2] = q5(is_rgba ? px.val[0] : px.val[2]);
++            res.val[3] = keep_a ? (bits[3] == 1 ? vcgeq_u8(px.val[3], v128) : px.val[3]) : v255;
++            vst4q_u8(d, res);
++          }
++        }
++        if (is_rgba) {
++          for (; x < w; x++, s += 4, d += 4) {
++            d[0] = lut_b[s[2]];
++            d[1] = lut_g[s[1]];
++            d[2] = lut_r[s[0]];
++            d[3] = keep_a ? lut_a[s[3]] : 255;
++          }
++        } else {
++          for (; x < w; x++, s += 4, d += 4) {
++            d[0] = lut_b[s[0]];
++            d[1] = lut_g[s[1]];
++            d[2] = lut_r[s[2]];
++            d[3] = keep_a ? lut_a[s[3]] : 255;
++          }
++        }
++      }
++      return true;
++    }
++#endif
+     for (int y = 0; y < h; y++) {
+       const uint8_t* s = src + size_t(y) * stride;
+       uint8_t* d = out->data() + size_t(y) * size_t(w) * 4;
+@@ -2412,10 +2487,22 @@ void Context::DrawVertices(Enum mode, const Sources& src,
+     if (normals && has_nrm && !has_col && has_tc0) {
+       // Dominant WC3 3D lit-mesh path: pos(12) + nrm(12) + const_col(4) + tc0(8), stride=36.
+       if (contig) {
+-        const uint8_t* pp = pos_ptr + size_t(base_v) * pos_st;
+-        const uint8_t* np = nrm_ptr + size_t(base_v) * nrm_st;
+-        const uint8_t* tp = tc0_ptr + size_t(base_v) * tc0_st;
+-        for (size_t k = 0; k < nv; k++, o += 36, pp += pos_st, np += nrm_st, tp += tc0_st) {
++        const uint8_t* __restrict pp = pos_ptr + size_t(base_v) * pos_st;
++        const uint8_t* __restrict np = nrm_ptr + size_t(base_v) * nrm_st;
++        const uint8_t* __restrict tp = tc0_ptr + size_t(base_v) * tc0_st;
++        size_t k = 0;
++        if (pos_st == 12 && nrm_st == 12 && tc0_st == 8) {
++          for (; k + 4 <= nv; k += 4, o += 144, pp += 48, np += 48, tp += 32) {
++            for (size_t j = 0; j < 4; j++) {
++              uint8_t* __restrict oj = o + j * 36;
++              std::memcpy(oj, pp + j * 12, 12);
++              std::memcpy(oj + 12, np + j * 12, 12);
++              std::memcpy(oj + 24, &const_col, 4);
++              std::memcpy(oj + 28, tp + j * 8, 8);
++            }
++          }
++        }
++        for (; k < nv; k++, o += 36, pp += pos_st, np += nrm_st, tp += tc0_st) {
+           std::memcpy(o, pp, 12);
+           std::memcpy(o + 12, np, 12);
+           std::memcpy(o + 24, &const_col, 4);
+@@ -2433,10 +2520,29 @@ void Context::DrawVertices(Enum mode, const Sources& src,
+     } else if (!normals && has_col && !col_d3d && col_rgba && has_tc0) {
+       // Dominant WC3 unlit/UI/particle path: pos(12) + rgba8->argb(4) + tc0(8), stride=24.
+       if (contig) {
+-        const uint8_t* pp = pos_ptr + size_t(base_v) * pos_st;
+-        const uint8_t* cp = col_ptr + size_t(base_v) * col_st;
+-        const uint8_t* tp = tc0_ptr + size_t(base_v) * tc0_st;
+-        for (size_t k = 0; k < nv; k++, o += 24, pp += pos_st, cp += col_st, tp += tc0_st) {
++        const uint8_t* __restrict pp = pos_ptr + size_t(base_v) * pos_st;
++        const uint8_t* __restrict cp = col_ptr + size_t(base_v) * col_st;
++        const uint8_t* __restrict tp = tc0_ptr + size_t(base_v) * tc0_st;
++        size_t k = 0;
++#if defined(__aarch64__)
++        if (pos_st == 12 && col_st == 4 && tc0_st == 8) {
++          static constexpr uint8_t kSwizIdx[16] = {
++              2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
++          const uint8x16_t swiz = vld1q_u8(kSwizIdx);
++          for (; k + 4 <= nv; k += 4, o += 96, pp += 48, cp += 16, tp += 32) {
++            uint32x4_t cols = vreinterpretq_u32_u8(vqtbl1q_u8(vld1q_u8(cp), swiz));
++            uint32_t cbuf[4];
++            vst1q_u32(cbuf, cols);
++            for (size_t j = 0; j < 4; j++) {
++              uint8_t* __restrict oj = o + j * 24;
++              std::memcpy(oj, pp + j * 12, 12);
++              std::memcpy(oj + 12, &cbuf[j], 4);
++              std::memcpy(oj + 16, tp + j * 8, 8);
++            }
++          }
++        }
++#endif
++        for (; k < nv; k++, o += 24, pp += pos_st, cp += col_st, tp += tc0_st) {
+           std::memcpy(o, pp, 12);
+           uint32_t rgba;
+           std::memcpy(&rgba, cp, 4);
+-- 
+2.43.0
+

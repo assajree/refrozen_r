@@ -319,6 +319,23 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
     * **`DotA AI v6.90G` Load & Gameplay**: Load **`99s`** (`-3s` vs Phase 12C `102s`, `-65s` vs Phase 11B); Gameplay **`37.8–46.5 ms` (median `40.5–41.0 ms` = `24.4–24.7 FPS`, peak `26.5 FPS` at `37.8 ms`!)** (`-2.5 ms` / `+6.2%` FPS vs Phase 12C `43.0 ms`), `st = 2.6 ms`, `rt = 30.2–32.2 ms` (`wait=0.0 ms`), `VmRSS = 580.7 MB`, `VmSwap = 0`.
     * **Steady Main Menu**: **`20.3–21.7 ms` (`46.1–49.3 FPS`)**, `st = 1.2–1.3 ms`, `rt = 20.4–21.6 ms`, `VmRSS = 302.9 MB`, `VmSwap = 0`.
     * **Intro 3D Icecrown**: **`16.7–17.4 ms` (`57.5–59.9 FPS`)**, `st = 0.6 ms`.
+* **Phase 14 Core 0 Final Push toward GPU Core 1 Ceiling (`0051`, `src/replaced.cpp`, `config/{game,mss32}.manifest`, `config/r36h_hot_tus.cmake`, `config/r36h_hot_order.txt`):**
+  * **Track 1 & 3 Native Replacements (`9` functions across `game.dll` + `Mss32.dll` covering `7.96%` gameplay weight + `RawPcmBuf` eliminating `0.56%` `std::vector<int16_t>::_M_default_append`, selective re-lift of only 16 `gen_*.cpp` TUs):**
+    * **5 Pure-Integer Bit-Exact Online-Safe (always-on, `64/64 PASS 0 diff` each):** `f_6F356240` (minimap fog-of-war 256×256 alpha blitter, `1.67%`), `Mss32.dll` `f_2113A432` (16-bit mono PCM resampler + stereo volume mixer, `1.21%`), `f_6F5083C0` (render-batch sort comparator, `0.82%`), `f_6F406B00` (2D fog-of-war visibility bitmask loop via ARM64 NEON 8×`uint16_t`, `0.61%`), `f_6F513690` (48-byte `rep movsd` matrix copy, `0.50%`).
+    * **4 `REFROZEN_FAST_FP=1`-gated (with `*_lifted` fallback, `64/64 PASS 0 diff` / `max_diff=0` each):** `f_6F00C910` (3×3→4×3 float matrix copy + zero row 3, `1.03%`), `f_6F719ED0` (6-plane frustum-AABB cull test, `0.78%`), `f_6F4B5050` (4×4 float matrix multiply via ARM64 NEON `vfmaq_laneq_f32`, `0.78%`), `f_6F5268D0` (4×3→4×4 float matrix expand, `0.58%`).
+    * Replaced `std::vector<int16_t> pcm` in `FastMp3State` with uninitialized `RawPcmBuf` (eliminating `11.82M` iterations of `_M_default_append`).
+  * **Track 2 & 3 Runtime (`0051`, `gl::Context` + `GlesDevice` + `recomp::DispatchFallback`):**
+    * Added ARM64 NEON 16-pixel exact quantization in `gl::Context::ToArgb` for `RGBA4`/`RGB4`/`RGB5_A1`/`RGB5` (cutting `ToArgb` `-83.2%`: `76.54M → 12.87M`, `max 37.66M → 2.30M`), unrolled 4-vert contiguous `DrawVertices` 36-byte lit + NEON `vqtbl1q_u8` 24-byte RGBA→ARGB swizzle (`gl_draw_test` & `gl_texture_test` `0 failures` directly on R36H ARM64).
+    * Packed `Fast1VsLitUniforms` directly into `sl.vs_ubos` for 3D perspective lit draws (`!bake_verts`), skipping 1,504-byte stack zero-init, `HashBytes` (`35.9M → 17.1M` max iters), `q_vs_cache_` scan, and double `memcpy` (`GlesDevice::DrawImpl` weight `-32.2%`: `174.49M → 118.30M`).
+    * Replaced `[[gnu::cold]] DispatchSlow` with a flat contiguous `recomp::FastRange g_sec_ranges[32]` table (sorted descending by code size) inlined into `DispatchFallback`, cutting secondary-module dispatch weight `-40.7%` (`42.81M → 25.38M`, zero `lifted.h` changes).
+  * **Track 4 (Weighted PGO `10× Gameplay + 1× Loading`, `game/pgo/r36h_weighted_p14.profdata`):**
+    * Captured 20 fresh `.profraw` files (`10` Loading + `10` Gameplay across LostTemple + DotA AI) on `/roms`, merged `10× Gameplay + 1× Loading`, regenerated `config/r36h_hot_tus.cmake` (Top 68 Gameplay TUs, **`97.35%` lifted coverage** across `7,082` active lifted funcs) and `config/r36h_hot_order.txt` (Top 450 Gameplay symbols) strictly from `p14_gameplay.profdata`, and dumped `game/pgo/p14_all_funcs.txt` (total gameplay block count **`2.11B → 1.86B`, `-11.9%`**).
+    * Rebuilt Pass 2 (`0` hash mismatches on `src/replaced.cpp` and all hot runtime/lifted paths; `.text = 112.87 MB`) and atomic-deployed `refrozen` + 4 runtime DSOs.
+  * **Live R36H Verified Final Result (`640×480` native, `performance` governor, Pure Optimization, Online-Ready 100%, `err=0x0`, screenshots `intro.bmp`/`dota.bmp` verified):**
+    * **`(4)LostTemple.w3x` Gameplay**: **`24.4–26.8 ms` (median `25.7–26.0 ms` = `38.5–38.9 FPS`, peak `41.0 FPS` at `24.4 ms`!)** (`-3.1 to -3.3 ms` / `+12.2%` FPS vs Phase 13 `29.0 ms`), Load **`49s`** (`-3s`), `VmRSS = 517.2 MB`, `VmSwap = 0`.
+    * **`DotA AI v6.90G` Gameplay**: steady early-game **`34.9–45.5 ms` (median `38.3–40.4 ms` = `24.8–26.1 FPS`, peak `28.7 FPS` at `34.9 ms`!)** (`-2.2 ms` / `+6.1%` FPS, peak `+2.2 FPS` vs Phase 13 `40.5–41.0 ms`), `VmRSS = 568.1 MB`, `VmSwap = 0`.
+    * **Steady Main Menu**: **`20.1–21.1 ms` (`47.4–49.8 FPS`)**, `VmRSS = 290.7 MB`, `VmSwap = 0`.
+    * **Intro 3D Icecrown**: **`16.8 ms` (`59.5 FPS` — 60 FPS lock)**.
 
 ---
 
