@@ -1,0 +1,397 @@
+From e75d19ed347bbd551f3e1c17cce4e7087dc4d090 Mon Sep 17 00:00:00 2001
+From: assajree <39676282+assajree@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 09:38:33 +0700
+Subject: [PATCH] perf(runtime): cache Mtex VS UBO/DecodeFvf, NEON index emit,
+ and fast gl::Context::Light/DrawVertices
+
+---
+ src/runtime/gfx/gles_device.cpp | 122 ++++++++++++++++++++++------
+ src/runtime/gl/context.cpp      | 137 +++++++++++++++++++++++++-------
+ 2 files changed, 206 insertions(+), 53 deletions(-)
+
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 262bf18..9853e9c 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2700,7 +2700,12 @@ class GlesDevice final : public Device {
+       default: rollback_slot(); return;
+     }
+ 
+-    FvfLayout lay = DecodeFvf(fvf, stride);
++    if (fvf != last_decoded_fvf_ || stride != last_decoded_stride_) {
++      last_decoded_lay_ = DecodeFvf(fvf, stride);
++      last_decoded_fvf_ = fvf;
++      last_decoded_stride_ = stride;
++    }
++    const FvfLayout& lay = last_decoded_lay_;
+     Rect sc = {0, 0, mt_pass_w_, mt_pass_h_};
+     if (rs_[174]) sc = Intersect(sc, scissor_);
+     if (lay.pos_kind == 1) sc = Intersect(sc, ViewportRectMt());
+@@ -2997,13 +3002,24 @@ class GlesDevice final : public Device {
+       if (q_has_last_vs_ && q_last_vs_gen_ == vs_gen_ && q_last_vs_kind_ == ukey) {
+         vs_off = q_last_vs_off_;
+       } else if (use_mtex) {
++        const bool need_vs_fog = (mtex_kind >= 3);
++        const bool need_cv = (vs_cur_.mode[1] != 0 && cv_active_ma_me);
++        if (!need_vs_fog && !need_cv && q_has_last_mtex_ &&
++            q_last_mtex_flip_ == vs_cur_.mode5[1] &&
++            std::memcmp(q_last_mtex_proj_, vs_cur_.proj, 64u) == 0 &&
++            std::memcmp(q_last_mtex_vp_, vs_cur_.viewport, 16u) == 0) {
++          vs_off = q_last_mtex_off_;
++          q_last_vs_off_ = vs_off;
++          q_last_vs_gen_ = vs_gen_;
++          q_last_vs_kind_ = ukey;
++          q_has_last_vs_ = true;
++        } else {
+         // Canonical Mtex UBO: zero unused fields (incl. tex0, baked into MtexVert::u,v)
+         // so UI draws with different FVF/emissive/fog/tex-matrix share the exact same VS UBO.
+         Fast1VsUnlitUniforms u{};
+         std::memcpy(u.world_view, kIdentMat, 64u);
+         std::memcpy(u.proj, vs_cur_.proj, 64u);
+         std::memcpy(u.viewport, vs_cur_.viewport, 16u);
+-        const bool need_vs_fog = (mtex_kind >= 3);
+         if (need_vs_fog) {
+           u.fog[0] = vs_cur_.fog[0];
+           u.fog[1] = vs_cur_.fog[1];
+@@ -3013,7 +3029,7 @@ class GlesDevice final : public Device {
+           u.mode2[0] = vs_cur_.mode3[2];
+           u.mode2[1] = vs_cur_.mode3[3];
+         }
+-        if (vs_cur_.mode[1] != 0 && cv_active_ma_me) {
++        if (need_cv) {
+           u.mode[1] = 2;
+           u.ambient[0] = vs_cur_.ambient[0];
+           u.ambient[1] = vs_cur_.ambient[1];
+@@ -3034,10 +3050,18 @@ class GlesDevice final : public Device {
+         u.mode2[2] = vs_cur_.mode5[1];
+         vs_off = lookup_or_append_ubo(sl.vs_ubos, q_vs_cache_, q_vs_cache_next_, 4u, &u,
+                                       sizeof(Fast1VsUnlitUniforms), ubo_align_);
++        if (!need_vs_fog && !need_cv) {
++          std::memcpy(q_last_mtex_proj_, vs_cur_.proj, 64u);
++          std::memcpy(q_last_mtex_vp_, vs_cur_.viewport, 16u);
++          q_last_mtex_flip_ = vs_cur_.mode5[1];
++          q_last_mtex_off_ = vs_off;
++          q_has_last_mtex_ = true;
++        }
+         q_last_vs_off_ = vs_off;
+         q_last_vs_gen_ = vs_gen_;
+         q_last_vs_kind_ = ukey;
+         q_has_last_vs_ = true;
++        }
+       } else {
+         Fast1VsUnlitUniforms u{};
+         std::memcpy(u.world_view, bake_verts ? kIdentMat : vs_cur_.world_view[0], 64u);
+@@ -3427,7 +3451,16 @@ class GlesDevice final : public Device {
+           idst += 3;
+         }
+       } else {
+-        for (uint32_t i = 0; i < n; i++) {
++        uint32_t i = 0;
++#if defined(__aarch64__)
++        const uint16x8_t vmax_v = vdupq_n_u16(max_v);
++        const uint16x8_t vbv = vdupq_n_u16(bv16);
++        for (; i + 8u <= n; i += 8u) {
++          uint16x8_t v = vminq_u16(vld1q_u16(isrc + i), vmax_v);
++          vst1q_u16(idst + i, vaddq_u16(v, vbv));
++        }
++#endif
++        for (; i < n; i++) {
+           uint16_t v = isrc[i];
+           idst[i] = uint16_t(bv16 + (v < nv ? v : max_v));
+         }
+@@ -3492,30 +3525,62 @@ class GlesDevice final : public Device {
+             v.v = tv;
+           }
+         };
++        const bool fast_uv_diff = (!bake_uv && uv_off >= 0 && uv_sz >= 2 &&
++                                   !mtex_bake_emissive && diff_off >= 0);
+         if (!bake_verts) {
+-          for (uint32_t i = 0; i < nv; i++) {
+-            const uint8_t* sp = src_base + size_t(i) * stride;
+-            const auto* p = reinterpret_cast<const float*>(sp);
+-            out[i].x = p[0];
+-            out[i].y = p[1];
+-            out[i].z = p[2];
+-            out[i].diff = mtex_bake_emissive ? mtex_const_diff
+-                        : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
+-            write_uv(out[i], sp);
+-            out[i].tex_slot = mtex_slot;
++          if (fast_uv_diff) {
++            for (uint32_t i = 0; i < nv; i++) {
++              const uint8_t* sp = src_base + size_t(i) * stride;
++              const auto* p = reinterpret_cast<const float*>(sp);
++              const auto* t = reinterpret_cast<const float*>(sp + uv_off);
++              out[i].x = p[0];
++              out[i].y = p[1];
++              out[i].z = p[2];
++              out[i].diff = *reinterpret_cast<const uint32_t*>(sp + diff_off);
++              out[i].u = t[0];
++              out[i].v = t[1];
++              out[i].tex_slot = mtex_slot;
++            }
++          } else {
++            for (uint32_t i = 0; i < nv; i++) {
++              const uint8_t* sp = src_base + size_t(i) * stride;
++              const auto* p = reinterpret_cast<const float*>(sp);
++              out[i].x = p[0];
++              out[i].y = p[1];
++              out[i].z = p[2];
++              out[i].diff = mtex_bake_emissive ? mtex_const_diff
++                          : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
++              write_uv(out[i], sp);
++              out[i].tex_slot = mtex_slot;
++            }
+           }
+         } else if (wv_pure_trans) {
+           const float tx = wv[12], ty = wv[13], tz = wv[14];
+-          for (uint32_t i = 0; i < nv; i++) {
+-            const uint8_t* sp = src_base + size_t(i) * stride;
+-            const auto* p = reinterpret_cast<const float*>(sp);
+-            out[i].x = p[0] + tx;
+-            out[i].y = p[1] + ty;
+-            out[i].z = p[2] + tz;
+-            out[i].diff = mtex_bake_emissive ? mtex_const_diff
+-                        : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
+-            write_uv(out[i], sp);
+-            out[i].tex_slot = mtex_slot;
++          if (fast_uv_diff) {
++            for (uint32_t i = 0; i < nv; i++) {
++              const uint8_t* sp = src_base + size_t(i) * stride;
++              const auto* p = reinterpret_cast<const float*>(sp);
++              const auto* t = reinterpret_cast<const float*>(sp + uv_off);
++              out[i].x = p[0] + tx;
++              out[i].y = p[1] + ty;
++              out[i].z = p[2] + tz;
++              out[i].diff = *reinterpret_cast<const uint32_t*>(sp + diff_off);
++              out[i].u = t[0];
++              out[i].v = t[1];
++              out[i].tex_slot = mtex_slot;
++            }
++          } else {
++            for (uint32_t i = 0; i < nv; i++) {
++              const uint8_t* sp = src_base + size_t(i) * stride;
++              const auto* p = reinterpret_cast<const float*>(sp);
++              out[i].x = p[0] + tx;
++              out[i].y = p[1] + ty;
++              out[i].z = p[2] + tz;
++              out[i].diff = mtex_bake_emissive ? mtex_const_diff
++                          : ((diff_off >= 0) ? *reinterpret_cast<const uint32_t*>(sp + diff_off) : 0xFFFFFFFFu);
++              write_uv(out[i], sp);
++              out[i].tex_slot = mtex_slot;
++            }
+           }
+         } else {
+           for (uint32_t i = 0; i < nv; i++) {
+@@ -4151,6 +4216,7 @@ class GlesDevice final : public Device {
+   void ResetMtSlotCaches() {
+     cur_pass_cmd_start_ = 0;
+     q_has_last_vs_ = false;
++    q_has_last_mtex_ = false;
+     q_has_last_fs_ = false;
+     for (auto& e : q_vs_cache_) e.valid = false;
+     for (auto& e : q_fs_cache_) e.valid = false;
+@@ -6753,9 +6819,17 @@ class GlesDevice final : public Device {
+   uint8_t q_last_vs_kind_ = 0, q_last_fs_kind_ = 0;
+   uint32_t last_patched_fvf_ = 0xFFFFFFFFu;
+   uint32_t last_patched_stride_ = 0;
++  uint32_t last_decoded_fvf_ = 0xFFFFFFFFu;
++  uint32_t last_decoded_stride_ = 0;
++  FvfLayout last_decoded_lay_{};
+ 
+   bool q_has_last_vs_ = false;
+   uint32_t q_last_vs_off_ = 0;
++  bool q_has_last_mtex_ = false;
++  uint32_t q_last_mtex_off_ = 0;
++  int32_t q_last_mtex_flip_ = 0;
++  float q_last_mtex_proj_[16]{};
++  float q_last_mtex_vp_[4]{};
+   bool q_has_last_fs_ = false;
+   uint32_t q_last_fs_off_ = 0;
+   std::array<UboCacheEntry, 16> q_vs_cache_{};
+diff --git a/src/runtime/gl/context.cpp b/src/runtime/gl/context.cpp
+index 8bb6e86..9c3b372 100644
+--- a/src/runtime/gl/context.cpp
++++ b/src/runtime/gl/context.cpp
+@@ -934,26 +934,44 @@ void Context::Light(Enum light, Enum pname, const float* v) {
+   int i = int(light - LIGHT0);
+   if (i < 0 || i >= 8) return Error(INVALID_ENUM, "glLight");
+   LightState& L = lights_[i];
+-  const float* mv = stacks_[0].back().data();
++  auto eq16 = [](const void* a, const void* b) -> bool {
++    uint64_t a0, a1, b0, b1;
++    std::memcpy(&a0, a, 8u);
++    std::memcpy(&a1, static_cast<const uint8_t*>(a) + 8u, 8u);
++    std::memcpy(&b0, b, 8u);
++    std::memcpy(&b1, static_cast<const uint8_t*>(b) + 8u, 8u);
++    return ((a0 ^ b0) | (a1 ^ b1)) == 0u;
++  };
+   bool changed = false;
+   switch (pname) {
+     case AMBIENT:
+-      if (std::memcmp(L.ambient, v, 16u) != 0) { std::memcpy(L.ambient, v, 16u); changed = true; }
++      if (!eq16(L.ambient, v)) { std::memcpy(L.ambient, v, 16u); changed = true; }
+       break;
+     case DIFFUSE:
+-      if (std::memcmp(L.diffuse, v, 16u) != 0) { std::memcpy(L.diffuse, v, 16u); changed = true; }
++      if (!eq16(L.diffuse, v)) { std::memcpy(L.diffuse, v, 16u); changed = true; }
+       break;
+     case SPECULAR:
+-      if (std::memcmp(L.specular, v, 16u) != 0) { std::memcpy(L.specular, v, 16u); changed = true; }
++      if (!eq16(L.specular, v)) { std::memcpy(L.specular, v, 16u); changed = true; }
+       break;
+     case POSITION: {  // stored in eye space: transformed by the modelview now
++      const float* mv = stacks_[0].back().data();
+       float pos[4];
++#if defined(__aarch64__)
++      float32x4_t vv = vld1q_f32(v);
++      float32x4_t r = vmulq_laneq_f32(vld1q_f32(mv + 0), vv, 0);
++      r = vfmaq_laneq_f32(r, vld1q_f32(mv + 4), vv, 1);
++      r = vfmaq_laneq_f32(r, vld1q_f32(mv + 8), vv, 2);
++      r = vfmaq_laneq_f32(r, vld1q_f32(mv + 12), vv, 3);
++      vst1q_f32(pos, r);
++#else
+       for (int r = 0; r < 4; r++)
+         pos[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2] + mv[12 + r] * v[3];
+-      if (std::memcmp(L.position, pos, 16u) != 0) { std::memcpy(L.position, pos, 16u); changed = true; }
++#endif
++      if (!eq16(L.position, pos)) { std::memcpy(L.position, pos, 16u); changed = true; }
+       break;
+     }
+     case SPOT_DIRECTION: {
++      const float* mv = stacks_[0].back().data();
+       float dir[3];
+       for (int r = 0; r < 3; r++)
+         dir[r] = mv[r] * v[0] + mv[4 + r] * v[1] + mv[8 + r] * v[2];
+@@ -2509,12 +2527,22 @@ void Context::DrawVertices(Enum mode, const Sources& src,
+           std::memcpy(o + 28, tp, 8);
+         }
+       } else {
+-        for (size_t k = 0; k < nv; k++, o += 36) {
+-          const size_t v = vptr[k];
+-          std::memcpy(o, pos_ptr + v * pos_st, 12);
+-          std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
+-          std::memcpy(o + 24, &const_col, 4);
+-          std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
++        if (pos_st == 12 && nrm_st == 12 && tc0_st == 8) {
++          for (size_t k = 0; k < nv; k++, o += 36) {
++            const size_t v = vptr[k];
++            std::memcpy(o, pos_ptr + v * 12, 12);
++            std::memcpy(o + 12, nrm_ptr + v * 12, 12);
++            std::memcpy(o + 24, &const_col, 4);
++            std::memcpy(o + 28, tc0_ptr + v * 8, 8);
++          }
++        } else {
++          for (size_t k = 0; k < nv; k++, o += 36) {
++            const size_t v = vptr[k];
++            std::memcpy(o, pos_ptr + v * pos_st, 12);
++            std::memcpy(o + 12, nrm_ptr + v * nrm_st, 12);
++            std::memcpy(o + 24, &const_col, 4);
++            std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
++          }
+         }
+       }
+     } else if (!normals && has_col && !col_d3d && col_rgba && has_tc0) {
+@@ -2551,31 +2579,82 @@ void Context::DrawVertices(Enum mode, const Sources& src,
+           std::memcpy(o + 16, tp, 8);
+         }
+       } else {
+-        for (size_t k = 0; k < nv; k++, o += 24) {
++        if (pos_st == 12 && col_st == 4 && tc0_st == 8) {
++          for (size_t k = 0; k < nv; k++, o += 24) {
++            const size_t v = vptr[k];
++            std::memcpy(o, pos_ptr + v * 12, 12);
++            uint32_t rgba;
++            std::memcpy(&rgba, col_ptr + v * 4, 4);
++            uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
++            std::memcpy(o + 12, &c, 4);
++            std::memcpy(o + 16, tc0_ptr + v * 8, 8);
++          }
++        } else {
++          for (size_t k = 0; k < nv; k++, o += 24) {
++            const size_t v = vptr[k];
++            std::memcpy(o, pos_ptr + v * pos_st, 12);
++            uint32_t rgba;
++            std::memcpy(&rgba, col_ptr + v * col_st, 4);
++            uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
++            std::memcpy(o + 12, &c, 4);
++            std::memcpy(o + 16, tc0_ptr + v * tc0_st, 8);
++          }
++        }
++      }
++    } else if (normals && !has_nrm && has_col && !col_d3d && col_rgba && has_tc0) {
++      // WC3 UI button quads with lighting on + constant normal + per-vertex color + tc0.
++      const float cn0 = current_.normal[0], cn1 = current_.normal[1], cn2 = current_.normal[2];
++      if (contig) {
++        const uint8_t* __restrict pp = pos_ptr + size_t(base_v) * pos_st;
++        const uint8_t* __restrict cp = col_ptr + size_t(base_v) * col_st;
++        const uint8_t* __restrict tp = tc0_ptr + size_t(base_v) * tc0_st;
++        size_t k = 0;
++#if defined(__aarch64__)
++        if (pos_st == 12 && col_st == 4 && tc0_st == 8) {
++          static constexpr uint8_t kSwizIdx[16] = {
++              2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15};
++          const uint8x16_t swiz = vld1q_u8(kSwizIdx);
++          for (; k + 4 <= nv; k += 4, o += 144, pp += 48, cp += 16, tp += 32) {
++            uint32x4_t cols = vreinterpretq_u32_u8(vqtbl1q_u8(vld1q_u8(cp), swiz));
++            uint32_t cbuf[4];
++            vst1q_u32(cbuf, cols);
++            for (size_t j = 0; j < 4; j++) {
++              uint8_t* __restrict oj = o + j * 36;
++              std::memcpy(oj, pp + j * 12, 12);
++              std::memcpy(oj + 12, &cn0, 4);
++              std::memcpy(oj + 16, &cn1, 4);
++              std::memcpy(oj + 20, &cn2, 4);
++              std::memcpy(oj + 24, &cbuf[j], 4);
++              std::memcpy(oj + 28, tp + j * 8, 8);
++            }
++          }
++        }
++#endif
++        for (; k < nv; k++, o += 36, pp += pos_st, cp += col_st, tp += tc0_st) {
++          std::memcpy(o, pp, 12);
++          std::memcpy(o + 12, &cn0, 4);
++          std::memcpy(o + 16, &cn1, 4);
++          std::memcpy(o + 20, &cn2, 4);
++          uint32_t rgba;
++          std::memcpy(&rgba, cp, 4);
++          uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
++          std::memcpy(o + 24, &c, 4);
++          std::memcpy(o + 28, tp, 8);
++        }
++      } else {
++        for (size_t k = 0; k < nv; k++, o += 36) {
+           const size_t v = vptr[k];
+           std::memcpy(o, pos_ptr + v * pos_st, 12);
++          std::memcpy(o + 12, &cn0, 4);
++          std::memcpy(o + 16, &cn1, 4);
++          std::memcpy(o + 20, &cn2, 4);
+           uint32_t rgba;
+           std::memcpy(&rgba, col_ptr + v * col_st, 4);
+           uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
+-          std::memcpy(o + 12, &c, 4);
+-          std::memcpy(o + 16, tc0_ptr + v * tc0_st, 8);
++          std::memcpy(o + 24, &c, 4);
++          std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
+         }
+       }
+-    } else if (normals && !has_nrm && has_col && !col_d3d && col_rgba && has_tc0) {
+-      // WC3 UI button quads with lighting on + constant normal + per-vertex color + tc0.
+-      const float cn0 = current_.normal[0], cn1 = current_.normal[1], cn2 = current_.normal[2];
+-      for (size_t k = 0; k < nv; k++, o += 36) {
+-        const size_t v = contig ? (base_v + k) : vptr[k];
+-        std::memcpy(o, pos_ptr + v * pos_st, 12);
+-        std::memcpy(o + 12, &cn0, 4);
+-        std::memcpy(o + 16, &cn1, 4);
+-        std::memcpy(o + 20, &cn2, 4);
+-        uint32_t rgba;
+-        std::memcpy(&rgba, col_ptr + v * col_st, 4);
+-        uint32_t c = (rgba & 0xFF00FF00u) | ((rgba & 0x00FF0000u) >> 16) | ((rgba & 0x000000FFu) << 16);
+-        std::memcpy(o + 24, &c, 4);
+-        std::memcpy(o + 28, tc0_ptr + v * tc0_st, 8);
+-      }
+     } else {
+       for (size_t k = 0; k < nv; k++, o += stride) {
+         const size_t v = contig ? (base_v + k) : vptr[k];
+-- 
+2.43.0
+
