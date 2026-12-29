@@ -1,0 +1,920 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 1182910..22fe3e4 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -61,6 +61,14 @@ std::mutex g_ctrl_overlay_mu;
+ CtrlOverlayData g_ctrl_overlay_data{};
+ std::atomic<uint64_t> g_ctrl_overlay_rev{0};
+ 
++std::mutex g_aim_overlay_mu;
++AimOverlayState g_aim_overlay_state{};
++
++std::mutex g_world_vp_mu;
++bool g_world_vp_valid = false;
++float g_world_vp[16] = {};
++float g_world_vp_nx = 0.0f, g_world_vp_ny = 0.0f, g_world_vp_nw = 1.0f, g_world_vp_nh = 1.0f;
++
+ void InitCtrlOverlayFromEnv() {
+   std::call_once(g_ctrl_overlay_once, [] {
+     if (const char* e = std::getenv("REFROZEN_CTRL_OVERLAY"); e && *e) {
+@@ -186,6 +194,55 @@ bool GetCtrlOverlaySnapshot(CtrlOverlayMode& out_mode, uint64_t& out_rev, CtrlOv
+   return true;
+ }
+ 
++void SetAimOverlayState(const AimOverlayState& state) {
++  std::lock_guard<std::mutex> lk(g_aim_overlay_mu);
++  g_aim_overlay_state = state;
++}
++
++AimOverlayState GetAimOverlayState() {
++  std::lock_guard<std::mutex> lk(g_aim_overlay_mu);
++  return g_aim_overlay_state;
++}
++
++void SetWorldViewProj(const float vp_mat[16], float vp_nx, float vp_ny, float vp_nw, float vp_nh) {
++  std::lock_guard<std::mutex> lk(g_world_vp_mu);
++  std::memcpy(g_world_vp, vp_mat, sizeof(g_world_vp));
++  g_world_vp_nx = vp_nx;
++  g_world_vp_ny = vp_ny;
++  g_world_vp_nw = vp_nw;
++  g_world_vp_nh = vp_nh;
++  g_world_vp_valid = true;
++}
++
++bool ProjectWorldToScreen(float wx, float wy, float wz, int guest_w, int guest_h,
++                          float& out_sx, float& out_sy) {
++  float m[16];
++  float nx, ny, nw, nh;
++  {
++    std::lock_guard<std::mutex> lk(g_world_vp_mu);
++    if (!g_world_vp_valid) return false;
++    std::memcpy(m, g_world_vp, sizeof(m));
++    nx = g_world_vp_nx;
++    ny = g_world_vp_ny;
++    nw = g_world_vp_nw;
++    nh = g_world_vp_nh;
++  }
++  // Column-major 4x4 matrix multiply: clip = M * vec4(wx, wy, wz, 1.0)
++  const float cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
++  const float cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
++  const float cz = m[2] * wx + m[6] * wy + m[10] * wz + m[14];
++  const float cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
++  if (!(cw > 1e-4f) || !std::isfinite(cw)) return false;
++  const float inv_w = 1.0f / cw;
++  const float ndc_x = cx * inv_w;
++  const float ndc_y = cy * inv_w;
++  const float ndc_z = cz * inv_w;
++  if (ndc_z < -1.1f || ndc_z > 1.1f) return false;
++  out_sx = (nx + (ndc_x * 0.5f + 0.5f) * nw) * float(guest_w);
++  out_sy = (ny + (0.5f - ndc_y * 0.5f) * nh) * float(guest_h);
++  return std::isfinite(out_sx) && std::isfinite(out_sy);
++}
++
+ Rect FitRect(int src_w, int src_h, int dst_w, int dst_h) {
+   if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return {0, 0, dst_w, dst_h};
+   int64_t w = dst_w, h = dst_h;
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 5360738..235890d 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -355,6 +355,30 @@ CtrlOverlayMode GetCtrlOverlayMode();
+ // Returns true if out was updated because rev differed from *in_out_rev (or mode is visible).
+ bool GetCtrlOverlaySnapshot(CtrlOverlayMode& out_mode, uint64_t& out_rev, CtrlOverlayData& out);
+ 
++// Real-time Auto-Aim 2D overlay (Target Reticle + Hero-to-Cursor Raycast Line).
++struct AimOverlayState {
++  bool active = false;        // true only while WC3 is in CTargetMode
++  bool show_reticle = false;  // draw tracking corner-bracket reticle around target
++  float reticle_x = 0.0f;     // client pixels (0..guest_w)
++  float reticle_y = 0.0f;     // client pixels (0..guest_h)
++  uint8_t reticle_color = 0;  // 0=Red(Enemy), 1=Green(Ally), 2=Cyan(Self), 3=Yellow(AoE)
++  bool show_ray = false;      // draw simple Hero -> Cursor raycast line (PointOnly)
++  float ray_x0 = 0.0f;        // Hero projected screen X
++  float ray_y0 = 0.0f;        // Hero projected screen Y
++  float ray_x1 = 0.0f;        // Cursor screen X
++  float ray_y1 = 0.0f;        // Cursor screen Y
++  int guest_w = 640;
++  int guest_h = 480;
++};
++
++void SetAimOverlayState(const AimOverlayState& state);
++AimOverlayState GetAimOverlayState();
++
++// Main 3D world camera ViewProjection snapshot (column-major proj * view, normalized viewport).
++void SetWorldViewProj(const float vp_mat[16], float vp_nx, float vp_ny, float vp_nw, float vp_nh);
++bool ProjectWorldToScreen(float wx, float wy, float wz, int guest_w, int guest_h,
++                          float& out_sx, float& out_sy);
++
+ // Vertex size in bytes for a D3D7 FVF code.
+ uint32_t FvfStride(uint32_t fvf);
+ uint32_t PrimitiveCountFromVertices(uint32_t prim_type, uint32_t verts);
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 620c818..620ed0c 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2239,6 +2239,7 @@ class GlesDevice final : public Device {
+     tex_meta_[id] = t;
+ 
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kCreateTex;
+@@ -2270,6 +2271,7 @@ class GlesDevice final : public Device {
+       }
+     }
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kDestroyTex;
+@@ -2290,6 +2292,7 @@ class GlesDevice final : public Device {
+     if (w <= 0 || h <= 0) return;
+ 
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kFillTex;
+@@ -2330,6 +2333,7 @@ class GlesDevice final : public Device {
+     tex_meta_[id] = t;
+ 
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kCreateCubeTex;
+@@ -2426,6 +2430,7 @@ class GlesDevice final : public Device {
+     current_depth_ = depth;
+     UpdateMtPassState();
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     EmitSetTarget(sl);
+   }
+@@ -2438,6 +2443,7 @@ class GlesDevice final : public Device {
+     current_depth_ = depth;
+     UpdateMtPassState();
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     EmitSetTarget(sl);
+   }
+@@ -2726,6 +2732,7 @@ class GlesDevice final : public Device {
+     if (rs_[174]) area = Intersect(area, scissor_);
+ 
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kClear;
+@@ -2790,6 +2797,17 @@ class GlesDevice final : public Device {
+       last_decoded_stride_ = stride;
+     }
+     const FvfLayout& lay = last_decoded_lay_;
++    if (!frame_world_vp_captured_ && current_color_ == 0 && lay.pos_kind == 0 &&
++        std::fabs(proj_[15]) < 0.5f &&
++        raw_viewport_.width > uint32_t(std::max(logical_w_, 1) / 2) &&
++        raw_viewport_.height > uint32_t(std::max(logical_h_, 1) / 2)) {
++      Mat wvp = Mul(Mul(world_[0], view_), proj_);
++      const float lw = float(std::max(logical_w_, 1));
++      const float lh = float(std::max(logical_h_, 1));
++      SetWorldViewProj(wvp.data(), float(raw_viewport_.x) / lw, float(raw_viewport_.y) / lh,
++                       float(raw_viewport_.width) / lw, float(raw_viewport_.height) / lh);
++      frame_world_vp_captured_ = true;
++    }
+     if (hybrid_3d_bb_ && current_color_ == 0 && !mt_hybrid_on_fbo0_ &&
+         (lay.pos_kind == 1 || std::fabs(proj_[15]) > 0.5f)) {
+       TransitionHybridToFbo0();
+@@ -3992,6 +4010,7 @@ class GlesDevice final : public Device {
+       win_h_ = cur_wh;
+     }
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     sl.draws_in_frame = draws_in_frame_;
+     sl.draws_fast1 = draws_fast1_;
+@@ -4381,6 +4400,7 @@ class GlesDevice final : public Device {
+ 
+   void TransitionHybridToFbo0() {
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+     AsyncOp op{};
+     op.kind = AsyncOpKind::kHybridBlit3D;
+@@ -4579,6 +4599,9 @@ class GlesDevice final : public Device {
+     if (osd_prog_) { glDeleteProgram(osd_prog_); osd_prog_ = 0; }
+     if (osd_tex_) { glDeleteTextures(1, &osd_tex_); osd_tex_ = 0; }
+     if (ctrl_overlay_tex_) { glDeleteTextures(1, &ctrl_overlay_tex_); ctrl_overlay_tex_ = 0; }
++    if (aim_prog_) { glDeleteProgram(aim_prog_); aim_prog_ = 0; }
++    if (aim_vbo_) { glDeleteBuffers(1, &aim_vbo_); aim_vbo_ = 0; }
++    if (aim_vao_) { glDeleteVertexArrays(1, &aim_vao_); aim_vao_ = 0; }
+     if (movie_yuv_prog_) { glDeleteProgram(movie_yuv_prog_); movie_yuv_prog_ = 0; }
+     if (movie_tex_y_) { glDeleteTextures(1, &movie_tex_y_); movie_tex_y_ = 0; }
+     if (movie_tex_u_) { glDeleteTextures(1, &movie_tex_u_); movie_tex_u_ = 0; }
+@@ -5078,6 +5101,7 @@ class GlesDevice final : public Device {
+       SubmitCurrentSlot(false);
+     }
+     StagingSlot& sl = CurSlot();
++    frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
+ 
+     const auto* s = static_cast<const uint8_t*>(src);
+@@ -5766,7 +5790,9 @@ class GlesDevice final : public Device {
+     Rect r = {0, 0, win_w_, win_h_};
+     const bool draw_fps = IsFpsOsdEnabled();
+     const bool draw_ctrl = (GetCtrlOverlayMode() != CtrlOverlayMode::Hidden);
+-    if (draw_fps || draw_ctrl) {
++    const AimOverlayState aim_st = GetAimOverlayState();
++    const bool draw_aim = aim_st.active && (aim_st.show_reticle || aim_st.show_ray);
++    if (draw_aim || draw_fps || draw_ctrl) {
+       if (bound_vao_ != vao_) {
+         glBindVertexArray(vao_);
+         bound_vao_ = vao_;
+@@ -5776,6 +5802,7 @@ class GlesDevice final : public Device {
+       glDisable(GL_STENCIL_TEST);
+       glDisable(GL_CULL_FACE);
+       glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++      if (draw_aim) DrawAimOverlay(aim_st, r, win_w_, win_h_);
+       if (draw_fps) DrawFpsOsd(r, win_w_, win_h_);
+       if (draw_ctrl) DrawCtrlOverlay(r, win_w_, win_h_);
+       InvalidateState();
+@@ -5830,6 +5857,10 @@ class GlesDevice final : public Device {
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GLint(filt));
+     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+ 
++    const AimOverlayState aim_st = GetAimOverlayState();
++    if (aim_st.active && (aim_st.show_reticle || aim_st.show_ray)) {
++      DrawAimOverlay(aim_st, r, win_w_, win_h_);
++    }
+     if (IsFpsOsdEnabled()) DrawFpsOsd(r, win_w_, win_h_);
+     if (GetCtrlOverlayMode() != CtrlOverlayMode::Hidden) DrawCtrlOverlay(r, win_w_, win_h_);
+ 
+@@ -6012,6 +6043,134 @@ class GlesDevice final : public Device {
+     return true;
+   }
+ 
++  void DrawAimOverlay(const AimOverlayState& st, const Rect& dst_rect, int win_w, int win_h) {
++    static constexpr const char* kAimVs = R"(#version 320 es
++precision mediump float;
++layout(location=0) in vec2 a_pos;
++void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
++)";
++    static constexpr const char* kAimFs = R"(#version 320 es
++precision mediump float;
++uniform vec4 u_color;
++out vec4 o_col;
++void main() { o_col = u_color; }
++)";
++    if (!aim_prog_) {
++      GLuint vs = CompileShader(GL_VERTEX_SHADER, kAimVs, "aim.vert");
++      GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kAimFs, "aim.frag");
++      if (vs && fs) aim_prog_ = LinkProgram(vs, fs, "aim");
++      if (vs) glDeleteShader(vs);
++      if (fs) glDeleteShader(fs);
++      if (!aim_prog_) return;
++      aim_color_loc_ = glGetUniformLocation(aim_prog_, "u_color");
++      glGenVertexArrays(1, &aim_vao_);
++      glGenBuffers(1, &aim_vbo_);
++      glBindVertexArray(aim_vao_);
++      glBindBuffer(GL_ARRAY_BUFFER, aim_vbo_);
++      glEnableVertexAttribArray(0);
++      glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8, nullptr);
++      bound_vao_ = aim_vao_;
++    }
++
++    const int rw = std::max(dst_rect.right - dst_rect.left, 1);
++    const int rh = std::max(dst_rect.bottom - dst_rect.top, 1);
++    const float gw = float(std::max(st.guest_w, 1));
++    const float gh = float(std::max(st.guest_h, 1));
++    auto to_ndc = [&](float gx, float gy, float& nx, float& ny) {
++      nx = (gx / gw) * 2.0f - 1.0f;
++      ny = 1.0f - (gy / gh) * 2.0f;
++    };
++    std::vector<float> bg_verts;
++    std::vector<float> fg_verts;
++    bg_verts.reserve(160);
++    fg_verts.reserve(160);
++    auto push_tri = [](std::vector<float>& v, float x0, float y0, float x1, float y1, float x2, float y2) {
++      v.push_back(x0); v.push_back(y0);
++      v.push_back(x1); v.push_back(y1);
++      v.push_back(x2); v.push_back(y2);
++    };
++    auto add_rect = [&](std::vector<float>& v, float x0, float y0, float x1, float y1) {
++      float nx0, ny0, nx1, ny1;
++      to_ndc(x0, y0, nx0, ny0);
++      to_ndc(x1, y1, nx1, ny1);
++      push_tri(v, nx0, ny0, nx1, ny0, nx1, ny1);
++      push_tri(v, nx0, ny0, nx1, ny1, nx0, ny1);
++    };
++    auto add_seg = [&](std::vector<float>& v, float x0, float y0, float x1, float y1, float half_w) {
++      float dx = x1 - x0, dy = y1 - y0;
++      float len = std::hypot(dx, dy);
++      if (len < 1.0f) return;
++      float px = (-dy / len) * half_w;
++      float py = (dx / len) * half_w;
++      float ax, ay, bx, by, cx, cy, dx2, dy2;
++      to_ndc(x0 + px, y0 + py, ax, ay);
++      to_ndc(x0 - px, y0 - py, bx, by);
++      to_ndc(x1 - px, y1 - py, cx, cy);
++      to_ndc(x1 + px, y1 + py, dx2, dy2);
++      push_tri(v, ax, ay, bx, by, cx, cy);
++      push_tri(v, ax, ay, cx, cy, dx2, dy2);
++    };
++
++    if (st.show_ray) {
++      add_seg(bg_verts, st.ray_x0, st.ray_y0, st.ray_x1, st.ray_y1, 2.2f);
++      add_seg(fg_verts, st.ray_x0, st.ray_y0, st.ray_x1, st.ray_y1, 1.1f);
++      add_rect(bg_verts, st.ray_x1 - 4.0f, st.ray_y1 - 4.0f, st.ray_x1 + 4.0f, st.ray_y1 + 4.0f);
++      add_rect(fg_verts, st.ray_x1 - 2.5f, st.ray_y1 - 2.5f, st.ray_x1 + 2.5f, st.ray_y1 + 2.5f);
++    }
++    if (st.show_reticle) {
++      const float cx = st.reticle_x, cy = st.reticle_y;
++      const float r = 14.0f, arm = 6.0f, t = 2.0f;
++      // 4 corner brackets (bg dark outline + fg colored)
++      auto add_corner = [&](float sx, float sy) {
++        const float x0 = cx + sx * r;
++        const float y0 = cy + sy * r;
++        const float hx0 = std::min(x0, x0 - sx * arm);
++        const float hx1 = std::max(x0, x0 - sx * arm);
++        const float hy0 = (sy < 0) ? y0 : (y0 - t);
++        const float hy1 = (sy < 0) ? (y0 + t) : y0;
++        add_rect(bg_verts, hx0 - 1.0f, hy0 - 1.0f, hx1 + 1.0f, hy1 + 1.0f);
++        add_rect(fg_verts, hx0, hy0, hx1, hy1);
++        const float vx0 = (sx < 0) ? x0 : (x0 - t);
++        const float vx1 = (sx < 0) ? (x0 + t) : x0;
++        const float vy0 = std::min(y0, y0 - sy * arm);
++        const float vy1 = std::max(y0, y0 - sy * arm);
++        add_rect(bg_verts, vx0 - 1.0f, vy0 - 1.0f, vx1 + 1.0f, vy1 + 1.0f);
++        add_rect(fg_verts, vx0, vy0, vx1, vy1);
++      };
++      add_corner(-1.0f, -1.0f);
++      add_corner(1.0f, -1.0f);
++      add_corner(-1.0f, 1.0f);
++      add_corner(1.0f, 1.0f);
++      add_rect(bg_verts, cx - 2.5f, cy - 2.5f, cx + 2.5f, cy + 2.5f);
++      add_rect(fg_verts, cx - 1.5f, cy - 1.5f, cx + 1.5f, cy + 1.5f);
++    }
++
++    if (fg_verts.empty()) return;
++    glViewport(dst_rect.left, win_h - dst_rect.bottom, rw, rh);
++    glEnable(GL_BLEND);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    UseProgram(aim_prog_);
++    if (bound_vao_ != aim_vao_) {
++      glBindVertexArray(aim_vao_);
++      bound_vao_ = aim_vao_;
++    }
++    glBindBuffer(GL_ARRAY_BUFFER, aim_vbo_);
++    if (!bg_verts.empty()) {
++      glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(bg_verts.size() * sizeof(float)), bg_verts.data(), GL_STREAM_DRAW);
++      glUniform4f(aim_color_loc_, 0.0f, 0.0f, 0.0f, 0.72f);
++      glDrawArrays(GL_TRIANGLES, 0, GLsizei(bg_verts.size() / 2));
++    }
++    float cr = 1.0f, cg = 0.22f, cb = 0.22f;
++    if (st.reticle_color == 1) { cr = 0.22f; cg = 0.95f; cb = 0.35f; }
++    else if (st.reticle_color == 2) { cr = 0.20f; cg = 0.88f; cb = 1.0f; }
++    else if (st.reticle_color == 3) { cr = 1.0f; cg = 0.88f; cb = 0.20f; }
++    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(fg_verts.size() * sizeof(float)), fg_verts.data(), GL_STREAM_DRAW);
++    glUniform4f(aim_color_loc_, cr, cg, cb, 0.95f);
++    glDrawArrays(GL_TRIANGLES, 0, GLsizei(fg_verts.size() / 2));
++    glBindVertexArray(vao_);
++    bound_vao_ = vao_;
++  }
++
+   void DrawFpsOsd(const Rect& dst_rect, int win_w, int win_h) {
+     if (!osd_prog_) {
+       GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "osd.vert");
+@@ -7619,6 +7778,9 @@ class GlesDevice final : public Device {
+   CtrlOverlayMode ctrl_overlay_mode_ = CtrlOverlayMode::Hidden;
+   uint64_t ctrl_overlay_rev_ = 0;
+   CtrlOverlayData ctrl_overlay_data_{};
++  bool frame_world_vp_captured_ = false;
++  GLuint aim_prog_ = 0, aim_vao_ = 0, aim_vbo_ = 0;
++  GLint aim_color_loc_ = -1;
+   GLuint movie_yuv_prog_ = 0;
+   GLuint movie_tex_y_ = 0, movie_tex_u_ = 0, movie_tex_v_ = 0;
+   int movie_tex_w_ = 0, movie_tex_h_ = 0;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 840c077..5ad185c 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1396,6 +1396,7 @@ struct CtrlProfile {
+   RightStickMode right_mode = RightStickMode::Pan;
+   DpadMode dpad_mode = DpadMode::Pan;
+   bool camera_follow = false;
++  bool auto_aim = false;
+   float move_radius = 110.0f;
+   uint32_t move_interval_ms = 140;
+   float move_world_dist = 250.0f;
+@@ -1746,6 +1747,8 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+       else p.dpad_mode = DpadMode::Pan;
+     } else if (k == "camera_follow") {
+       p.camera_follow = (lval == "1" || lval == "true" || lval == "yes");
++    } else if (k == "auto_aim") {
++      p.auto_aim = (lval == "1" || lval == "true" || lval == "yes");
+     } else if (k == "move_radius") {
+       char* end = nullptr;
+       float f = std::strtof(val.c_str(), &end);
+@@ -1969,6 +1972,30 @@ void PumpGamepadBridge() {
+   static CtrlAction last_cast_act{};
+   static Uint64 last_cast_ns = 0;
+ 
++  // Smart Auto-Aim, D-Pad Left/Right Target Cycling & Real-time Reticle/Raycast state.
++  enum class TargetClass : uint8_t { EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointOnly };
++  struct AimCandidate {
++    uint32_t unit_va = 0;     // CUnit* for live tracking (0 = static point / portrait)
++    float sx = 0.0f, sy = 0.0f;
++    float score = 0.0f;
++    uint8_t color = 0;        // 0=Red, 1=Green, 2=Cyan, 3=Yellow
++    bool is_portrait = false;
++    bool is_hero = false;
++  };
++  static bool pending_aim_active = false;
++  static bool pending_aim_quick = false;
++  static int pending_aim_saved_x = 0, pending_aim_saved_y = 0;
++  static int pending_aim_ticks = 0;
++  static TargetClass aim_class = TargetClass::EnemyUnit;
++  static std::vector<AimCandidate> aim_candidates;
++  static int aim_idx = -1;
++  static uint32_t locked_unit_va = 0;
++  static bool locked_is_portrait = false;
++  static float locked_static_x = 0.0f, locked_static_y = 0.0f;
++  static uint8_t locked_color = 0;
++  static bool aim_overlay_was_active = false;
++  static bool prev_aim_dpad_lr[2] = {};  // [0]=left, [1]=right
++
+   if (!init_done) {
+     init_done = true;
+     const char* env = Env("GAMEPAD");
+@@ -2152,6 +2179,258 @@ void PumpGamepadBridge() {
+     if (!safe_rd32(game_ui + 0x1B4u, cur_mode)) return false;
+     return cur_mode == tgt_mode;
+   };
++  auto safe_rdf32_early = [&](uint32_t va, float& out) -> bool {
++    uint32_t bits = 0;
++    if (!safe_rd32(va, bits)) return false;
++    std::memcpy(&out, &bits, sizeof(out));
++    return std::isfinite(out);
++  };
++  auto resolve_wc3_handle = [&](uint32_t h, uint32_t tag) -> uint32_t {
++    uint32_t tbl = 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) return 0;
++    const uint32_t hi = h >> 31;
++    const uint32_t idx = h & 0x7FFFFFFFu;
++    uint32_t limit = 0, arr = 0;
++    if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) || idx >= limit) return 0;
++    if (!safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) return 0;
++    uint32_t sentinel = 0, obj = 0, otag = 0;
++    if (!safe_rd32(arr + idx * 8u, sentinel) || sentinel != 0xFFFFFFFEu) return 0;
++    if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj == 0) return 0;
++    if (!safe_rd32(obj + 0x18u, otag) || otag != tag) return 0;
++    return obj;
++  };
++  auto get_local_game_info = [&](uint32_t& out_local_slot, uint32_t& out_ally_mask, uint32_t& out_sel_unit) -> bool {
++    out_local_slot = 0;
++    out_ally_mask = 1u;
++    out_sel_unit = 0;
++    uint32_t gw = 0, slot_word = 0;
++    if (!safe_rd32(0x6FAB65F4u, gw) || gw == 0) return false;
++    if (!safe_rd32(gw + 0x28u, slot_word)) return false;
++    out_local_slot = slot_word & 0xFFFFu;
++    if (out_local_slot >= 16u) return false;
++    out_ally_mask = 1u << out_local_slot;
++    uint32_t p_local = 0;
++    if (!safe_rd32(gw + 0x58u + out_local_slot * 4u, p_local) || p_local == 0) return true;
++    uint32_t al = 0, h0 = 0, h1 = 0, amask = 0;
++    if (safe_rd32(p_local + 0x38u, al) && al != 0 &&
++        safe_rd32(al + 0x40u, h0) && safe_rd32(al + 0x44u, h1)) {
++      uint32_t al_obj = resolve_wc3_handle(h0, h1);
++      if (al_obj && safe_rd32(al_obj + 0x78u, amask)) {
++        out_ally_mask = amask | (1u << out_local_slot);
++      }
++    }
++    // Selected active subgroup unit (CSelectionWar3 = [p_local+0x34] -> +0x20C subgroup)
++    uint32_t sel = 0, sub = 0, cnt = 0, list_ptr = 0;
++    if (safe_rd32(p_local + 0x34u, sel) && sel != 0 &&
++        safe_rd32(sel + 0x20Cu, sub) && sub != 0 &&
++        safe_rd32(sub + 0x10u, cnt) && cnt > 0 &&
++        safe_rd32(sub + 0x0Cu, list_ptr) && list_ptr != 0) {
++      uint32_t node_u = 0, vt = 0;
++      // Try direct unit pointer or first linked node (+0x04 / +0x08)
++      for (uint32_t off : {0x0u, 0x4u, 0x8u}) {
++        if (safe_rd32(list_ptr + off, node_u) && safe_rd32(node_u, vt) && vt == 0x6F931934u) {
++          out_sel_unit = node_u;
++          break;
++        }
++      }
++    }
++    return true;
++  };
++  auto read_target_class = [&]() -> TargetClass {
++    uint32_t game_ui = 0, tgt = 0, mode_flags = 0, aoe_ptr = 0;
++    if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return TargetClass::EnemyUnit;
++    if (!safe_rd32(game_ui + 0x210u, tgt) || tgt == 0) return TargetClass::EnemyUnit;
++    safe_rd32(tgt + 0x14u, mode_flags);
++    safe_rd32(tgt + 0x30u, aoe_ptr);
++    const bool is_aoe = (aoe_ptr != 0) || ((mode_flags & 0x10u) != 0);
++    if (is_aoe) return TargetClass::AoE;
++    const bool allow_point = (mode_flags & 0x02u) != 0;
++    const bool allow_unit = (mode_flags & 0x04u) != 0;
++    if (allow_point && !allow_unit) return TargetClass::PointOnly;
++    uint32_t h0 = 0, h1 = 0, ab_targs = 0;
++    if (safe_rd32(tgt + 0x18u, h0) && safe_rd32(tgt + 0x1Cu, h1)) {
++      uint32_t ag = resolve_wc3_handle(h0, h1);
++      uint32_t sig = 0, ab = 0;
++      if (ag && safe_rd32(ag + 0x0Cu, sig) && sig == 0x2B61676Cu &&
++          safe_rd32(ag + 0x54u, ab) && ab != 0) {
++        safe_rd32(ab + 0x6Cu, ab_targs);
++      }
++    }
++    const bool en = (ab_targs & 0x00010000u) != 0;   // enemies
++    const bool al = (ab_targs & 0x00006000u) != 0;   // allies | player (friend)
++    const bool sf = (ab_targs & 0x00001000u) != 0;   // self
++    if (en && (al || sf)) return TargetClass::BothUnit;
++    if ((al || sf) && !en) return TargetClass::AllyUnit;
++    return TargetClass::EnemyUnit;
++  };
++  auto get_unit_screen_pos = [&](uint32_t u, float& out_sx, float& out_sy) -> bool {
++    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
++    if (!safe_rdf32_early(u + 0x284u, wx) ||
++        !safe_rdf32_early(u + 0x288u, wy) ||
++        !safe_rdf32_early(u + 0x28Cu, wz)) return false;
++    return gfx::ProjectWorldToScreen(wx, wy, wz + 40.0f, guest_w, guest_h, out_sx, out_sy);
++  };
++  auto build_aim_candidates = [&](TargetClass tcls, std::vector<AimCandidate>& out) {
++    out.clear();
++    uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0;
++    if (!get_local_game_info(local_slot, ally_mask, sel_unit)) return;
++    uint32_t tbl = 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) return;
++
++    struct RawUnit {
++      uint32_t va = 0;
++      float wx = 0.0f, wy = 0.0f, wz = 0.0f;
++      float sx = 0.0f, sy = 0.0f;
++      float hp_ratio = 1.0f;
++      bool is_hero = false;
++      bool is_ally = false;
++      bool is_self = false;
++    };
++    std::vector<RawUnit> vis_units;
++    vis_units.reserve(48);
++
++    float hero_wx = 0.0f, hero_wy = 0.0f;
++    bool has_hero_pos = false;
++    if (sel_unit && safe_rdf32_early(sel_unit + 0x284u, hero_wx) &&
++        safe_rdf32_early(sel_unit + 0x288u, hero_wy)) {
++      has_hero_pos = true;
++    }
++
++    for (int hi = 0; hi < 2; hi++) {
++      uint32_t limit = 0, arr = 0;
++      if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++          !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++      const uint32_t cap = std::min<uint32_t>(limit, 16000u);
++      for (uint32_t idx = 0; idx < cap; idx++) {
++        uint32_t sent = 0, obj = 0, sig = 0, u = 0, vt = 0;
++        if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++        if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++        if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++        if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u) continue;
++        if (!safe_rd32(u, vt) || vt != 0x6F931934u) continue;
++
++        uint32_t f20 = 0, f5c = 0, own = 0, tid = 0, v148 = 0, v14c = 0;
++        if (!safe_rd32(u + 0x20u, f20) || (f20 & 0x10u) != 0) continue;           // dead
++        if (!safe_rd32(u + 0x5Cu, f5c) || (f5c & 0x20000100u) != 0) continue;    // hidden/locust
++        if (!safe_rd32(u + 0x58u, own) || own == 15u || own >= 16u) continue;    // neutral passive
++        if (!safe_rd32(u + 0x148u, v148) || !safe_rd32(u + 0x14Cu, v14c)) continue;
++        if (((v148 | v14c) & (1u << local_slot)) == 0) continue;                 // fog-of-war safe!
++
++        float wx = 0.0f, wy = 0.0f, wz = 0.0f, sx = 0.0f, sy = 0.0f;
++        if (!safe_rdf32_early(u + 0x284u, wx) || !safe_rdf32_early(u + 0x288u, wy) ||
++            !safe_rdf32_early(u + 0x28Cu, wz)) continue;
++        if (!gfx::ProjectWorldToScreen(wx, wy, wz + 40.0f, guest_w, guest_h, sx, sy)) continue;
++        if (sx < 16.0f || sx > float(guest_w - 16) || sy < 36.0f || sy > float(guest_h) * 0.74f) continue;
++
++        safe_rd32(u + 0x30u, tid);
++        const uint8_t c0 = static_cast<uint8_t>((tid >> 24) & 0xFFu);
++        const bool is_hero = (c0 >= 'A' && c0 <= 'Z');
++        const bool is_ally = ((ally_mask & (1u << own)) != 0);
++        if (!has_hero_pos && own == local_slot && is_hero) {
++          sel_unit = u;
++          hero_wx = wx;
++          hero_wy = wy;
++          has_hero_pos = true;
++        }
++        float hp_ratio = 1.0f;
++        uint32_t lh0 = 0, lh1 = 0;
++        if (safe_rd32(u + 0xA0u, lh0) && safe_rd32(u + 0xA4u, lh1)) {
++          uint32_t life = resolve_wc3_handle(lh0, lh1);
++          float hp = 0.0f, mhp = 0.0f;
++          if (life && safe_rdf32_early(life + 0x78u, hp) && safe_rdf32_early(life + 0x84u, mhp) && mhp > 1.0f) {
++            hp_ratio = std::clamp(hp / mhp, 0.0f, 1.0f);
++          }
++        }
++        vis_units.push_back({u, wx, wy, wz, sx, sy, hp_ratio, is_hero, is_ally, u == sel_unit});
++      }
++    }
++
++    auto dist_hero = [&](const RawUnit& ru) -> float {
++      if (has_hero_pos) return std::hypot(ru.wx - hero_wx, ru.wy - hero_wy);
++      return std::hypot(ru.sx - float(guest_w) * 0.5f, ru.sy - float(guest_h) * 0.45f) * 4.0f;
++    };
++    const float port_x = std::round(0.31563f * float(guest_w));
++    const float port_y = std::round(0.89167f * float(guest_h));
++
++    if (tcls == TargetClass::BothUnit) {
++      // Force Staff / Eul's: Default index 0 = Self (Portrait), D-Pad L/R cycles nearest Heroes then units.
++      out.push_back({0, port_x, port_y, -1000.0f, 2, true, true});
++      for (const auto& ru : vis_units) {
++        if (ru.is_self) continue;
++        float sc = (ru.is_hero ? 0.0f : 10000.0f) + dist_hero(ru);
++        out.push_back({ru.va, ru.sx, ru.sy, sc, uint8_t(ru.is_ally ? 1 : 0), false, ru.is_hero});
++      }
++      std::sort(out.begin() + 1, out.end(), [](const AimCandidate& a, const AimCandidate& b) {
++        return a.score < b.score;
++      });
++    } else if (tcls == TargetClass::AllyUnit) {
++      for (const auto& ru : vis_units) {
++        if (!ru.is_ally || ru.is_self) continue;
++        float sc = (ru.is_hero ? 0.0f : 10000.0f) + ru.hp_ratio * 1000.0f + dist_hero(ru) * 0.05f;
++        out.push_back({ru.va, ru.sx, ru.sy, sc, 1, false, ru.is_hero});
++      }
++      std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
++        return a.score < b.score;
++      });
++      // Append Self (Portrait) at the end (or becomes index 0 if no other allies visible)
++      out.push_back({0, port_x, port_y, 99999.0f, 2, true, true});
++    } else if (tcls == TargetClass::AoE) {
++      // Cluster centroid over visible enemies (Hero weight 3.0, Creep 1.0, radius 300 world units)
++      std::vector<const RawUnit*> enemies;
++      for (const auto& ru : vis_units) if (!ru.is_ally) enemies.push_back(&ru);
++      float best_w = -1.0f, best_cx = 0.0f, best_cy = 0.0f, best_cz = 0.0f;
++      for (const auto* e0 : enemies) {
++        float wsum = 0.0f, sxw = 0.0f, syw = 0.0f, szw = 0.0f;
++        for (const auto* e1 : enemies) {
++          if (std::hypot(e1->wx - e0->wx, e1->wy - e0->wy) <= 300.0f) {
++            const float w = e1->is_hero ? 3.0f : 1.0f;
++            wsum += w;
++            sxw += e1->wx * w;
++            syw += e1->wy * w;
++            szw += e1->wz * w;
++          }
++        }
++        if (wsum > best_w) {
++          best_w = wsum;
++          best_cx = sxw / wsum;
++          best_cy = syw / wsum;
++          best_cz = szw / wsum;
++        }
++      }
++      float csx = 0.0f, csy = 0.0f;
++      if (best_w > 0.0f && gfx::ProjectWorldToScreen(best_cx, best_cy, best_cz + 20.0f, guest_w, guest_h, csx, csy)) {
++        out.push_back({0, csx, csy, -1000.0f, 3, false, true});
++      }
++      for (const auto* e : enemies) {
++        float sc = (e->is_hero ? 0.0f : 10000.0f) + dist_hero(*e);
++        out.push_back({e->va, e->sx, e->sy, sc, 3, false, e->is_hero});
++      }
++      if (out.size() > 1) {
++        std::sort(out.begin() + (best_w > 0.0f ? 1 : 0), out.end(),
++                  [](const AimCandidate& a, const AimCandidate& b) { return a.score < b.score; });
++      }
++    } else {
++      // EnemyUnit or PointOnly (for D-Pad cycling on Hook/Arrow/Shockwave): Hero first, then nearest/lowest HP
++      for (const auto& ru : vis_units) {
++        if (ru.is_ally) continue;
++        float sc = (ru.is_hero ? 0.0f : 10000.0f) + dist_hero(ru) * 0.5f + ru.hp_ratio * 250.0f;
++        out.push_back({ru.va, ru.sx, ru.sy, sc, uint8_t(tcls == TargetClass::PointOnly ? 3 : 0), false, ru.is_hero});
++      }
++      std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
++        return a.score < b.score;
++      });
++    }
++  };
++  auto warp_cursor_to = [&](float tx, float ty) {
++    const int ix = std::clamp(int(std::lround(tx)), 0, guest_w - 1);
++    const int iy = std::clamp(int(std::lround(ty)), 0, guest_h - 1);
++    g_mouse_x = win_ox + ix;
++    g_mouse_y = win_oy + iy;
++    cur_x = float(ix);
++    cur_y = float(iy);
++    g_pointer_inside = true;
++    Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(ix, iy));
++  };
+   auto click_hud_and_restore = [&](int tx, int ty, bool also_click_saved) {
+     const int saved_x = g_mouse_x - win_ox;
+     const int saved_y = g_mouse_y - win_oy;
+@@ -2217,12 +2496,41 @@ void PumpGamepadBridge() {
+                              (now >= last_cast_ns) &&
+                              ((now - last_cast_ns) <= uint64_t(self_cast_window_ms) * 1000000ULL);
+       if (same_act && in_window && is_target_cursor_mode()) {
+-        // Smart Double-Tap Self-Cast: skip re-clicking the slot, click Portrait, restore cursor.
+-        const int px = int(std::lround(kPortraitU * float(guest_w)));
+-        const int py = int(std::lround(kPortraitV * float(guest_h)));
+-        click_hud_and_restore(px, py, false);
++        const TargetClass tc = read_target_class();
++        if (tc == TargetClass::PointOnly) {
++          // Smart Forward Blink / Point-Only Double-Tap: click ahead along Left Stick or Hero facing.
++          int fx = int(std::lround(float(guest_w) * 0.5f));
++          int fy = int(std::lround(float(guest_h) * 0.35f));
++          float vx = float(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f;
++          float vy = float(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY)) / 32767.0f;
++          float mag = std::hypot(vx, vy);
++          if (mag > cursor_dz) {
++            const float cx = float(guest_w) * 0.5f;
++            const float cy = float(guest_h) * 0.45f;
++            fx = int(std::lround(std::clamp(cx + (vx / mag) * profile.move_radius, 16.0f, float(guest_w - 16))));
++            fy = int(std::lround(std::clamp(cy + (vy / mag) * profile.move_radius, 36.0f, float(guest_h) * 0.72f)));
++          } else {
++            uint32_t lslot = 0, amask = 1u, su = 0;
++            float wx = 0.0f, wy = 0.0f, wz = 0.0f, fac = 0.0f, psx = 0.0f, psy = 0.0f;
++            if (get_local_game_info(lslot, amask, su) && su != 0 &&
++                safe_rdf32_early(su + 0x284u, wx) && safe_rdf32_early(su + 0x288u, wy) &&
++                safe_rdf32_early(su + 0x28Cu, wz) && safe_rdf32_early(su + 0x290u, fac) &&
++                gfx::ProjectWorldToScreen(wx + std::cos(fac) * 450.0f, wy + std::sin(fac) * 450.0f,
++                                          wz, guest_w, guest_h, psx, psy)) {
++              fx = int(std::lround(std::clamp(psx, 16.0f, float(guest_w - 16))));
++              fy = int(std::lround(std::clamp(psy, 36.0f, float(guest_h) * 0.72f)));
++            }
++          }
++          click_hud_and_restore(fx, fy, false);
++        } else {
++          // Smart Double-Tap Self-Cast: skip re-clicking the slot, click Portrait, restore cursor.
++          const int px = int(std::lround(kPortraitU * float(guest_w)));
++          const int py = int(std::lround(kPortraitV * float(guest_h)));
++          click_hud_and_restore(px, py, false);
++        }
+         last_cast_act = {};
+         last_cast_ns = 0;
++        pending_aim_active = false;
+         return;
+       }
+ 
+@@ -2240,7 +2548,16 @@ void PumpGamepadBridge() {
+       const int tx = int(std::lround(u * float(guest_w)));
+       const int ty = int(std::lround(v * float(guest_h)));
+       const bool is_quick = (a.kind == ActKind::QuickCmdSlot || a.kind == ActKind::QuickItemSlot);
+-      click_hud_and_restore(tx, ty, is_quick);
++      if (profile.auto_aim) {
++        pending_aim_saved_x = g_mouse_x - win_ox;
++        pending_aim_saved_y = g_mouse_y - win_oy;
++        click_hud_and_restore(tx, ty, false);
++        pending_aim_active = true;
++        pending_aim_quick = is_quick;
++        pending_aim_ticks = 0;
++      } else {
++        click_hud_and_restore(tx, ty, is_quick);
++      }
+     }
+   };
+   auto release_all_slots = [&]() {
+@@ -2794,11 +3111,14 @@ void PumpGamepadBridge() {
+   slot_down[kSlotR2] = rt_down;
+   slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
+   slot_down[kSlotR3] = r3_down && !back_down;
++  const bool aim_target_active = (!in_menu && profile.auto_aim && is_target_cursor_mode());
++  const bool aim_dpad_lr_active = (aim_target_active && !dpad_chord_active);
++
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+     slot_down[kSlotDpadUp] = dpad_down[0];
+     slot_down[kSlotDpadDown] = dpad_down[1];
+-    slot_down[kSlotDpadLeft] = dpad_down[2];
+-    slot_down[kSlotDpadRight] = dpad_down[3];
++    slot_down[kSlotDpadLeft] = aim_dpad_lr_active ? false : dpad_down[2];
++    slot_down[kSlotDpadRight] = aim_dpad_lr_active ? false : dpad_down[3];
+   }
+   if (lstick_chord_active) {
+     slot_down[kSlotLStickUp] = lstick_dir[0];
+@@ -2827,6 +3147,116 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
++  // Smart Auto-Aim resolution (1-frame deferred sync after HUD slot click),
++  // Context-Aware D-Pad Left/Right Target Cycling, and real-time Reticle/Raycast overlay.
++  const bool in_target_now = (!in_menu && profile.auto_aim && is_target_cursor_mode());
++  if (pending_aim_active) {
++    if (in_target_now) {
++      pending_aim_active = false;
++      aim_class = read_target_class();
++      build_aim_candidates(aim_class, aim_candidates);
++      if (aim_class != TargetClass::PointOnly && !aim_candidates.empty()) {
++        aim_idx = 0;
++        const auto& c0 = aim_candidates[0];
++        locked_unit_va = c0.unit_va;
++        locked_is_portrait = c0.is_portrait;
++        locked_static_x = c0.sx;
++        locked_static_y = c0.sy;
++        locked_color = c0.color;
++        if (pending_aim_quick) {
++          click_hud_and_restore(int(std::lround(c0.sx)), int(std::lround(c0.sy)), false);
++        } else {
++          warp_cursor_to(c0.sx, c0.sy);
++        }
++      } else {
++        aim_idx = -1;
++        locked_unit_va = 0;
++        locked_is_portrait = false;
++        if (pending_aim_quick) {
++          warp_cursor_to(float(pending_aim_saved_x), float(pending_aim_saved_y));
++          post_btn(SDL_BUTTON_LEFT, true);
++          post_btn(SDL_BUTTON_LEFT, false);
++        }
++      }
++    } else if (++pending_aim_ticks >= 4) {
++      pending_aim_active = false;
++    }
++  }
++
++  if (in_target_now) {
++    // Context-Aware D-Pad Left/Right Target Cycling (Up/Down remain unchanged).
++    const bool dl = aim_dpad_lr_active && dpad_down[2];
++    const bool dr = aim_dpad_lr_active && dpad_down[3];
++    const int step_dir = (dr && !prev_aim_dpad_lr[1]) ? 1 : ((dl && !prev_aim_dpad_lr[0]) ? -1 : 0);
++    prev_aim_dpad_lr[0] = dl;
++    prev_aim_dpad_lr[1] = dr;
++    if (step_dir != 0) {
++      aim_class = read_target_class();
++      if (aim_candidates.empty()) build_aim_candidates(aim_class, aim_candidates);
++      if (!aim_candidates.empty()) {
++        const int n = int(aim_candidates.size());
++        if (aim_idx < 0) aim_idx = (step_dir > 0) ? 0 : (n - 1);
++        else aim_idx = (aim_idx + step_dir + n) % n;
++        const auto& csel = aim_candidates[size_t(aim_idx)];
++        locked_unit_va = csel.unit_va;
++        locked_is_portrait = csel.is_portrait;
++        locked_static_x = csel.sx;
++        locked_static_y = csel.sy;
++        locked_color = csel.color;
++        float tx = csel.sx, ty = csel.sy;
++        if (locked_unit_va != 0) get_unit_screen_pos(locked_unit_va, tx, ty);
++        warp_cursor_to(tx, ty);
++      }
++    }
++
++    // Publish real-time 2D Aim Overlay (Reticle tracking moving target + Hero->Cursor Raycast).
++    gfx::AimOverlayState aov{};
++    aov.active = true;
++    aov.guest_w = guest_w;
++    aov.guest_h = guest_h;
++    const TargetClass cur_tc = read_target_class();
++    if (cur_tc == TargetClass::PointOnly) {
++      uint32_t lslot = 0, amask = 1u, su = 0;
++      float hsx = float(guest_w) * 0.5f, hsy = float(guest_h) * 0.45f;
++      if (get_local_game_info(lslot, amask, su) && su != 0) {
++        get_unit_screen_pos(su, hsx, hsy);
++      }
++      aov.show_ray = true;
++      aov.ray_x0 = hsx;
++      aov.ray_y0 = hsy;
++      aov.ray_x1 = float(g_mouse_x - win_ox);
++      aov.ray_y1 = float(g_mouse_y - win_oy);
++      aov.reticle_color = 3;  // Yellow
++    }
++    if (locked_unit_va != 0) {
++      float ux = 0.0f, uy = 0.0f;
++      if (get_unit_screen_pos(locked_unit_va, ux, uy)) {
++        aov.show_reticle = true;
++        aov.reticle_x = ux;
++        aov.reticle_y = uy;
++        aov.reticle_color = locked_color;
++      }
++    } else if (locked_is_portrait || (aim_idx >= 0 && cur_tc == TargetClass::AoE)) {
++      aov.show_reticle = true;
++      aov.reticle_x = locked_static_x;
++      aov.reticle_y = locked_static_y;
++      aov.reticle_color = locked_color;
++    }
++    gfx::SetAimOverlayState(aov);
++    aim_overlay_was_active = true;
++  } else {
++    prev_aim_dpad_lr[0] = false;
++    prev_aim_dpad_lr[1] = false;
++    if (!aim_candidates.empty()) aim_candidates.clear();
++    aim_idx = -1;
++    locked_unit_va = 0;
++    locked_is_portrait = false;
++    if (aim_overlay_was_active) {
++      gfx::SetAimOverlayState(gfx::AimOverlayState{});
++      aim_overlay_was_active = false;
++    }
++  }
++
+   // D-Pad:
+   //   - In menus (menu_root != 0): ALWAYS 2D Spatial Menu Snap + auto-snap on new menu/dialog.
+   //   - Outside menus: pan (arrow keys), cursor (fine step), or items (handled via slots above).
+@@ -3132,9 +3562,10 @@ void PumpGamepadBridge() {
+       }
+     } else if (profile.dpad_mode == DpadMode::Pan) {
+       for (int i = 0; i < 4; i++) {
+-        if (dpad_down[i] != prev_dpad_key[i]) {
+-          prev_dpad_key[i] = dpad_down[i];
+-          post_key(dpad_sc[i], dpad_down[i]);
++        const bool want = (aim_dpad_lr_active && (i == 2 || i == 3)) ? false : dpad_down[i];
++        if (want != prev_dpad_key[i]) {
++          prev_dpad_key[i] = want;
++          post_key(dpad_sc[i], want);
+         }
+       }
+     } else if (profile.dpad_mode == DpadMode::Cursor) {

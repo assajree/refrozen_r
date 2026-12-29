@@ -425,6 +425,7 @@ left_stick_mode=cursor
 right_stick_mode=pan
 dpad_mode=pan
 camera_follow=0
+auto_aim=0
 move_radius=110
 move_interval_ms=140
 move_world_dist=250
@@ -470,6 +471,7 @@ left_stick_mode=move_click
 right_stick_mode=cursor
 dpad_mode=items
 camera_follow=1
+auto_aim=1
 move_radius=110
 move_interval_ms=140
 move_world_dist=250
@@ -728,7 +730,8 @@ menu_keymap_sticks() {
             "left_stick_mode" "Left Stick: $(cfg_get "$pfile" left_stick_mode cursor)" \
             "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
             "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
-            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)"
+            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
+            "auto_aim" "Smart Auto-Aim & D-Pad L/R Cycle: $(cfg_get "$pfile" auto_aim 0)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
@@ -761,6 +764,10 @@ menu_keymap_sticks() {
             camera_follow)
                 cur=$(cfg_get "$pfile" camera_follow 0)
                 if [ "$cur" = "1" ]; then cfg_set "$pfile" camera_follow "0"; else cfg_set "$pfile" camera_follow "1"; fi
+                ;;
+            auto_aim)
+                cur=$(cfg_get "$pfile" auto_aim 0)
+                if [ "$cur" = "1" ]; then cfg_set "$pfile" auto_aim "0"; else cfg_set "$pfile" auto_aim "1"; fi
                 ;;
         esac
     done
