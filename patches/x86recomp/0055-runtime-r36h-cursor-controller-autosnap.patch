@@ -1,0 +1,1301 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 501ebaa..ae73cb7 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -12,15 +12,18 @@
+ #include <bit>
+ #include <cmath>
+ #include <algorithm>
++#include <cctype>
+ #include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <condition_variable>
+ #include <cstring>
+ #include <deque>
++#include <filesystem>
+ #include <map>
+ #include <mutex>
+ #include <set>
++#include <string>
+ #include <thread>
+ #include <vector>
+ 
+@@ -1318,9 +1321,329 @@ void InjectTestStall() {
+   std::this_thread::sleep_for(std::chrono::duration<double>(dur));
+ }
+ 
+-// R36H / handheld gamepad -> virtual mouse & keyboard bridge.
++// R36H / handheld gamepad -> virtual mouse, keyboard & shareable controller profile bridge.
+ // Enabled when <ID>_GAMEPAD=1 (or automatically on GLES-only builds unless 0).
+-// Note: RIGHT_STICK (b15) is intentionally unbound because Vol+ fires b15 on R36H.
++// Profiles live as flat INI files under <ID>_CTRL_DIR (default: controllers/).
++// Standalone R3 is unbound by default in shipped profiles due to the R36H Vol+ -> b15 quirk,
++// but bind_r3=... is supported in profile files for hardware revisions without that quirk.
++
++namespace {
++
++enum class ActKind : uint8_t { None = 0, LClick, RClick, Key, BoxSelectAll };
++struct CtrlAction {
++  ActKind kind = ActKind::None;
++  SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
++  bool operator==(const CtrlAction& o) const { return kind == o.kind && sc == o.sc; }
++  bool operator!=(const CtrlAction& o) const { return !(*this == o); }
++};
++
++enum class LeftStickMode : uint8_t { Cursor = 0, MoveClick, MoveOrder };
++enum class RightStickMode : uint8_t { Pan = 0, Cursor };
++enum class DpadMode : uint8_t { Pan = 0, Cursor, Items };
++
++struct CtrlProfile {
++  std::string filename = "rts.cfg";
++  std::string name = "RTS (Default)";
++  std::string description;
++  std::string author;
++
++  LeftStickMode left_mode = LeftStickMode::Cursor;
++  RightStickMode right_mode = RightStickMode::Pan;
++  DpadMode dpad_mode = DpadMode::Pan;
++  bool camera_follow = false;
++  float move_radius = 110.0f;
++  uint32_t move_interval_ms = 140;
++  float move_world_dist = 250.0f;
++
++  // Base actions
++  CtrlAction act_x{ActKind::Key, SDL_SCANCODE_RETURN};
++  CtrlAction act_y{ActKind::Key, SDL_SCANCODE_H};
++  CtrlAction act_l1{ActKind::Key, SDL_SCANCODE_LSHIFT};
++  CtrlAction act_r1{ActKind::Key, SDL_SCANCODE_LCTRL};
++  CtrlAction act_l2{ActKind::Key, SDL_SCANCODE_A};
++  CtrlAction act_r2{ActKind::Key, SDL_SCANCODE_S};
++  CtrlAction act_l3{ActKind::Key, SDL_SCANCODE_F1};
++  CtrlAction act_r3{};
++  CtrlAction act_select{};
++  CtrlAction act_start{ActKind::Key, SDL_SCANCODE_F10};
++
++  // Modifier chord layers
++  CtrlAction l1_x{ActKind::Key, SDL_SCANCODE_M};
++  CtrlAction l1_y{ActKind::Key, SDL_SCANCODE_P};
++  CtrlAction l1_confirm{ActKind::Key, SDL_SCANCODE_SPACE};
++  CtrlAction l1_back{ActKind::Key, SDL_SCANCODE_TAB};
++
++  CtrlAction r1_x{ActKind::Key, SDL_SCANCODE_1};
++  CtrlAction r1_y{ActKind::Key, SDL_SCANCODE_2};
++  CtrlAction r1_confirm{ActKind::Key, SDL_SCANCODE_SPACE};
++  CtrlAction r1_back{ActKind::Key, SDL_SCANCODE_F8};
++
++  CtrlAction sel_x{ActKind::Key, SDL_SCANCODE_SPACE};
++  CtrlAction sel_y{ActKind::Key, SDL_SCANCODE_ESCAPE};
++  CtrlAction sel_confirm{};
++  CtrlAction sel_back{};
++  CtrlAction sel_l2{ActKind::Key, SDL_SCANCODE_TAB};
++  CtrlAction sel_r2{ActKind::Key, SDL_SCANCODE_SPACE};
++
++  // D-Pad items (used when dpad_mode == Items)
++  CtrlAction dpad_up{};
++  CtrlAction dpad_right{};
++  CtrlAction dpad_left{};
++  CtrlAction dpad_down{};
++};
++
++std::string TrimAscii(const std::string& s) {
++  size_t b = 0, e = s.size();
++  while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
++  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
++  return s.substr(b, e - b);
++}
++
++std::string LowerAscii(std::string s) {
++  for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++  return s;
++}
++
++bool IsSafeProfileFilename(const std::string& name) {
++  if (name.empty()) return false;
++  if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return false;
++  if (name.find("..") != std::string::npos) return false;
++  return true;
++}
++
++CtrlAction ParseCtrlAction(const std::string& raw) {
++  std::string v = TrimAscii(raw);
++  std::string lv = LowerAscii(v);
++  if (lv.empty() || lv == "none" || lv == "unbound" || lv == "off") return {};
++  if (lv == "lclick" || lv == "leftclick" || lv == "mouse_left") return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++  if (lv == "rclick" || lv == "rightclick" || lv == "mouse_right") return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
++  if (lv == "box_select_all" || lv == "select_all") return {ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
++  if (lv.rfind("key:", 0) == 0) {
++    std::string kn = TrimAscii(v.substr(4));
++    std::string lkn = LowerAscii(kn);
++    // Friendly aliases for common WC3 / MOBA bindings.
++    if (lkn == "enter") kn = "Return";
++    else if (lkn == "esc") kn = "Escape";
++    else if (lkn == "lshift") kn = "Left Shift";
++    else if (lkn == "rshift") kn = "Right Shift";
++    else if (lkn == "lctrl") kn = "Left Ctrl";
++    else if (lkn == "rctrl") kn = "Right Ctrl";
++    else if (lkn == "lalt") kn = "Left Alt";
++    else if (lkn == "ralt") kn = "Right Alt";
++    else if (lkn.rfind("kp_", 0) == 0 && lkn.size() == 4 && std::isdigit(static_cast<unsigned char>(lkn[3]))) {
++      kn = std::string("Keypad ") + lkn[3];
++    }
++    SDL_Scancode sc = SDL_GetScancodeFromName(kn.c_str());
++    if (sc != SDL_SCANCODE_UNKNOWN) return {ActKind::Key, sc};
++  }
++  return {};
++}
++
++bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
++  std::FILE* fp = std::fopen(path.string().c_str(), "rb");
++  if (!fp) return false;
++  CtrlProfile p;
++  p.filename = path.filename().string();
++  p.name = p.filename;
++  // Reset default bindings so unspecified keys in a custom file cleanly default to none
++  // except Start=F10 if omitted.
++  p.act_x = {};
++  p.act_y = {};
++  p.act_l1 = {};
++  p.act_r1 = {};
++  p.act_l2 = {};
++  p.act_r2 = {};
++  p.act_l3 = {};
++  p.act_r3 = {};
++  p.act_select = {};
++  p.act_start = {ActKind::Key, SDL_SCANCODE_F10};
++  p.l1_x = {}; p.l1_y = {}; p.l1_confirm = {}; p.l1_back = {};
++  p.r1_x = {}; p.r1_y = {}; p.r1_confirm = {}; p.r1_back = {};
++  p.sel_x = {}; p.sel_y = {}; p.sel_confirm = {}; p.sel_back = {}; p.sel_l2 = {}; p.sel_r2 = {};
++  p.dpad_up = {}; p.dpad_right = {}; p.dpad_left = {}; p.dpad_down = {};
++
++  char buf[512];
++  while (std::fgets(buf, sizeof(buf), fp)) {
++    std::string line(buf);
++    if (!line.empty() && line.back() == '\n') line.pop_back();
++    if (!line.empty() && line.back() == '\r') line.pop_back();
++    line = TrimAscii(line);
++    if (line.empty() || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
++    size_t eq = line.find('=');
++    if (eq == std::string::npos) continue;
++    std::string k = LowerAscii(TrimAscii(line.substr(0, eq)));
++    std::string val = TrimAscii(line.substr(eq + 1));
++    std::string lval = LowerAscii(val);
++
++    if (k == "name") p.name = val;
++    else if (k == "description") p.description = val;
++    else if (k == "author") p.author = val;
++    else if (k == "left_stick_mode") {
++      if (lval == "move_click") p.left_mode = LeftStickMode::MoveClick;
++      else if (lval == "move_order") p.left_mode = LeftStickMode::MoveOrder;
++      else p.left_mode = LeftStickMode::Cursor;
++    } else if (k == "right_stick_mode") {
++      p.right_mode = (lval == "cursor") ? RightStickMode::Cursor : RightStickMode::Pan;
++    } else if (k == "dpad_mode") {
++      if (lval == "cursor") p.dpad_mode = DpadMode::Cursor;
++      else if (lval == "items") p.dpad_mode = DpadMode::Items;
++      else p.dpad_mode = DpadMode::Pan;
++    } else if (k == "camera_follow") {
++      p.camera_follow = (lval == "1" || lval == "true" || lval == "yes");
++    } else if (k == "move_radius") {
++      char* end = nullptr;
++      float f = std::strtof(val.c_str(), &end);
++      if (end != val.c_str() && std::isfinite(f)) p.move_radius = std::clamp(f, 40.0f, 200.0f);
++    } else if (k == "move_interval_ms") {
++      char* end = nullptr;
++      long ms = std::strtol(val.c_str(), &end, 10);
++      if (end != val.c_str()) p.move_interval_ms = static_cast<uint32_t>(std::clamp<long>(ms, 60, 500));
++    } else if (k == "move_world_dist") {
++      char* end = nullptr;
++      float f = std::strtof(val.c_str(), &end);
++      if (end != val.c_str() && std::isfinite(f)) p.move_world_dist = std::clamp(f, 100.0f, 600.0f);
++    } else if (k == "bind_x") p.act_x = ParseCtrlAction(val);
++    else if (k == "bind_y") p.act_y = ParseCtrlAction(val);
++    else if (k == "bind_l1") p.act_l1 = ParseCtrlAction(val);
++    else if (k == "bind_r1") p.act_r1 = ParseCtrlAction(val);
++    else if (k == "bind_l2") p.act_l2 = ParseCtrlAction(val);
++    else if (k == "bind_r2") p.act_r2 = ParseCtrlAction(val);
++    else if (k == "bind_l3") p.act_l3 = ParseCtrlAction(val);
++    else if (k == "bind_r3") p.act_r3 = ParseCtrlAction(val);
++    else if (k == "bind_select") p.act_select = ParseCtrlAction(val);
++    else if (k == "bind_start") p.act_start = ParseCtrlAction(val);
++    else if (k == "bind_l1_x") p.l1_x = ParseCtrlAction(val);
++    else if (k == "bind_l1_y") p.l1_y = ParseCtrlAction(val);
++    else if (k == "bind_l1_confirm") p.l1_confirm = ParseCtrlAction(val);
++    else if (k == "bind_l1_back") p.l1_back = ParseCtrlAction(val);
++    else if (k == "bind_r1_x") p.r1_x = ParseCtrlAction(val);
++    else if (k == "bind_r1_y") p.r1_y = ParseCtrlAction(val);
++    else if (k == "bind_r1_confirm") p.r1_confirm = ParseCtrlAction(val);
++    else if (k == "bind_r1_back") p.r1_back = ParseCtrlAction(val);
++    else if (k == "bind_sel_x") p.sel_x = ParseCtrlAction(val);
++    else if (k == "bind_sel_y") p.sel_y = ParseCtrlAction(val);
++    else if (k == "bind_sel_confirm") p.sel_confirm = ParseCtrlAction(val);
++    else if (k == "bind_sel_back") p.sel_back = ParseCtrlAction(val);
++    else if (k == "bind_sel_l2") p.sel_l2 = ParseCtrlAction(val);
++    else if (k == "bind_sel_r2") p.sel_r2 = ParseCtrlAction(val);
++    else if (k == "bind_dpad_up") p.dpad_up = ParseCtrlAction(val);
++    else if (k == "bind_dpad_right") p.dpad_right = ParseCtrlAction(val);
++    else if (k == "bind_dpad_left") p.dpad_left = ParseCtrlAction(val);
++    else if (k == "bind_dpad_down") p.dpad_down = ParseCtrlAction(val);
++  }
++  std::fclose(fp);
++  out = std::move(p);
++  return true;
++}
++
++std::vector<std::filesystem::path> ListCtrlProfiles(const std::filesystem::path& dir) {
++  std::vector<std::filesystem::path> list;
++  std::error_code ec;
++  if (!std::filesystem::is_directory(dir, ec)) return list;
++  for (const auto& ent : std::filesystem::directory_iterator(dir, ec)) {
++    if (ec) break;
++    if (!ent.is_regular_file(ec)) continue;
++    std::string ext = LowerAscii(ent.path().extension().string());
++    if (ext == ".cfg") list.push_back(ent.path());
++  }
++  std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
++    return LowerAscii(a.filename().string()) < LowerAscii(b.filename().string());
++  });
++  return list;
++}
++
++// Option 3: 60 Hz Input Cursor Polling & Sub-Pixel Smoothing Thread (zero GPU/FBO overhead).
++// Integrates latest atomic stick axis values at fixed Hz with radial deadzone + exponential
++// smoothing so analog movement accumulates smoothly without extra SDL event pumping off-thread.
++struct CursorPollThread {
++  std::atomic<bool> running{false};
++  std::atomic<bool> stop{false};
++  std::atomic<int16_t> raw_x{0};
++  std::atomic<int16_t> raw_y{0};
++  std::atomic<int32_t> acc_dx_q10{0};  // 1/1024 px units
++  std::atomic<int32_t> acc_dy_q10{0};
++  float speed = 320.0f;
++  float deadzone = 0.18f;
++  float smoothing = 0.35f;
++  int poll_hz = 60;
++  std::thread worker;
++
++  void Start(float spd, float dz, float smooth, int hz) {
++    if (running.load(std::memory_order_relaxed)) return;
++    speed = spd;
++    deadzone = dz;
++    smoothing = smooth;
++    poll_hz = std::clamp(hz, 30, 240);
++    stop.store(false, std::memory_order_relaxed);
++    running.store(true, std::memory_order_relaxed);
++    worker = std::thread([this] { Run(); });
++  }
++
++  void Stop() {
++    if (!running.exchange(false, std::memory_order_relaxed)) return;
++    stop.store(true, std::memory_order_relaxed);
++    if (worker.joinable()) worker.join();
++  }
++
++  ~CursorPollThread() { Stop(); }
++
++  void Run() {
++    const auto period = std::chrono::microseconds(1000000 / std::max(poll_hz, 30));
++    auto prev = std::chrono::steady_clock::now();
++    float sm_x = 0.0f, sm_y = 0.0f;
++    float frac_x = 0.0f, frac_y = 0.0f;
++    const float alpha = 1.0f - std::clamp(smoothing, 0.0f, 0.85f);
++    while (!stop.load(std::memory_order_relaxed)) {
++      std::this_thread::sleep_for(period);
++      auto now = std::chrono::steady_clock::now();
++      float dt = std::chrono::duration<float>(now - prev).count();
++      prev = now;
++      if (dt <= 0.0f) continue;
++      if (dt > 0.1f) dt = 0.1f;
++
++      float vx = float(raw_x.load(std::memory_order_relaxed)) / 32767.0f;
++      float vy = float(raw_y.load(std::memory_order_relaxed)) / 32767.0f;
++      float mag = std::hypot(vx, vy);
++      float tx = 0.0f, ty = 0.0f;
++      if (mag > deadzone) {
++        float s = std::clamp((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
++        float curved = s * (0.45f + 0.55f * s);
++        tx = (vx / mag) * curved;
++        ty = (vy / mag) * curved;
++      }
++      sm_x += (tx - sm_x) * alpha;
++      sm_y += (ty - sm_y) * alpha;
++      if (tx == 0.0f && ty == 0.0f && std::hypot(sm_x, sm_y) < 0.005f) {
++        sm_x = 0.0f;
++        sm_y = 0.0f;
++        continue;
++      }
++      if (sm_x == 0.0f && sm_y == 0.0f) continue;
++
++      frac_x += sm_x * speed * dt * 1024.0f;
++      frac_y += sm_y * speed * dt * 1024.0f;
++      int32_t ix = static_cast<int32_t>(frac_x);
++      int32_t iy = static_cast<int32_t>(frac_y);
++      if (ix != 0) {
++        frac_x -= float(ix);
++        acc_dx_q10.fetch_add(ix, std::memory_order_relaxed);
++      }
++      if (iy != 0) {
++        frac_y -= float(iy);
++        acc_dy_q10.fetch_add(iy, std::memory_order_relaxed);
++      }
++    }
++  }
++};
++
++uint64_t Fnv1a64Mix(uint64_t h, uint32_t v) {
++  h ^= uint64_t(v);
++  h *= 1099511628211ULL;
++  return h;
++}
++
++}  // namespace
++
+ void PumpGamepadBridge() {
+   static bool init_done = false;
+   static bool enabled = false;
+@@ -1330,19 +1653,56 @@ void PumpGamepadBridge() {
+   static bool cur_init = false;
+   static Uint64 last_ns = 0;
+ 
+-  static bool prev_btn[16] = {};
+-  static bool prev_lt = false, prev_rt = false;
++  static CtrlProfile profile;
++  static std::vector<std::filesystem::path> profile_list;
++  static size_t profile_idx = 0;
++  static bool toggle_select_l3 = true;
++
++  static CursorPollThread poll_thread;
++
++  enum Slot : int {
++    kSlotConfirm = 0,
++    kSlotBack,
++    kSlotX,
++    kSlotY,
++    kSlotL1,
++    kSlotR1,
++    kSlotL2,
++    kSlotR2,
++    kSlotL3,
++    kSlotR3,
++    kSlotDpadUp,
++    kSlotDpadRight,
++    kSlotDpadLeft,
++    kSlotDpadDown,
++    kSlotCount
++  };
++  static CtrlAction prev_slot_act[kSlotCount] = {};
++  static bool prev_slot_down[kSlotCount] = {};
+   static bool prev_pan[4] = {};  // left, right, up, down
+   static bool prev_osd_combo = false;
++  static bool prev_toggle_combo = false;
++  static bool l3_combo_used = false;
++  static bool start_prev = false;
++  static bool start_pending = false;
++  static bool select_prev = false;
++  static bool select_pending = false;
+   static bool prev_dpad_key[4] = {};  // up, down, left, right (when passed through as arrows)
+   static int held_dpad_dir = -1;      // 0=up, 1=down, 2=left, 3=right, -1=none
+   static Uint64 dpad_repeat_ns = 0;
+-  static bool did_initial_auto_snap = false;
+-  static bool prev_back_down = false;
+-  static bool prev_back_was_key = false;
++  static uint32_t last_menu_root = 0;
++  static uint64_t last_menu_sig = 0;
++  static Uint64 last_scan_ns = 0;
++  static bool auto_snap_menu = true;
++  static bool auto_snap_last = false;
+   static bool snap_debug = false;
++  static bool camera_follow_held = false;
++  static Uint64 next_move_click_ns = 0;
++  static bool warned_move_order = false;
+   static float cursor_speed = 320.0f;
+   static float cursor_dz = 0.18f;
++  static float cursor_smoothing = 0.35f;
++  static int cursor_poll_hz = 60;
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -1354,6 +1714,10 @@ void PumpGamepadBridge() {
+ #endif
+     if (const char* s = Env("SWAP_AB"); s && s[0] == '1') swap_ab = true;
+     if (const char* d = Env("MENU_SNAP_DEBUG"); d && d[0] == '1') snap_debug = true;
++    if (const char* sn = Env("AUTO_SNAP"); sn && sn[0] == '0') auto_snap_menu = false;
++    if (const char* st = Env("AUTO_SNAP_DIALOG_TARGET"); st && LowerAscii(st) == "last") {
++      auto_snap_last = true;
++    }
+     if (const char* sp = Env("CURSOR_SPEED"); sp && sp[0]) {
+       char* end = nullptr;
+       float v = std::strtof(sp, &end);
+@@ -1364,10 +1728,55 @@ void PumpGamepadBridge() {
+       float v = std::strtof(dz, &end);
+       if (end != dz && std::isfinite(v)) cursor_dz = std::clamp(v, 0.02f, 0.60f);
+     }
++    if (const char* sm = Env("CURSOR_SMOOTHING"); sm && sm[0]) {
++      char* end = nullptr;
++      float v = std::strtof(sm, &end);
++      if (end != sm && std::isfinite(v)) cursor_smoothing = std::clamp(v, 0.0f, 0.85f);
++    }
++    if (const char* hz = Env("CURSOR_POLL_HZ"); hz && hz[0]) {
++      char* end = nullptr;
++      long v = std::strtol(hz, &end, 10);
++      if (end != hz) cursor_poll_hz = static_cast<int>(std::clamp<long>(v, 30, 240));
++    }
++    if (const char* tg = Env("CTRL_TOGGLE"); tg && LowerAscii(tg) == "none") {
++      toggle_select_l3 = false;
++    }
++
++    // Load external shareable controller profile (safe fallback to built-in RTS default).
++    std::filesystem::path ctrl_dir = "controllers";
++    if (const char* cd = Env("CTRL_DIR"); cd && cd[0]) ctrl_dir = cd;
++    profile_list = ListCtrlProfiles(ctrl_dir);
++    std::string req_prof = "rts.cfg";
++    if (const char* cp = Env("CTRL_PROFILE"); cp && cp[0]) req_prof = TrimAscii(cp);
++    bool loaded = false;
++    if (IsSafeProfileFilename(req_prof)) {
++      std::string lreq = LowerAscii(req_prof);
++      for (size_t i = 0; i < profile_list.size(); i++) {
++        if (LowerAscii(profile_list[i].filename().string()) == lreq) {
++          if (LoadCtrlProfileFile(profile_list[i], profile)) {
++            profile_idx = i;
++            loaded = true;
++            break;
++          }
++        }
++      }
++      if (!loaded) {
++        std::filesystem::path direct = ctrl_dir / req_prof;
++        if (LoadCtrlProfileFile(direct, profile)) loaded = true;
++      }
++    } else {
++      std::fprintf(stderr, "gamepad: rejected unsafe controller_profile '%s', using built-in RTS\n",
++                   req_prof.c_str());
++    }
++
+     if (enabled) {
+       if (!SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+-      std::fprintf(stderr, "gamepad: bridge enabled (swap_ab=%d speed=%.0f dz=%.2f)\n",
+-                   swap_ab ? 1 : 0, cursor_speed, cursor_dz);
++      poll_thread.Start(cursor_speed, cursor_dz, cursor_smoothing, cursor_poll_hz);
++      std::fprintf(stderr,
++                   "gamepad: bridge enabled (swap_ab=%d speed=%.0f dz=%.2f smooth=%.2f poll=%dHz auto_snap=%d target=%s profile='%s' [%s])\n",
++                   swap_ab ? 1 : 0, cursor_speed, cursor_dz, cursor_smoothing, cursor_poll_hz,
++                   auto_snap_menu ? 1 : 0, auto_snap_last ? "last" : "first",
++                   profile.name.c_str(), loaded ? profile.filename.c_str() : "built-in");
+       std::fflush(stderr);
+     }
+   }
+@@ -1379,6 +1788,8 @@ void PumpGamepadBridge() {
+     std::fflush(stderr);
+     SDL_CloseGamepad(gp);
+     gp = nullptr;
++    poll_thread.raw_x.store(0, std::memory_order_relaxed);
++    poll_thread.raw_y.store(0, std::memory_order_relaxed);
+   }
+   if (!gp) {
+     int count = 0;
+@@ -1420,7 +1831,7 @@ void PumpGamepadBridge() {
+   guest_h = std::max(guest_h, 1);
+ 
+   Uint64 now = SDL_GetTicksNS();
+-  float dt = last_ns ? float(std::min<double>((now - last_ns) / 1e9, 0.1)) : 0.016f;
++  (void)last_ns;
+   last_ns = now;
+ 
+   if (!cur_init) {
+@@ -1430,6 +1841,7 @@ void PumpGamepadBridge() {
+   }
+ 
+   auto post_key = [&](SDL_Scancode sc, bool down) {
++    if (sc == SDL_SCANCODE_UNKNOWN) return;
+     SDL_Event ev{};
+     ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+     ev.key.windowID = win_id;
+@@ -1451,81 +1863,61 @@ void PumpGamepadBridge() {
+     ev.button.y = float(g_mouse_y - win_oy);
+     HandleSdlEvent(ev);
+   };
+-
+-  // Left stick -> smooth virtual mouse cursor.
+-  // Keep cur_x/cur_y synced to the real guest cursor (g_mouse_x/y) so guest
+-  // SetCursorPos calls or edge clamping never leave cur_x desynced and block
+-  // reaching the right/bottom edges (e.g. command card skills).
+-  const float real_cur_x = float(g_mouse_x - win_ox);
+-  const float real_cur_y = float(g_mouse_y - win_oy);
+-  if (std::fabs(cur_x - real_cur_x) >= 1.5f) cur_x = real_cur_x;
+-  if (std::fabs(cur_y - real_cur_y) >= 1.5f) cur_y = real_cur_y;
+-
+-  auto axis_norm = [&](SDL_GamepadAxis ax) -> float {
+-    float v = float(SDL_GetGamepadAxis(gp, ax)) / 32767.0f;
+-    if (std::fabs(v) < cursor_dz) return 0.0f;
+-    float s = (std::fabs(v) - cursor_dz) / (1.0f - cursor_dz);
+-    return (v < 0.0f ? -1.0f : 1.0f) * s * (0.45f + 0.55f * s);
++  auto send_action = [&](const CtrlAction& a, bool down) {
++    if (a.kind == ActKind::LClick) post_btn(SDL_BUTTON_LEFT, down);
++    else if (a.kind == ActKind::RClick) post_btn(SDL_BUTTON_RIGHT, down);
++    else if (a.kind == ActKind::Key) post_key(a.sc, down);
++    else if (a.kind == ActKind::BoxSelectAll && down) {
++      // Simulate left-drag box select across the playable viewport (avoiding top bar & bottom HUD).
++      const int saved_x = g_mouse_x - win_ox;
++      const int saved_y = g_mouse_y - win_oy;
++      const int x0 = 16;
++      const int y0 = 36;
++      const int x1 = std::max(x0 + 1, guest_w - 16);
++      const int y1 = std::max(y0 + 1, int(float(guest_h) * 0.72f));
++      g_mouse_x = win_ox + x0;
++      g_mouse_y = win_oy + y0;
++      g_pointer_inside = true;
++      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(x0, y0));
++      post_btn(SDL_BUTTON_LEFT, true);
++      g_mouse_x = win_ox + x1;
++      g_mouse_y = win_oy + y1;
++      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(x1, y1));
++      post_btn(SDL_BUTTON_LEFT, false);
++      g_mouse_x = win_ox + saved_x;
++      g_mouse_y = win_oy + saved_y;
++      cur_x = float(saved_x);
++      cur_y = float(saved_y);
++      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
++    }
+   };
+-  float lx = axis_norm(SDL_GAMEPAD_AXIS_LEFTX);
+-  float ly = axis_norm(SDL_GAMEPAD_AXIS_LEFTY);
+-  if (lx != 0.0f || ly != 0.0f) {
+-    float dx = lx * cursor_speed * dt;
+-    float dy = ly * cursor_speed * dt;
+-    float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
+-    float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
+-    if (nx != cur_x || ny != cur_y) {
+-      SDL_Event ev{};
+-      ev.type = SDL_EVENT_MOUSE_MOTION;
+-      ev.motion.windowID = win_id;
+-      ev.motion.which = kTestPointer;
+-      ev.motion.x = nx;
+-      ev.motion.y = ny;
+-      ev.motion.xrel = nx - cur_x;
+-      ev.motion.yrel = ny - cur_y;
+-      cur_x = nx;
+-      cur_y = ny;
+-      HandleSdlEvent(ev);
++  auto release_all_slots = [&]() {
++    for (int i = 0; i < kSlotCount; i++) {
++      if (prev_slot_down[i]) {
++        send_action(prev_slot_act[i], false);
++        prev_slot_down[i] = false;
++        prev_slot_act[i] = {};
++      }
+     }
+-  }
+-
+-  // Right stick -> arrow keys for RTS camera pan.
+-  Sint16 rx = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHTX);
+-  Sint16 ry = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHTY);
+-  bool pan[4] = {rx < -14000, rx > 14000, ry < -14000, ry > 14000};
+-  const SDL_Scancode pan_keys[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+-                                    SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
+-  for (int i = 0; i < 4; i++) {
+-    if (pan[i] != prev_pan[i]) {
+-      prev_pan[i] = pan[i];
+-      post_key(pan_keys[i], pan[i]);
++    for (int i = 0; i < 4; i++) {
++      if (prev_pan[i]) {
++        prev_pan[i] = false;
++        const SDL_Scancode pan_keys[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
++                                          SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
++        post_key(pan_keys[i], false);
++      }
++      if (prev_dpad_key[i]) {
++        prev_dpad_key[i] = false;
++        const SDL_Scancode dpad_sc[4] = {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN,
++                                         SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
++        post_key(dpad_sc[i], false);
++      }
+     }
+-  }
+-
+-  // Select + Start -> clean exit.
+-  bool back_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
+-  bool start_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_START);
+-  if (back_down && start_down) {
+-    std::fprintf(stderr, "gamepad: Select+Start pressed, exiting cleanly\n");
+-    std::fflush(stderr);
+-#ifdef REFROZEN_PGO_GENERATE
+-    recomp_flush_pgo_profiles();
+-#endif
+-    SDL_Event q{};
+-    q.type = SDL_EVENT_QUIT;
+-    HandleSdlEvent(q);
+-    return;
+-  }
+-
+-  // Select + R3 -> toggle FPS OSD (edge-triggered; R3 alone stays unbound due to Vol+ quirk).
+-  bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+-  bool osd_combo = back_down && r3_down;
+-  if (osd_combo && !prev_osd_combo) {
+-    bool on = gfx::ToggleFpsOsd();
+-    std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
+-    std::fflush(stderr);
+-  }
+-  prev_osd_combo = osd_combo;
++    if (camera_follow_held) {
++      camera_follow_held = false;
++      post_key(SDL_SCANCODE_F1, false);
++    }
++  };
+ 
+   // Safe guest memory readers for WC3 1.26a UI detection.
+   auto safe_rd32 = [](uint32_t va, uint32_t& out) -> bool {
+@@ -1540,12 +1932,21 @@ void PumpGamepadBridge() {
+     std::memcpy(&out, &bits, sizeof(out));
+     return std::isfinite(out);
+   };
++  auto is_frame_shown = [&](uint32_t va) -> bool {
++    // Verified from game.dll CFrame::Show (0x6F5FE690) / Hide (0x6F5FE6F0):
++    // +0xB0 bit 0 = hidden_self, bit 1 = hidden_by_parent; visible iff (flags & 3) == 0.
++    uint32_t vis = 0, hf = 0;
++    if (!safe_rd32(va + 0x108u, vis) || vis != 1u) return false;
++    if (!safe_rd32(va + 0xB0u, hf) || (hf & 3u) != 0u) return false;
++    return true;
++  };
+   auto is_button_vtable = [](uint32_t vt) -> bool {
+     // Verified WC3 1.26a game.dll button/control vtables.
+     return vt == 0x6F95C92Cu ||  // CGlueButtonWar3
+            vt == 0x6F95A00Cu ||  // CGlueTextButtonWar3
+            vt == 0x6F96F6FCu ||  // CButtonFrame
+            vt == 0x6F96F114u ||  // CTextButtonFrame
++           vt == 0x6F94C28Cu ||  // CDialogButton
+            vt == 0x6F96EB7Cu ||  // CPopupMenu (e.g. Difficulty dropdown)
+            vt == 0x6F95D4FCu ||  // CCampaignListBoxItem
+            vt == 0x6F95CBACu ||  // CListBoxItemWar3
+@@ -1571,67 +1972,163 @@ void PumpGamepadBridge() {
+     }
+   } else {
+     // In-game: check CGameUI (0x6FAB4F80) -> CEscMenu (+0x228).
+-    // CEscMenu toggles +0x108 (m_visible) when the F10 pause menu opens/closes;
+-    // its child EscMenuMainPanel (+0x18) stays m_visible=1 even while CEscMenu is hidden.
+-    uint32_t game_ui = 0, esc_menu = 0, esc_vis = 0;
++    // Live-verified on R36H (WC3 1.26a): when ConfirmQuitPanel is open, esc_menu+0x108
++    // is 0 while CEscMenuMainPanel (+0x18) has vis==1 && (+0xB0 & 3)==0 (and hidden
++    // sibling panels +0x1C/+0x20 have +0xB0 & 3 != 0). Check both esc_menu+0x108 and
++    // the active child panels via is_frame_shown().
++    uint32_t game_ui = 0, esc_menu = 0;
+     if (safe_rd32(0x6FAB4F80u, game_ui) && game_ui != 0 &&
+-        safe_rd32(game_ui + 0x228u, esc_menu) && esc_menu != 0 &&
+-        safe_rd32(esc_menu + 0x108u, esc_vis) && esc_vis != 0) {
+-      uint32_t esc_panel = 0, panel_vis = 0;
+-      if (safe_rd32(esc_menu + 0x18u, esc_panel) && esc_panel != 0 &&
+-          safe_rd32(esc_panel + 0x108u, panel_vis) && panel_vis != 0) {
+-        menu_root = esc_panel;
+-      } else {
++        safe_rd32(game_ui + 0x228u, esc_menu) && esc_menu != 0) {
++      uint32_t esc_vis = 0;
++      if (safe_rd32(esc_menu + 0x108u, esc_vis) && esc_vis != 0) {
+         menu_root = esc_menu;
++      } else {
++        const uint32_t panel_offs[3] = {0x18u, 0x1Cu, 0x20u};
++        for (uint32_t off : panel_offs) {
++          uint32_t pan = 0;
++          if (safe_rd32(esc_menu + off, pan) && pan != 0 && is_frame_shown(pan)) {
++            menu_root = pan;
++            break;
++          }
++        }
+       }
+     }
+   }
+ 
+-  // Face buttons, shoulders, L3. (D-Pad & Back/Right-click handled separately; RIGHT_STICK / b15 ignored!)
+-  struct BtnMap {
+-    SDL_GamepadButton gb;
+-    int kind;  // 0 = mouse, 1 = key
+-    int code;
+-  };
+-  const SDL_GamepadButton confirm_gb = swap_ab ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+-  const SDL_GamepadButton back_gb = swap_ab ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+-  const BtnMap maps[] = {
+-      {confirm_gb, 0, SDL_BUTTON_LEFT},
+-      {SDL_GAMEPAD_BUTTON_NORTH, 1, SDL_SCANCODE_RETURN},
+-      {SDL_GAMEPAD_BUTTON_WEST, 1, SDL_SCANCODE_ESCAPE},
+-      {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 1, SDL_SCANCODE_LSHIFT},
+-      {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 1, SDL_SCANCODE_LCTRL},
+-      {SDL_GAMEPAD_BUTTON_LEFT_STICK, 1, SDL_SCANCODE_F1},
+-  };
+-  for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) {
+-    bool down = SDL_GetGamepadButton(gp, maps[i].gb);
+-    if (down != prev_btn[i]) {
+-      prev_btn[i] = down;
+-      if (maps[i].kind == 0) post_btn(Uint8(maps[i].code), down);
+-      else post_key(SDL_Scancode(maps[i].code), down);
+-    }
+-  }
+-
+-  // Context-aware Back / Right-click button (respects OS swap_ab):
+-  //   - In Glue menus or F10 pause menu: sends Escape (Back/Cancel).
+-  //   - In gameplay: sends Right Click (RTS move/attack).
+-  bool back_btn_down = SDL_GetGamepadButton(gp, back_gb);
+-  if (back_btn_down != prev_back_down) {
+-    if (back_btn_down) {
+-      prev_back_was_key = (menu_root != 0);
+-      if (prev_back_was_key) post_key(SDL_SCANCODE_ESCAPE, true);
+-      else post_btn(SDL_BUTTON_RIGHT, true);
+-    } else {
+-      if (prev_back_was_key) post_key(SDL_SCANCODE_ESCAPE, false);
+-      else post_btn(SDL_BUTTON_RIGHT, false);
++  // System chords: Select+Start (clean exit), Select+R3 (FPS OSD), Select+L3 (profile toggle).
++  bool back_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
++  bool start_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_START);
++  bool l3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_STICK);
++  bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++
++  if (back_down && start_down) {
++    start_pending = false;
++    select_pending = false;
++    start_prev = start_down;
++    std::fprintf(stderr, "gamepad: Select+Start pressed, exiting cleanly\n");
++    std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++    recomp_flush_pgo_profiles();
++#endif
++    SDL_Event q{};
++    q.type = SDL_EVENT_QUIT;
++    HandleSdlEvent(q);
++    return;
++  }
++
++  bool osd_combo = back_down && r3_down;
++  if (osd_combo && !prev_osd_combo) {
++    bool on = gfx::ToggleFpsOsd();
++    std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
++    std::fflush(stderr);
++  }
++  prev_osd_combo = osd_combo;
++
++  bool toggle_combo = toggle_select_l3 && back_down && l3_down;
++  if (toggle_combo && !prev_toggle_combo) {
++    l3_combo_used = true;
++    if (profile_list.size() >= 2) {
++      release_all_slots();
++      size_t next = (profile_idx + 1) % profile_list.size();
++      CtrlProfile np;
++      if (LoadCtrlProfileFile(profile_list[next], np)) {
++        profile = std::move(np);
++        profile_idx = next;
++        warned_move_order = false;
++        std::fprintf(stderr, "gamepad: profile -> '%s' (%s)\n",
++                     profile.name.c_str(), profile.filename.c_str());
++        std::fflush(stderr);
++      }
++    }
++  }
++  prev_toggle_combo = toggle_combo;
++  if (!l3_down) l3_combo_used = false;
++
++  // Standalone Select (release-triggered tap so Select+Start/L3/R3/chords never fire F1).
++  if (back_down && !select_prev) {
++    select_pending = !(start_down || l3_down || r3_down);
++  } else if (back_down && (start_down || l3_down || r3_down ||
++                           SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH) ||
++                           SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST) ||
++                           SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH) ||
++                           SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST) ||
++                           SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000 ||
++                           SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000)) {
++    select_pending = false;
++  } else if (!back_down && select_prev && select_pending) {
++    select_pending = false;
++    if (profile.act_select.kind != ActKind::None) {
++      send_action(profile.act_select, true);
++      send_action(profile.act_select, false);
+     }
+-    prev_back_down = back_btn_down;
+   }
++  select_prev = back_down;
++
++  // Standalone Start (release-triggered tap so Select+Start never fires F10).
++  if (start_down && !start_prev) {
++    start_pending = !back_down;
++  } else if (start_down && back_down) {
++    start_pending = false;
++  } else if (!start_down && start_prev && start_pending) {
++    start_pending = false;
++    send_action(profile.act_start, true);
++    send_action(profile.act_start, false);
++  }
++  start_prev = start_down;
+ 
+-  // D-Pad: snap cursor between visible enabled buttons in WC3 1.26a Glue menus
+-  // or the in-game F10 pause menu (EscMenuMainPanel). Outside those menus, keep
+-  // forwarding D-Pad as arrow keys so gameplay controls stay untouched.
++  // Keep cur_x/cur_y synced to the real guest cursor (g_mouse_x/y) so guest
++  // SetCursorPos calls or edge clamping never leave cur_x desynced.
++  const float real_cur_x = float(g_mouse_x - win_ox);
++  const float real_cur_y = float(g_mouse_y - win_oy);
++  if (std::fabs(cur_x - real_cur_x) >= 1.5f) cur_x = real_cur_x;
++  if (std::fabs(cur_y - real_cur_y) >= 1.5f) cur_y = real_cur_y;
+ 
++  // Read sticks.
++  Sint16 lx_raw = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
++  Sint16 ly_raw = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
++  Sint16 rx_raw = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHTX);
++  Sint16 ry_raw = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHTY);
++
++  // Determine which stick drives the 60 Hz smoothed cursor thread.
++  const bool in_menu = (menu_root != 0);
++  const bool left_is_cursor = in_menu || (profile.left_mode == LeftStickMode::Cursor);
++  const bool right_is_cursor = !in_menu && (profile.right_mode == RightStickMode::Cursor);
++
++  if (left_is_cursor) {
++    poll_thread.raw_x.store(lx_raw, std::memory_order_relaxed);
++    poll_thread.raw_y.store(ly_raw, std::memory_order_relaxed);
++  } else if (right_is_cursor) {
++    poll_thread.raw_x.store(rx_raw, std::memory_order_relaxed);
++    poll_thread.raw_y.store(ry_raw, std::memory_order_relaxed);
++  } else {
++    poll_thread.raw_x.store(0, std::memory_order_relaxed);
++    poll_thread.raw_y.store(0, std::memory_order_relaxed);
++  }
++
++  // Consume accumulated sub-pixel cursor delta from 60 Hz polling thread.
++  int32_t adx_q10 = poll_thread.acc_dx_q10.exchange(0, std::memory_order_relaxed);
++  int32_t ady_q10 = poll_thread.acc_dy_q10.exchange(0, std::memory_order_relaxed);
++  if (adx_q10 != 0 || ady_q10 != 0) {
++    float dx = float(adx_q10) / 1024.0f;
++    float dy = float(ady_q10) / 1024.0f;
++    float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
++    float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
++    if (nx != cur_x || ny != cur_y) {
++      SDL_Event ev{};
++      ev.type = SDL_EVENT_MOUSE_MOTION;
++      ev.motion.windowID = win_id;
++      ev.motion.which = kTestPointer;
++      ev.motion.x = nx;
++      ev.motion.y = ny;
++      ev.motion.xrel = nx - cur_x;
++      ev.motion.yrel = ny - cur_y;
++      cur_x = nx;
++      cur_y = ny;
++      HandleSdlEvent(ev);
++    }
++  }
++
++  // D-Pad reading.
+   const SDL_GamepadButton dpad_gb[4] = {
+       SDL_GAMEPAD_BUTTON_DPAD_UP,
+       SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+@@ -1647,10 +2144,169 @@ void PumpGamepadBridge() {
+   bool dpad_down[4];
+   for (int i = 0; i < 4; i++) dpad_down[i] = SDL_GetGamepadButton(gp, dpad_gb[i]);
+ 
+-  const bool want_auto_snap = (!did_initial_auto_snap && in_glue_menu && glue_screen_id == 0x02u);
++  // Right stick camera pan (only when outside menus and right_mode == Pan).
++  bool manual_pan = false;
++  if (!in_menu && profile.right_mode == RightStickMode::Pan) {
++    bool pan[4] = {rx_raw < -14000, rx_raw > 14000, ry_raw < -14000, ry_raw > 14000};
++    manual_pan = pan[0] || pan[1] || pan[2] || pan[3];
++    const SDL_Scancode pan_keys[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
++                                      SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
++    for (int i = 0; i < 4; i++) {
++      if (pan[i] != prev_pan[i]) {
++        prev_pan[i] = pan[i];
++        post_key(pan_keys[i], pan[i]);
++      }
++    }
++  } else {
++    for (int i = 0; i < 4; i++) {
++      if (prev_pan[i]) {
++        prev_pan[i] = false;
++        const SDL_Scancode pan_keys[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
++                                          SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
++        post_key(pan_keys[i], false);
++      }
++    }
++  }
++  if (!in_menu && profile.dpad_mode == DpadMode::Pan &&
++      (dpad_down[0] || dpad_down[1] || dpad_down[2] || dpad_down[3])) {
++    manual_pan = true;
++  }
++
++  // MOBA camera follow (hold F1 in gameplay while not manually panning).
++  const bool want_cam_follow = (!in_menu && profile.camera_follow && !manual_pan);
++  if (want_cam_follow != camera_follow_held) {
++    camera_follow_held = want_cam_follow;
++    post_key(SDL_SCANCODE_F1, camera_follow_held);
++  }
++
++  // MOBA Left Stick hero movement (Phase 1: move_click; move_order falls back until calibrated).
++  if (!in_menu && (profile.left_mode == LeftStickMode::MoveClick ||
++                   profile.left_mode == LeftStickMode::MoveOrder)) {
++    if (profile.left_mode == LeftStickMode::MoveOrder && !warned_move_order) {
++      warned_move_order = true;
++      std::fprintf(stderr, "gamepad: move_order not yet calibrated for this game.dll, falling back to move_click\n");
++      std::fflush(stderr);
++    }
++    float vx = float(lx_raw) / 32767.0f;
++    float vy = float(ly_raw) / 32767.0f;
++    float mag = std::hypot(vx, vy);
++    if (mag > cursor_dz && now >= next_move_click_ns) {
++      next_move_click_ns = now + uint64_t(profile.move_interval_ms) * 1000000ULL;
++      float ux = vx / mag;
++      float uy = vy / mag;
++      const float cx = float(guest_w) * 0.5f;
++      const float cy = float(guest_h) * 0.45f;
++      const float tx = std::clamp(cx + ux * profile.move_radius, 0.0f, float(guest_w - 1));
++      const float ty = std::clamp(cy + uy * profile.move_radius, 0.0f, float(guest_h) * 0.72f);
++
++      const int saved_x = g_mouse_x - win_ox;
++      const int saved_y = g_mouse_y - win_oy;
++      const int itx = int(std::lround(tx));
++      const int ity = int(std::lround(ty));
++      g_mouse_x = win_ox + itx;
++      g_mouse_y = win_oy + ity;
++      g_pointer_inside = true;
++      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(itx, ity));
++      post_btn(SDL_BUTTON_RIGHT, true);
++      post_btn(SDL_BUTTON_RIGHT, false);
++      if (right_is_cursor) {
++        g_mouse_x = win_ox + saved_x;
++        g_mouse_y = win_oy + saved_y;
++        cur_x = float(saved_x);
++        cur_y = float(saved_y);
++        Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
++      } else {
++        cur_x = float(itx);
++        cur_y = float(ity);
++      }
++    }
++  }
++
++  // Face buttons, shoulders, triggers, L3, R3 with modifier layers (Select > L1 > R1 > Base).
++  const SDL_GamepadButton confirm_gb = swap_ab ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
++  const SDL_GamepadButton back_gb = swap_ab ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
++  bool l1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
++  bool r1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
++  bool lt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
++  bool rt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
++
++  auto pick_action = [&](Slot slot) -> CtrlAction {
++    switch (slot) {
++      case kSlotConfirm:
++        if (!in_menu && back_down && profile.sel_confirm.kind != ActKind::None) return profile.sel_confirm;
++        if (!in_menu && l1_down && profile.l1_confirm.kind != ActKind::None) return profile.l1_confirm;
++        if (!in_menu && r1_down && profile.r1_confirm.kind != ActKind::None) return profile.r1_confirm;
++        return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++      case kSlotBack:
++        if (in_menu) return {ActKind::Key, SDL_SCANCODE_ESCAPE};
++        if (back_down && profile.sel_back.kind != ActKind::None) return profile.sel_back;
++        if (l1_down && profile.l1_back.kind != ActKind::None) return profile.l1_back;
++        if (r1_down && profile.r1_back.kind != ActKind::None) return profile.r1_back;
++        return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
++      case kSlotX:
++        if (back_down && profile.sel_x.kind != ActKind::None) return profile.sel_x;
++        if (l1_down && profile.l1_x.kind != ActKind::None) return profile.l1_x;
++        if (r1_down && profile.r1_x.kind != ActKind::None) return profile.r1_x;
++        return profile.act_x;
++      case kSlotY:
++        if (back_down && profile.sel_y.kind != ActKind::None) return profile.sel_y;
++        if (l1_down && profile.l1_y.kind != ActKind::None) return profile.l1_y;
++        if (r1_down && profile.r1_y.kind != ActKind::None) return profile.r1_y;
++        return profile.act_y;
++      case kSlotL1: return profile.act_l1;
++      case kSlotR1: return profile.act_r1;
++      case kSlotL2:
++        if (back_down && profile.sel_l2.kind != ActKind::None) return profile.sel_l2;
++        return profile.act_l2;
++      case kSlotR2:
++        if (back_down && profile.sel_r2.kind != ActKind::None) return profile.sel_r2;
++        return profile.act_r2;
++      case kSlotL3: return profile.act_l3;
++      case kSlotR3: return profile.act_r3;
++      case kSlotDpadUp: return profile.dpad_up;
++      case kSlotDpadRight: return profile.dpad_right;
++      case kSlotDpadLeft: return profile.dpad_left;
++      case kSlotDpadDown: return profile.dpad_down;
++      default: return {};
++    }
++  };
++
++  bool slot_down[kSlotCount] = {};
++  slot_down[kSlotConfirm] = SDL_GetGamepadButton(gp, confirm_gb);
++  slot_down[kSlotBack] = SDL_GetGamepadButton(gp, back_gb);
++  slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
++  slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
++  slot_down[kSlotL1] = l1_down;
++  slot_down[kSlotR1] = r1_down;
++  slot_down[kSlotL2] = lt_down;
++  slot_down[kSlotR2] = rt_down;
++  slot_down[kSlotL3] = l3_down && !back_down && !l3_combo_used;
++  slot_down[kSlotR3] = r3_down && !back_down;
++  if (!in_menu && profile.dpad_mode == DpadMode::Items) {
++    slot_down[kSlotDpadUp] = dpad_down[0];
++    slot_down[kSlotDpadDown] = dpad_down[1];
++    slot_down[kSlotDpadLeft] = dpad_down[2];
++    slot_down[kSlotDpadRight] = dpad_down[3];
++  }
++
++  for (int i = 0; i < kSlotCount; i++) {
++    CtrlAction target_act = slot_down[i] ? pick_action(static_cast<Slot>(i)) : CtrlAction{};
++    if (prev_slot_down[i] && (!slot_down[i] || target_act != prev_slot_act[i])) {
++      send_action(prev_slot_act[i], false);
++      prev_slot_down[i] = false;
++      prev_slot_act[i] = {};
++    }
++    if (slot_down[i] && !prev_slot_down[i] && target_act.kind != ActKind::None) {
++      send_action(target_act, true);
++      prev_slot_down[i] = true;
++      prev_slot_act[i] = target_act;
++    }
++  }
+ 
++  // D-Pad:
++  //   - In menus (menu_root != 0): ALWAYS 2D Spatial Menu Snap + auto-snap on new menu/dialog.
++  //   - Outside menus: pan (arrow keys), cursor (fine step), or items (handled via slots above).
+   if (menu_root != 0) {
+-    // Release any previously held arrow keys when entering a menu.
+     for (int i = 0; i < 4; i++) {
+       if (prev_dpad_key[i]) {
+         prev_dpad_key[i] = false;
+@@ -1683,13 +2339,15 @@ void PumpGamepadBridge() {
+       do_step = true;
+     }
+ 
+-    if (do_step || want_auto_snap) {
++    const bool do_scan = do_step || (menu_root != last_menu_root) ||
++                         (auto_snap_menu && (now - last_scan_ns) >= 80000000ULL);
++    if (do_scan) {
++      last_scan_ns = now;
+       struct MenuBtn {
+         uint32_t va;
+         float x0, y0, x1, y1;
+         float cx, cy;
+       };
+-      // Map WC3 4:3 UI space [0..0.8] x [0..0.6] (bottom-left origin) into guest pixels.
+       float ui_h = float(guest_h);
+       float ui_w = ui_h * (4.0f / 3.0f);
+       if (ui_w > float(guest_w)) {
+@@ -1702,32 +2360,17 @@ void PumpGamepadBridge() {
+       std::vector<MenuBtn> btns;
+       std::set<uint32_t> visited;
+ 
+-      auto is_frame_shown = [&](uint32_t va) -> bool {
+-        // Verified from game.dll CFrame::Show (0x6F5FE690) / Hide (0x6F5FE6F0):
+-        // +0xB0 bit 0 = hidden_self, bit 1 = hidden_by_parent; visible iff (flags & 3) == 0.
+-        uint32_t vis = 0, hf = 0;
+-        if (!safe_rd32(va + 0x108u, vis) || vis != 1u) return false;
+-        if (!safe_rd32(va + 0xB0u, hf) || (hf & 3u) != 0u) return false;
+-        return true;
+-      };
+-
+       auto try_add_button = [&](uint32_t va) {
+         uint32_t vt = 0, fl = 0, lk = 0;
+         if (!safe_rd32(va, vt)) return;
+         if (!is_frame_shown(va)) return;
+         if (!safe_rd32(va + 0x1D4u, fl) || !safe_rd32(va + 0x1D8u, lk)) return;
+         if (((fl | lk) & 1u) == 0) return;
+-        // CCampaignListBoxItem::SetData (0x6F557ED0) hides spacer/locked slots (type == 6)
+-        // by calling Hide() on its child widgets (+0x1F8/+0x1FC/+0x200) while leaving the
+-        // item frame itself visible. Skip any item whose icon child (+0x1F8) is hidden.
+         if (vt == 0x6F95D4FCu) {
+           uint32_t child = 0, chf = 0;
+           if (!safe_rd32(va + 0x1F8u, child) || child < 0x100000u || (child & 3u) != 0) return;
+           if (!safe_rd32(child + 0xB0u, chf) || (chf & 3u) != 0u) return;
+         }
+-        // Verified live on R36H: buttons that were never drawn/shown (e.g. hidden
+-        // MainMenu edition buttons at +0x240/+0x244) have zero render bounds at
+-        // +0x134/+0x138, whereas visible buttons carry the viewport (0.6, 0.8).
+         float vh = 0, vw = 0;
+         if (!safe_rdf32(va + 0x134u, vh) || !safe_rdf32(va + 0x138u, vw)) return;
+         if (vh <= 0.0f || vw <= 0.0f) return;
+@@ -1782,7 +2425,6 @@ void PumpGamepadBridge() {
+         }
+       };
+ 
+-      // Recursively inspect frame member pointers (and nested panels up to depth 3).
+       auto scan_frame = [&](auto&& self, uint32_t frame, int depth) -> void {
+         if (depth > 3 || visited.size() >= 256 || frame < 0x10000u || (frame & 3u) != 0) return;
+         if (!visited.insert(frame).second) return;
+@@ -1796,7 +2438,6 @@ void PumpGamepadBridge() {
+           scan_listbox(frame);
+           return;
+         }
+-        // Only recurse into plausible game.dll CFrame-derived objects.
+         if (depth > 0 && (vt < 0x6F86D000u || vt >= 0x6FA4F000u)) return;
+         for (uint32_t off = 0x18u; off <= 0x480u; off += 4u) {
+           uint32_t p = 0;
+@@ -1810,8 +2451,7 @@ void PumpGamepadBridge() {
+             if (visited.insert(p).second) try_add_button(p);
+           } else if (is_listbox_vtable(pvt)) {
+             if (visited.insert(p).second) scan_listbox(p);
+-          } else if (depth < 2 && pvt >= 0x6F930000u && pvt < 0x6F980000u) {
+-            // Possible child container panel (e.g. EscMenu/Glue sub-panel).
++          } else if (depth < 3 && pvt >= 0x6F930000u && pvt < 0x6F980000u) {
+             if (is_frame_shown(p)) {
+               self(self, p, depth + 1);
+             }
+@@ -1821,9 +2461,29 @@ void PumpGamepadBridge() {
+ 
+       scan_frame(scan_frame, menu_root, 0);
+ 
+-      if (snap_debug) {
+-        std::fprintf(stderr, "menu-snap: screen=0x%X glue=%d root=0x%08X btns=%zu dir=%d\n",
+-                     glue_screen_id, in_glue_menu ? 1 : 0, menu_root, btns.size(), active_dir);
++      // Compute 64-bit FNV-1a signature of (menu_root, sorted button VAs) to detect new menus/dialogs.
++      uint64_t menu_sig = Fnv1a64Mix(14695981039346656037ULL, menu_root);
++      if (!btns.empty()) {
++        std::vector<uint32_t> vas;
++        vas.reserve(btns.size());
++        for (const auto& b : btns) vas.push_back(b.va);
++        std::sort(vas.begin(), vas.end());
++        for (uint32_t va : vas) menu_sig = Fnv1a64Mix(menu_sig, va);
++      }
++
++      const bool menu_changed = !btns.empty() &&
++                                (menu_root != last_menu_root || menu_sig != last_menu_sig);
++      const bool want_auto_snap = auto_snap_menu && menu_changed;
++      if (!btns.empty()) {
++        last_menu_root = menu_root;
++        last_menu_sig = menu_sig;
++      }
++
++      if (snap_debug && (do_step || menu_changed)) {
++        std::fprintf(stderr, "menu-snap: screen=0x%X glue=%d root=0x%08X sig=0x%llX btns=%zu dir=%d auto=%d\n",
++                     glue_screen_id, in_glue_menu ? 1 : 0, menu_root,
++                     static_cast<unsigned long long>(menu_sig), btns.size(), active_dir,
++                     want_auto_snap ? 1 : 0);
+         for (size_t i = 0; i < btns.size(); i++) {
+           std::fprintf(stderr, "  [%zu] 0x%08X center=(%.1f,%.1f) rect=(%.1f,%.1f)-(%.1f,%.1f)\n",
+                        i, btns[i].va, btns[i].cx, btns[i].cy,
+@@ -1832,26 +2492,29 @@ void PumpGamepadBridge() {
+         std::fflush(stderr);
+       }
+ 
+-      if (!btns.empty()) {
+-        // Use the actual guest cursor position (g_mouse_x/y) as source of truth
+-        // so SetCursorPos or fullscreen clamping can never cause snap drift.
++      if (!btns.empty() && (want_auto_snap || do_step)) {
+         const float real_x = float(g_mouse_x - win_ox);
+         const float real_y = float(g_mouse_y - win_oy);
+-
+         int target_idx = -1;
+-        if (want_auto_snap) {
+-          // One-shot auto-snap only once on initial launch at Main Menu.
+-          did_initial_auto_snap = true;
+-          int best = 0;
+-          for (size_t i = 1; i < btns.size(); i++) {
+-            if (btns[i].y0 < btns[best].y0 - 6.0f ||
+-                (std::fabs(btns[i].y0 - btns[best].y0) <= 6.0f &&
+-                 btns[i].x0 < btns[best].x0)) {
+-              best = int(i);
++
++        if (want_auto_snap && !do_step) {
++          // 2-button horizontal confirmation dialog (e.g. Confirm Exit / Quit Mission).
++          if (btns.size() == 2 && std::fabs(btns[0].cy - btns[1].cy) <= 12.0f) {
++            bool left_first = (btns[0].x0 <= btns[1].x0);
++            if (auto_snap_last) target_idx = left_first ? 1 : 0;
++            else target_idx = left_first ? 0 : 1;
++          } else {
++            int best = 0;
++            for (size_t i = 1; i < btns.size(); i++) {
++              if (btns[i].y0 < btns[best].y0 - 6.0f ||
++                  (std::fabs(btns[i].y0 - btns[best].y0) <= 6.0f &&
++                   btns[i].x0 < btns[best].x0)) {
++                best = int(i);
++              }
+             }
++            target_idx = best;
+           }
+-          target_idx = best;
+-        } else {
++        } else if (do_step) {
+           int cur_idx = -1;
+           for (size_t i = 0; i < btns.size(); i++) {
+             if (real_x >= btns[i].x0 - 2.0f && real_x <= btns[i].x1 + 2.0f &&
+@@ -1867,7 +2530,6 @@ void PumpGamepadBridge() {
+           const float uy = dy_dir[active_dir];
+ 
+           if (cur_idx < 0) {
+-            // Cursor not on any button: snap immediately to the nearest button.
+             float best_dist = 1e30f;
+             for (size_t i = 0; i < btns.size(); i++) {
+               float dx = btns[i].cx - real_x;
+@@ -1879,10 +2541,6 @@ void PumpGamepadBridge() {
+               }
+             }
+           } else {
+-            // 2D spatial navigation from current button (NO wrap-around).
+-            // Use edge-to-edge cross gap so overlapping columns/rows score cleanly,
+-            // and a tiny tie-breaker on Up/Down so Single Player <-> Battle.net
+-            // never jumps to the small Realm icon or skips a row.
+             const MenuBtn& cur = btns[cur_idx];
+             const bool vertical = (active_dir == 0 || active_dir == 1);
+             float best_score = 1e30f;
+@@ -1936,28 +2594,54 @@ void PumpGamepadBridge() {
+       }
+     }
+   } else {
+-    // Outside Glue / F10 pause menus: normal arrow keys.
++    last_menu_root = 0;
++    last_menu_sig = 0;
++    last_scan_ns = 0;
+     held_dpad_dir = -1;
+     dpad_repeat_ns = 0;
+-    for (int i = 0; i < 4; i++) {
+-      if (dpad_down[i] != prev_dpad_key[i]) {
+-        prev_dpad_key[i] = dpad_down[i];
+-        post_key(dpad_sc[i], dpad_down[i]);
++    if (profile.dpad_mode == DpadMode::Pan) {
++      for (int i = 0; i < 4; i++) {
++        if (dpad_down[i] != prev_dpad_key[i]) {
++          prev_dpad_key[i] = dpad_down[i];
++          post_key(dpad_sc[i], dpad_down[i]);
++        }
++      }
++    } else if (profile.dpad_mode == DpadMode::Cursor) {
++      for (int i = 0; i < 4; i++) {
++        if (prev_dpad_key[i]) {
++          prev_dpad_key[i] = false;
++          post_key(dpad_sc[i], false);
++        }
++      }
++      float sx = (dpad_down[3] ? 1.0f : 0.0f) - (dpad_down[2] ? 1.0f : 0.0f);
++      float sy = (dpad_down[1] ? 1.0f : 0.0f) - (dpad_down[0] ? 1.0f : 0.0f);
++      if (sx != 0.0f || sy != 0.0f) {
++        const float step = std::max(2.0f, cursor_speed * 0.016f * 0.65f);
++        float nx = std::clamp(cur_x + sx * step, 0.0f, float(guest_w - 1));
++        float ny = std::clamp(cur_y + sy * step, 0.0f, float(guest_h - 1));
++        if (nx != cur_x || ny != cur_y) {
++          SDL_Event ev{};
++          ev.type = SDL_EVENT_MOUSE_MOTION;
++          ev.motion.windowID = win_id;
++          ev.motion.which = kTestPointer;
++          ev.motion.x = nx;
++          ev.motion.y = ny;
++          ev.motion.xrel = nx - cur_x;
++          ev.motion.yrel = ny - cur_y;
++          cur_x = nx;
++          cur_y = ny;
++          HandleSdlEvent(ev);
++        }
++      }
++    } else {
++      for (int i = 0; i < 4; i++) {
++        if (prev_dpad_key[i]) {
++          prev_dpad_key[i] = false;
++          post_key(dpad_sc[i], false);
++        }
+       }
+     }
+   }
+-
+-  // Triggers -> Attack-move (A) / Stop (S).
+-  bool lt = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+-  bool rt = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
+-  if (lt != prev_lt) {
+-    prev_lt = lt;
+-    post_key(SDL_SCANCODE_A, lt);
+-  }
+-  if (rt != prev_rt) {
+-    prev_rt = rt;
+-    post_key(SDL_SCANCODE_S, rt);
+-  }
+ }
+ 
+ }  // namespace

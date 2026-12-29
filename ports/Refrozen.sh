@@ -51,6 +51,12 @@ fi
 FPS_OSD="0"
 CURSOR_SPEED="320"
 CURSOR_DEADZONE="0.18"
+CURSOR_POLL_HZ="60"
+CURSOR_SMOOTHING="0.35"
+CTRL_PROFILE="rts.cfg"
+CTRL_TOGGLE="select_l3"
+AUTO_SNAP_MENU="1"
+AUTO_SNAP_DIALOG_TARGET="first"
 RENDER_SCALE="1.0"
 REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
 if [ -r "$REFROZEN_CFG" ]; then
@@ -61,6 +67,21 @@ if [ -r "$REFROZEN_CFG" ]; then
     [ -n "$CFG_SPEED" ] && CURSOR_SPEED="$CFG_SPEED"
     CFG_DZ=$(sed -nE 's/^\s*cursor_deadzone\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_DZ" ] && CURSOR_DEADZONE="$CFG_DZ"
+    CFG_POLL=$(sed -nE 's/^\s*cursor_poll_hz\s*=\s*([0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_POLL" ] && CURSOR_POLL_HZ="$CFG_POLL"
+    CFG_SMOOTH=$(sed -nE 's/^\s*cursor_smoothing\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_SMOOTH" ] && CURSOR_SMOOTHING="$CFG_SMOOTH"
+    CFG_PROF=$(sed -nE 's/^\s*controller_profile\s*=\s*([^#[:space:]]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_PROF" ] && CTRL_PROFILE="$CFG_PROF"
+    CFG_TOGGLE=$(sed -nE 's/^\s*controller_profile_toggle\s*=\s*([^#[:space:]]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_TOGGLE" ] && CTRL_TOGGLE="$CFG_TOGGLE"
+    CFG_SNAP=$(sed -nE 's/^\s*auto_snap_menu\s*=\s*(0|1|true|false|yes|no|TRUE|FALSE|YES|NO)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    case "$CFG_SNAP" in
+        0|false|no|FALSE|NO) AUTO_SNAP_MENU="0" ;;
+        1|true|yes|TRUE|YES) AUTO_SNAP_MENU="1" ;;
+    esac
+    CFG_SNAP_TGT=$(sed -nE 's/^\s*auto_snap_dialog_target\s*=\s*(first|last)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_SNAP_TGT" ] && AUTO_SNAP_DIALOG_TARGET="$CFG_SNAP_TGT"
     CFG_SCALE=$(sed -nE 's/^\s*render_scale\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_SCALE" ] && RENDER_SCALE="$CFG_SCALE"
 fi
@@ -84,6 +105,13 @@ export REFROZEN_WATCHDOG_SECS="${REFROZEN_WATCHDOG_SECS:-0}"
 export REFROZEN_SWAP_AB="$SWAP_AB"
 export REFROZEN_CURSOR_SPEED="${REFROZEN_CURSOR_SPEED:-$CURSOR_SPEED}"
 export REFROZEN_CURSOR_DEADZONE="${REFROZEN_CURSOR_DEADZONE:-$CURSOR_DEADZONE}"
+export REFROZEN_CURSOR_POLL_HZ="${REFROZEN_CURSOR_POLL_HZ:-$CURSOR_POLL_HZ}"
+export REFROZEN_CURSOR_SMOOTHING="${REFROZEN_CURSOR_SMOOTHING:-$CURSOR_SMOOTHING}"
+export REFROZEN_CTRL_DIR="${REFROZEN_CTRL_DIR:-$PORT_DIR/controllers}"
+export REFROZEN_CTRL_PROFILE="${REFROZEN_CTRL_PROFILE:-$CTRL_PROFILE}"
+export REFROZEN_CTRL_TOGGLE="${REFROZEN_CTRL_TOGGLE:-$CTRL_TOGGLE}"
+export REFROZEN_AUTO_SNAP="${REFROZEN_AUTO_SNAP:-$AUTO_SNAP_MENU}"
+export REFROZEN_AUTO_SNAP_DIALOG_TARGET="${REFROZEN_AUTO_SNAP_DIALOG_TARGET:-$AUTO_SNAP_DIALOG_TARGET}"
 
 # Lock CPU/DMC/GPU governors to performance for the session and always restore on exit.
 CPU_GOV_PATH="/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
