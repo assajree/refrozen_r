@@ -441,3 +441,17 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * `CCampaignMenu` (`0x6F964A14`) extends past `+0x380`: `CCampaignListBox` (`0x6F95D64C`) is at **`+0x3DC`**, `CPopupMenu` (`0x6F96EB7C`, Difficulty) at **`+0x3F0`**, `Back` at **`+0x3F8`** (scan up to `+0x480` and skip `CGlueMgr` `0x6F965FFC` back-pointers).
   * `CListBoxWar3` (`0x6F95CCFC`) / `CCampaignListBox` (`0x6F95D64C`): `m_itemFrameCount` at **`+0x224`**, `m_itemFrames**` at **`+0x228`**, populated `data_count` at **`+0x1F0`** (cap scan at `min(count, data_count)`).
   * `CCampaignListBoxItem` (`0x6F95D4FC`) `SetData` (`0x6F557ED0`) hides locked/spacer campaign slots (`type == 6`) by calling `Hide()` on child widgets (`+0x1F8`, `+0x1FC`, `+0x200`) while leaving the item itself visible; filter by checking `(*(item->+0x1F8 + 0xB0) & 3) == 0`.
+
+---
+
+## 13. Verified WC3 1.26a In-Game HUD Coordinates, `CTargetMode` & `CustomKeys.txt` (2026-12-29)
+
+* **`CGameUI` (`*(0x6FAB4F80)`) Live-Verified Offsets (`game.dll` 1.26a, `f_6F2FC360` + `f_6F2F4200` + live `/proc/mem` on R36H):**
+  * `CGameUI + 0x1B4` = currently active `CInputMode*`; `CGameUI + 0x210` = `CTargetMode*` (vtable `0x6F935DEC`). WC3 is in Target Cursor mode iff `cur_mode != 0 && cur_mode == tgt_mode`.
+  * `CGameUI + 0x3C8` = `CCommandBar*` (`0x6F9408AC`), `CGameUI + 0x3DC` = `CHeroBar*` (`0x6F93F974`), `CGameUI + 0x3F4` = `CPortraitButton*` (`0x6F9401E4`).
+* **Pixel-Verified 4:3 HUD Normalized Centers (`640×480` live screenshot `hud_normal.bmp`, scales cleanly across all 4:3 resolutions):**
+  * **Command Card 4×3**: `col U = {0.79375, 0.84844, 0.90313, 0.95781}` (`508, 543, 578, 613 px`), `row V = {0.80625, 0.87708, 0.94792}` (`387, 421, 455 px`).
+  * **Inventory 2×3** (slots 1–6 = Numpad `7,8 / 4,5 / 1,2`): `col U = {0.66250, 0.71250}` (`424, 456 px`), `row V = {0.86250, 0.91250, 0.96250}` (`414, 438, 462 px`).
+  * **Bottom-Center 3D Portrait** (Self-Cast target): `(0.31563, 0.89167)` (`202, 428 px`). **Top-Left Hero Icon (F1)**: `(0.03750, 0.09583)` (`24, 46 px`).
+* **WC3 `CustomKeys.txt` Registry & Symlink Contract:**
+  * Enable/disable via `[hkcu\software\blizzard entertainment\warcraft iii\gameplay]` `customkeys\t4\t01000000` (or `00000000`) in `registry.txt`, and symlink `$PORT_DIR/CustomKeys.txt` into `$GAME_VIEW/CustomKeys.txt` in `ports/Refrozen.sh` without modifying read-only `$GAMEDATA_SRC`.

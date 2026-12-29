@@ -27,6 +27,7 @@ done
 [ -e "$GAME_VIEW/game.dll" ] || ln -s "$GAMEDATA_SRC/Game.dll" "$GAME_VIEW/game.dll"
 [ -e "$GAME_VIEW/War3xLocal.mpq" ] || ln -s "$GAMEDATA_SRC/War3xlocal.mpq" "$GAME_VIEW/War3xLocal.mpq"
 [ -f "$PORT_DIR/msvcr80.dll" ] && ln -sf "$PORT_DIR/msvcr80.dll" "$GAME_VIEW/msvcr80.dll"
+[ -f "$PORT_DIR/CustomKeys.txt" ] && ln -sf "$PORT_DIR/CustomKeys.txt" "$GAME_VIEW/CustomKeys.txt"
 
 # Full GO-Super Gamepad (484b:1100) mapping including back/start/L3/R3.
 export SDL_GAMECONTROLLERCONFIG="1900bb3e4b4800000011000000010000,GO-Super Gamepad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,dpup:b8,dpdown:b9,dpleft:b10,dpright:b11,back:b12,start:b13,leftstick:b14,rightstick:b15,leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Linux,"
@@ -58,6 +59,7 @@ CTRL_PROFILE="rts.cfg"
 CTRL_TOGGLE="select_l3"
 CTRL_OVERLAY="1"
 CTRL_OVERLAY_DELAY_MS="300"
+SELF_CAST_WINDOW_MS="400"
 AUTO_SNAP_MENU="1"
 AUTO_SNAP_DIALOG_TARGET="first"
 RENDER_SCALE="1.0"
@@ -87,6 +89,8 @@ if [ -r "$REFROZEN_CFG" ]; then
     esac
     CFG_OV_DELAY=$(sed -nE 's/^\s*controller_overlay_delay_ms\s*=\s*([0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_OV_DELAY" ] && CTRL_OVERLAY_DELAY_MS="$CFG_OV_DELAY"
+    CFG_SELF_CAST=$(sed -nE 's/^\s*self_cast_window_ms\s*=\s*([0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_SELF_CAST" ] && SELF_CAST_WINDOW_MS="$CFG_SELF_CAST"
     CFG_SNAP=$(sed -nE 's/^\s*auto_snap_menu\s*=\s*(0|1|true|false|yes|no|TRUE|FALSE|YES|NO)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     case "$CFG_SNAP" in
         0|false|no|FALSE|NO) AUTO_SNAP_MENU="0" ;;
@@ -125,6 +129,7 @@ export REFROZEN_CTRL_PROFILE="${REFROZEN_CTRL_PROFILE:-$CTRL_PROFILE}"
 export REFROZEN_CTRL_TOGGLE="${REFROZEN_CTRL_TOGGLE:-$CTRL_TOGGLE}"
 export REFROZEN_CTRL_OVERLAY="${REFROZEN_CTRL_OVERLAY:-$CTRL_OVERLAY}"
 export REFROZEN_CTRL_OVERLAY_DELAY_MS="${REFROZEN_CTRL_OVERLAY_DELAY_MS:-$CTRL_OVERLAY_DELAY_MS}"
+export REFROZEN_SELF_CAST_WINDOW_MS="${REFROZEN_SELF_CAST_WINDOW_MS:-$SELF_CAST_WINDOW_MS}"
 export REFROZEN_AUTO_SNAP="${REFROZEN_AUTO_SNAP:-$AUTO_SNAP_MENU}"
 export REFROZEN_AUTO_SNAP_DIALOG_TARGET="${REFROZEN_AUTO_SNAP_DIALOG_TARGET:-$AUTO_SNAP_DIALOG_TARGET}"
 

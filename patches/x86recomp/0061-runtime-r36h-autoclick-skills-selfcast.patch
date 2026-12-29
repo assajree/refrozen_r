@@ -1,0 +1,218 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 7a923ea..840c077 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1358,11 +1358,27 @@ void InjectTestStall() {
+ 
+ namespace {
+ 
+-enum class ActKind : uint8_t { None = 0, LClick, RClick, Key, BoxSelectAll, Auto };
++enum class ActKind : uint8_t {
++  None = 0,
++  LClick,
++  RClick,
++  Key,
++  BoxSelectAll,
++  Auto,
++  CmdSlot,
++  QuickCmdSlot,
++  ItemSlot,
++  QuickItemSlot
++};
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+   SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+-  bool operator==(const CtrlAction& o) const { return kind == o.kind && sc == o.sc; }
++  uint8_t param0 = 0;  // Command Card col (0..3) or Inventory slot (0..5)
++  uint8_t param1 = 0;  // Command Card row (0..2)
++  uint8_t alias = 0;   // 1..6 when parsed from skill:1..6 / qskill:1..6 (for overlay label)
++  bool operator==(const CtrlAction& o) const {
++    return kind == o.kind && sc == o.sc && param0 == o.param0 && param1 == o.param1;
++  }
+   bool operator!=(const CtrlAction& o) const { return !(*this == o); }
+ };
+ 
+@@ -1502,6 +1518,37 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "lclick" || lv == "leftclick" || lv == "mouse_left") return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "rclick" || lv == "rightclick" || lv == "mouse_right") return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "box_select_all" || lv == "select_all") return {ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
++  auto parse_skill_alias = [](const std::string& arg, bool quick) -> CtrlAction {
++    if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
++    uint8_t n = static_cast<uint8_t>(arg[0] - '0');
++    uint8_t col = 0, row = 2;
++    if (n <= 4) { col = static_cast<uint8_t>(n - 1); row = 2; }
++    else if (n == 5) { col = 1; row = 1; }
++    else { col = 2; row = 1; }
++    return {quick ? ActKind::QuickCmdSlot : ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, col, row, n};
++  };
++  auto parse_cmd_slot = [](const std::string& arg, bool quick) -> CtrlAction {
++    size_t sep = arg.find(',');
++    if (sep == std::string::npos) sep = arg.find('_');
++    if (sep == std::string::npos || sep == 0 || sep + 1 >= arg.size()) return {};
++    std::string sc_s = TrimAscii(arg.substr(0, sep));
++    std::string sr_s = TrimAscii(arg.substr(sep + 1));
++    if (sc_s.size() != 1 || sr_s.size() != 1) return {};
++    if (sc_s[0] < '0' || sc_s[0] > '3' || sr_s[0] < '0' || sr_s[0] > '2') return {};
++    return {quick ? ActKind::QuickCmdSlot : ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN,
++            static_cast<uint8_t>(sc_s[0] - '0'), static_cast<uint8_t>(sr_s[0] - '0'), 0};
++  };
++  auto parse_item_slot = [](const std::string& arg, bool quick) -> CtrlAction {
++    if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
++    return {quick ? ActKind::QuickItemSlot : ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN,
++            static_cast<uint8_t>(arg[0] - '1'), 0, 0};
++  };
++  if (lv.rfind("skill:", 0) == 0) return parse_skill_alias(TrimAscii(lv.substr(6)), false);
++  if (lv.rfind("qskill:", 0) == 0) return parse_skill_alias(TrimAscii(lv.substr(7)), true);
++  if (lv.rfind("cmd:", 0) == 0) return parse_cmd_slot(TrimAscii(lv.substr(4)), false);
++  if (lv.rfind("qcmd:", 0) == 0) return parse_cmd_slot(TrimAscii(lv.substr(5)), true);
++  if (lv.rfind("item:", 0) == 0) return parse_item_slot(TrimAscii(lv.substr(5)), false);
++  if (lv.rfind("qitem:", 0) == 0) return parse_item_slot(TrimAscii(lv.substr(6)), true);
+   if (lv.rfind("key:", 0) == 0) {
+     std::string kn = TrimAscii(v.substr(4));
+     std::string lkn = LowerAscii(kn);
+@@ -1559,6 +1606,16 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::LClick: return "LClk";
+     case ActKind::RClick: return "RClk";
+     case ActKind::BoxSelectAll: return "SelAll";
++    case ActKind::CmdSlot:
++      if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
++      return std::string("C") + char('0' + act.param0) + char('0' + act.param1);
++    case ActKind::QuickCmdSlot:
++      if (act.alias >= 1 && act.alias <= 6) return std::string("qSk") + char('0' + act.alias);
++      return std::string("qC") + char('0' + act.param0) + char('0' + act.param1);
++    case ActKind::ItemSlot:
++      return std::string("It") + char('1' + act.param0);
++    case ActKind::QuickItemSlot:
++      return std::string("qIt") + char('1' + act.param0);
+     case ActKind::Key: {
+       const char* n = SDL_GetScancodeName(act.sc);
+       if (!n || !*n) return {};
+@@ -1908,6 +1965,9 @@ void PumpGamepadBridge() {
+   static float cursor_dz = 0.18f;
+   static float cursor_smoothing = 0.35f;
+   static int cursor_poll_hz = 60;
++  static uint32_t self_cast_window_ms = 400;
++  static CtrlAction last_cast_act{};
++  static Uint64 last_cast_ns = 0;
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -1943,6 +2003,11 @@ void PumpGamepadBridge() {
+       long v = std::strtol(hz, &end, 10);
+       if (end != hz) cursor_poll_hz = static_cast<int>(std::clamp<long>(v, 30, 240));
+     }
++    if (const char* scw = Env("SELF_CAST_WINDOW_MS"); scw && scw[0]) {
++      char* end = nullptr;
++      long v = std::strtol(scw, &end, 10);
++      if (end != scw) self_cast_window_ms = static_cast<uint32_t>(std::clamp<long>(v, 0, 1000));
++    }
+     if (const char* tg = Env("CTRL_TOGGLE"); tg && LowerAscii(tg) == "none") {
+       toggle_select_l3 = false;
+     }
+@@ -2071,6 +2136,43 @@ void PumpGamepadBridge() {
+     ev.button.y = float(g_mouse_y - win_oy);
+     HandleSdlEvent(ev);
+   };
++  // Safe guest memory readers for WC3 1.26a UI detection.
++  auto safe_rd32 = [](uint32_t va, uint32_t& out) -> bool {
++    if (!g_proc || va < 0x10000u || (va & 3u) != 0) return false;
++    if (!g_proc->mem.IsCommitted(va) || !g_proc->mem.IsCommitted(va + 3u)) return false;
++    out = Rd32(va);
++    return true;
++  };
++  auto is_target_cursor_mode = [&]() -> bool {
++    // Verified from game.dll 1.26a (f_6F2FC360 + f_6F2F4200):
++    // CGameUI = [0x6FAB4F80], current input mode = [CGameUI+0x1B4], CTargetMode* = [CGameUI+0x210].
++    uint32_t game_ui = 0, cur_mode = 0, tgt_mode = 0;
++    if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return false;
++    if (!safe_rd32(game_ui + 0x210u, tgt_mode) || tgt_mode == 0) return false;
++    if (!safe_rd32(game_ui + 0x1B4u, cur_mode)) return false;
++    return cur_mode == tgt_mode;
++  };
++  auto click_hud_and_restore = [&](int tx, int ty, bool also_click_saved) {
++    const int saved_x = g_mouse_x - win_ox;
++    const int saved_y = g_mouse_y - win_oy;
++    tx = std::clamp(tx, 0, guest_w - 1);
++    ty = std::clamp(ty, 0, guest_h - 1);
++    g_mouse_x = win_ox + tx;
++    g_mouse_y = win_oy + ty;
++    g_pointer_inside = true;
++    Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(tx, ty));
++    post_btn(SDL_BUTTON_LEFT, true);
++    post_btn(SDL_BUTTON_LEFT, false);
++    g_mouse_x = win_ox + saved_x;
++    g_mouse_y = win_oy + saved_y;
++    cur_x = float(saved_x);
++    cur_y = float(saved_y);
++    Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
++    if (also_click_saved) {
++      post_btn(SDL_BUTTON_LEFT, true);
++      post_btn(SDL_BUTTON_LEFT, false);
++    }
++  };
+   auto send_action = [&](const CtrlAction& a, bool down) {
+     if (a.kind == ActKind::LClick) post_btn(SDL_BUTTON_LEFT, down);
+     else if (a.kind == ActKind::RClick) post_btn(SDL_BUTTON_RIGHT, down);
+@@ -2097,6 +2199,48 @@ void PumpGamepadBridge() {
+       cur_x = float(saved_x);
+       cur_y = float(saved_y);
+       Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
++    } else if ((a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot ||
++                a.kind == ActKind::ItemSlot || a.kind == ActKind::QuickItemSlot) && down) {
++      // Only trigger HUD slot clicks when actually in-game (CGameUI != 0).
++      uint32_t game_ui = 0;
++      if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return;
++      // Verified WC3 1.26a 4:3 HUD normalized center coordinates (measured at 640x480).
++      static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
++      static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++      static constexpr float kItemColU[2] = {0.66250f, 0.71250f};
++      static constexpr float kItemRowV[3] = {0.86250f, 0.91250f, 0.96250f};
++      static constexpr float kPortraitU = 0.31563f;  // Bottom-center 3D portrait (selected unit/hero)
++      static constexpr float kPortraitV = 0.89167f;
++
++      const bool same_act = (a == last_cast_act);
++      const bool in_window = (self_cast_window_ms > 0) &&
++                             (now >= last_cast_ns) &&
++                             ((now - last_cast_ns) <= uint64_t(self_cast_window_ms) * 1000000ULL);
++      if (same_act && in_window && is_target_cursor_mode()) {
++        // Smart Double-Tap Self-Cast: skip re-clicking the slot, click Portrait, restore cursor.
++        const int px = int(std::lround(kPortraitU * float(guest_w)));
++        const int py = int(std::lround(kPortraitV * float(guest_h)));
++        click_hud_and_restore(px, py, false);
++        last_cast_act = {};
++        last_cast_ns = 0;
++        return;
++      }
++
++      last_cast_act = a;
++      last_cast_ns = now;
++      float u = 0.0f, v = 0.0f;
++      if (a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot) {
++        u = kCmdColU[std::min<uint8_t>(a.param0, 3)];
++        v = kCmdRowV[std::min<uint8_t>(a.param1, 2)];
++      } else {
++        const uint8_t slot = std::min<uint8_t>(a.param0, 5);
++        u = kItemColU[slot & 1u];
++        v = kItemRowV[slot >> 1u];
++      }
++      const int tx = int(std::lround(u * float(guest_w)));
++      const int ty = int(std::lround(v * float(guest_h)));
++      const bool is_quick = (a.kind == ActKind::QuickCmdSlot || a.kind == ActKind::QuickItemSlot);
++      click_hud_and_restore(tx, ty, is_quick);
+     }
+   };
+   auto release_all_slots = [&]() {
+@@ -2127,13 +2271,6 @@ void PumpGamepadBridge() {
+     }
+   };
+ 
+-  // Safe guest memory readers for WC3 1.26a UI detection.
+-  auto safe_rd32 = [](uint32_t va, uint32_t& out) -> bool {
+-    if (!g_proc || va < 0x10000u || (va & 3u) != 0) return false;
+-    if (!g_proc->mem.IsCommitted(va) || !g_proc->mem.IsCommitted(va + 3u)) return false;
+-    out = Rd32(va);
+-    return true;
+-  };
+   auto safe_rdf32 = [&](uint32_t va, float& out) -> bool {
+     uint32_t bits = 0;
+     if (!safe_rd32(va, bits)) return false;

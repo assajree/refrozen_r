@@ -177,6 +177,8 @@ controller_profile=rts.cfg
 controller_profile_toggle=select_l3
 controller_overlay=1
 controller_overlay_delay_ms=300
+self_cast_window_ms=400
+wc3_customkeys=off
 auto_snap_menu=1
 auto_snap_dialog_target=first
 render_scale=1.0
@@ -336,6 +338,83 @@ EOF
     sync
 }
 
+# ------------------------------------------------------------------------------
+# Helpers: WC3 CustomKeys.txt Presets (Off / QWER / Full Grid 4x3)
+# ------------------------------------------------------------------------------
+apply_wc3_customkeys() {
+    local mode="$1" src="" ck_val="00000000" tmp
+    case "$mode" in
+        off)
+            rm -f "$PORT_DIR/CustomKeys.txt"
+            ck_val="00000000"
+            ;;
+        qwer)
+            src="$PORT_DIR/customkeys/qwer.txt"
+            ck_val="01000000"
+            ;;
+        grid)
+            src="$PORT_DIR/customkeys/grid.txt"
+            ck_val="01000000"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    if [ -n "$src" ]; then
+        if [ ! -f "$src" ]; then
+            dlg_msg "Missing Preset" "Preset file not found: $src"
+            return 1
+        fi
+        cp -f "$src" "$PORT_DIR/CustomKeys.txt"
+    fi
+
+    cfg_set "$CFG_FILE" wc3_customkeys "$mode"
+
+    mkdir -p "$REG_DIR" 2>/dev/null || true
+    tmp="${REG_FILE}.tmp.$$"
+    if [ ! -f "$REG_FILE" ]; then
+        cat > "$tmp" << EOF
+[hkcu\software\blizzard entertainment\warcraft iii\gameplay]
+customkeys	4	${ck_val}
+EOF
+        mv -f "$tmp" "$REG_FILE"
+    else
+        awk -F'\t' -v OFS='\t' -v ckv="$ck_val" '
+            BEGIN { in_g = 0; has_g = 0; seen = 0 }
+            /^\[/ {
+                if (in_g && !seen) { print "customkeys", "4", ckv; seen = 1 }
+                in_g = 0
+                s = tolower($0); gsub(/\r$/, "", s)
+                if (s == "[hkcu\\software\\blizzard entertainment\\warcraft iii\\gameplay]") {
+                    in_g = 1; has_g = 1
+                }
+                print $0
+                next
+            }
+            in_g && NF >= 3 && tolower($1) == "customkeys" {
+                seen = 1
+                print $1, $2, ckv
+                next
+            }
+            { print $0 }
+            END {
+                if (in_g && !seen) {
+                    print "customkeys", "4", ckv
+                } else if (!has_g) {
+                    print "[hkcu\\software\\blizzard entertainment\\warcraft iii\\gameplay]"
+                    print "customkeys", "4", ckv
+                }
+            }
+        ' "$REG_FILE" > "$tmp" && mv -f "$tmp" "$REG_FILE"
+    fi
+    if id ark >/dev/null 2>&1; then
+        chown -R ark:ark "$REG_DIR" 2>/dev/null || true
+    fi
+    sync
+    return 0
+}
+
 write_default_rts_cfg() {
     cat > "$CTRL_DIR/rts.cfg" << 'EOF'
 # reFrozen Controller Profile: RTS (Default)
@@ -385,7 +464,7 @@ write_default_moba_cfg() {
     cat > "$CTRL_DIR/moba.cfg" << 'EOF'
 # reFrozen Controller Profile: MOBA (DotA / Custom Maps)
 name=MOBA (DotA / Custom)
-description=Left stick hero move + camera follow, Right stick cursor, D-Pad items, QWER skills on ABXY+L1
+description=Left stick hero move + camera follow, Right stick cursor, Auto-Click Skills & Items (Double-Tap Self-Cast)
 author=reFrozen R36H
 left_stick_mode=move_click
 right_stick_mode=cursor
@@ -396,8 +475,8 @@ move_interval_ms=140
 move_world_dist=250
 bind_b=auto
 bind_a=auto
-bind_x=key:Q
-bind_y=key:W
+bind_x=skill:1
+bind_y=skill:2
 bind_l1=none
 bind_r1=none
 bind_l2=key:A
@@ -406,22 +485,22 @@ bind_l3=key:F1
 bind_r3=key:H
 bind_select=none
 bind_start=key:F10
-bind_l1_x=key:E
-bind_l1_y=key:R
-bind_l1_confirm=key:D
-bind_l1_back=key:F
-bind_r1_x=key:Keypad 7
-bind_r1_y=key:Keypad 8
-bind_r1_confirm=key:Keypad 4
-bind_r1_back=key:Keypad 5
+bind_l1_x=skill:3
+bind_l1_y=skill:4
+bind_l1_confirm=skill:5
+bind_l1_back=skill:6
+bind_r1_x=item:1
+bind_r1_y=item:2
+bind_r1_confirm=item:3
+bind_r1_back=item:4
 bind_sel_x=key:Return
 bind_sel_y=key:Escape
-bind_sel_l2=key:Keypad 1
-bind_sel_r2=key:Keypad 2
-bind_dpad_up=key:Keypad 7
-bind_dpad_right=key:Keypad 8
-bind_dpad_left=key:Keypad 4
-bind_dpad_down=key:Keypad 5
+bind_sel_l2=item:5
+bind_sel_r2=item:6
+bind_dpad_up=item:1
+bind_dpad_right=item:2
+bind_dpad_left=item:3
+bind_dpad_down=item:4
 EOF
 }
 
@@ -454,52 +533,16 @@ active_profile_path() {
 }
 
 # ------------------------------------------------------------------------------
-# Sub-menu: Select Action for a button key
+# Sub-menu: Select Action for a button key (Categorized for 640x480 readability)
 # ------------------------------------------------------------------------------
-pick_action_for_key() {
-    local pfile="$1" key="$2" label="$3" cur rc sel
-    cur=$(cfg_get "$pfile" "$key" "none")
+pick_action_from_list() {
+    local pfile="$1" key="$2" title="$3" cur="$4" rc sel
+    shift 4
     dialog --clear --backtitle "reFrozen Config (R36H)" \
-        --title "Bind: $label" \
+        --title "$title" \
         --ok-label "Set" --extra-button --extra-label "Back" --cancel-label "Exit" \
         --default-item "$cur" \
-        --menu "Current: $cur" 20 60 12 \
-        "auto" "Default Click (follows swap_ab)" \
-        "none" "Unbound" \
-        "box_select_all" "Select All Visible Units" \
-        "lclick" "Mouse Left Click" \
-        "rclick" "Mouse Right Click" \
-        "key:A" "Key A (Attack-Move)" \
-        "key:S" "Key S (Stop)" \
-        "key:H" "Key H (Hold Position)" \
-        "key:M" "Key M (Move)" \
-        "key:P" "Key P (Patrol)" \
-        "key:Q" "Key Q (Skill 1)" \
-        "key:W" "Key W (Skill 2)" \
-        "key:E" "Key E (Skill 3)" \
-        "key:R" "Key R (Skill 4 / Ult)" \
-        "key:D" "Key D (Skill 5)" \
-        "key:F" "Key F (Skill 6)" \
-        "key:F1" "Key F1 (Select Hero)" \
-        "key:F2" "Key F2 (Select Hero 2)" \
-        "key:F8" "Key F8 (Idle Worker)" \
-        "key:F10" "Key F10 (Pause Menu)" \
-        "key:Space" "Key Space (Last Event/Hero)" \
-        "key:Tab" "Key Tab (Next Subgroup)" \
-        "key:Return" "Key Return / Enter" \
-        "key:Escape" "Key Escape / Cancel" \
-        "key:Left Shift" "Key Left Shift" \
-        "key:Left Ctrl" "Key Left Ctrl" \
-        "key:1" "Key 1 (Group 1)" \
-        "key:2" "Key 2 (Group 2)" \
-        "key:3" "Key 3 (Group 3)" \
-        "key:4" "Key 4 (Group 4)" \
-        "key:Keypad 7" "Key Keypad 7 (Item 1)" \
-        "key:Keypad 8" "Key Keypad 8 (Item 2)" \
-        "key:Keypad 4" "Key Keypad 4 (Item 3)" \
-        "key:Keypad 5" "Key Keypad 5 (Item 4)" \
-        "key:Keypad 1" "Key Keypad 1 (Item 5)" \
-        "key:Keypad 2" "Key Keypad 2 (Item 6)" \
+        --menu "Current: $cur" 20 60 12 "$@" \
         2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
     rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -507,10 +550,158 @@ pick_action_for_key() {
         cfg_set "$pfile" "$key" "$sel"
         return 0
     elif [ "$rc" -eq 3 ]; then
-        return 0
+        return 1
     else
         exit 0
     fi
+}
+
+pick_action_for_key() {
+    local pfile="$1" key="$2" label="$3" cur cat_def="skills_norm" rc cat
+    cur=$(cfg_get "$pfile" "$key" "none")
+    case "$cur" in
+        skill:*)  cat_def="skills_norm" ;;
+        qskill:*) cat_def="skills_quick" ;;
+        cmd:*)    cat_def="cmd_norm" ;;
+        qcmd:*)   cat_def="cmd_quick" ;;
+        item:*)   cat_def="items_norm" ;;
+        qitem:*)  cat_def="items_quick" ;;
+        auto)     cat_def="auto" ;;
+        none)     cat_def="none" ;;
+        *)        cat_def="mouse_keys" ;;
+    esac
+
+    while true; do
+        dialog --clear --backtitle "reFrozen Config (R36H)" \
+            --title "Bind: $label" \
+            --ok-label "Select" --extra-button --extra-label "Back" --cancel-label "Exit" \
+            --default-item "$cat_def" \
+            --menu "Current: $cur" 20 60 11 \
+            "skills_norm"  "Auto-Click Skills 1-6 (Normal Cast)" \
+            "skills_quick" "Auto-Click Skills 1-6 (Quick Cast)" \
+            "items_norm"   "Auto-Click Items 1-6 (Normal Cast)" \
+            "items_quick"  "Auto-Click Items 1-6 (Quick Cast)" \
+            "cmd_norm"     "Auto-Click Command Card 4x3 (Normal)" \
+            "cmd_quick"    "Auto-Click Command Card 4x3 (Quick)" \
+            "mouse_keys"   "Mouse, Special & Keyboard Keys" \
+            "auto"         "Set: Default Click (follows swap_ab)" \
+            "none"         "Set: Unbound (none)" \
+            2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return 0; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        cat=$(cat "$CHOICE_TMP")
+        cat_def="$cat"
+        case "$cat" in
+            auto|none)
+                cfg_set "$pfile" "$key" "$cat"
+                return 0
+                ;;
+            skills_norm)
+                pick_action_from_list "$pfile" "$key" "Skills Normal: $label" "$cur" \
+                    "skill:1" "Skill 1 (Row 2, Col 0 - Q pos)" \
+                    "skill:2" "Skill 2 (Row 2, Col 1 - W pos)" \
+                    "skill:3" "Skill 3 (Row 2, Col 2 - E pos)" \
+                    "skill:4" "Skill 4 / Ult (Row 2, Col 3 - R pos)" \
+                    "skill:5" "Skill 5 (Row 1, Col 1 - D pos)" \
+                    "skill:6" "Skill 6 (Row 1, Col 2 - F pos)" && return 0
+                ;;
+            skills_quick)
+                pick_action_from_list "$pfile" "$key" "Skills Quick: $label" "$cur" \
+                    "qskill:1" "Quick Skill 1 (Row 2, Col 0 - Q pos)" \
+                    "qskill:2" "Quick Skill 2 (Row 2, Col 1 - W pos)" \
+                    "qskill:3" "Quick Skill 3 (Row 2, Col 2 - E pos)" \
+                    "qskill:4" "Quick Skill 4 / Ult (Row 2, Col 3 - R pos)" \
+                    "qskill:5" "Quick Skill 5 (Row 1, Col 1 - D pos)" \
+                    "qskill:6" "Quick Skill 6 (Row 1, Col 2 - F pos)" && return 0
+                ;;
+            items_norm)
+                pick_action_from_list "$pfile" "$key" "Items Normal: $label" "$cur" \
+                    "item:1" "Item 1 (Top-Left / KP7)" \
+                    "item:2" "Item 2 (Top-Right / KP8)" \
+                    "item:3" "Item 3 (Mid-Left / KP4)" \
+                    "item:4" "Item 4 (Mid-Right / KP5)" \
+                    "item:5" "Item 5 (Bot-Left / KP1)" \
+                    "item:6" "Item 6 (Bot-Right / KP2)" && return 0
+                ;;
+            items_quick)
+                pick_action_from_list "$pfile" "$key" "Items Quick: $label" "$cur" \
+                    "qitem:1" "Quick Item 1 (Top-Left / KP7)" \
+                    "qitem:2" "Quick Item 2 (Top-Right / KP8)" \
+                    "qitem:3" "Quick Item 3 (Mid-Left / KP4)" \
+                    "qitem:4" "Quick Item 4 (Mid-Right / KP5)" \
+                    "qitem:5" "Quick Item 5 (Bot-Left / KP1)" \
+                    "qitem:6" "Quick Item 6 (Bot-Right / KP2)" && return 0
+                ;;
+            cmd_norm)
+                pick_action_from_list "$pfile" "$key" "Cmd Card Normal: $label" "$cur" \
+                    "cmd:0,0" "Row 0, Col 0 (Move)" \
+                    "cmd:1,0" "Row 0, Col 1 (Stop)" \
+                    "cmd:2,0" "Row 0, Col 2 (Hold)" \
+                    "cmd:3,0" "Row 0, Col 3 (Attack)" \
+                    "cmd:0,1" "Row 1, Col 0 (Patrol)" \
+                    "cmd:1,1" "Row 1, Col 1 (Skill 5 / D)" \
+                    "cmd:2,1" "Row 1, Col 2 (Skill 6 / F)" \
+                    "cmd:3,1" "Row 1, Col 3 (Hero Skills)" \
+                    "cmd:0,2" "Row 2, Col 0 (Skill 1 / Q)" \
+                    "cmd:1,2" "Row 2, Col 1 (Skill 2 / W)" \
+                    "cmd:2,2" "Row 2, Col 2 (Skill 3 / E)" \
+                    "cmd:3,2" "Row 2, Col 3 (Skill 4 / R)" && return 0
+                ;;
+            cmd_quick)
+                pick_action_from_list "$pfile" "$key" "Cmd Card Quick: $label" "$cur" \
+                    "qcmd:0,0" "Quick Row 0, Col 0 (Move)" \
+                    "qcmd:1,0" "Quick Row 0, Col 1 (Stop)" \
+                    "qcmd:2,0" "Quick Row 0, Col 2 (Hold)" \
+                    "qcmd:3,0" "Quick Row 0, Col 3 (Attack)" \
+                    "qcmd:0,1" "Quick Row 1, Col 0 (Patrol)" \
+                    "qcmd:1,1" "Quick Row 1, Col 1 (Skill 5 / D)" \
+                    "qcmd:2,1" "Quick Row 1, Col 2 (Skill 6 / F)" \
+                    "qcmd:3,1" "Quick Row 1, Col 3 (Hero Skills)" \
+                    "qcmd:0,2" "Quick Row 2, Col 0 (Skill 1 / Q)" \
+                    "qcmd:1,2" "Quick Row 2, Col 1 (Skill 2 / W)" \
+                    "qcmd:2,2" "Quick Row 2, Col 2 (Skill 3 / E)" \
+                    "qcmd:3,2" "Quick Row 2, Col 3 (Skill 4 / R)" && return 0
+                ;;
+            mouse_keys)
+                pick_action_from_list "$pfile" "$key" "Mouse & Keys: $label" "$cur" \
+                    "box_select_all" "Select All Visible Units" \
+                    "lclick" "Mouse Left Click" \
+                    "rclick" "Mouse Right Click" \
+                    "key:A" "Key A (Attack-Move)" \
+                    "key:S" "Key S (Stop)" \
+                    "key:H" "Key H (Hold Position)" \
+                    "key:M" "Key M (Move)" \
+                    "key:P" "Key P (Patrol)" \
+                    "key:Q" "Key Q (Skill 1)" \
+                    "key:W" "Key W (Skill 2)" \
+                    "key:E" "Key E (Skill 3)" \
+                    "key:R" "Key R (Skill 4 / Ult)" \
+                    "key:D" "Key D (Skill 5)" \
+                    "key:F" "Key F (Skill 6)" \
+                    "key:F1" "Key F1 (Select Hero)" \
+                    "key:F2" "Key F2 (Select Hero 2)" \
+                    "key:F8" "Key F8 (Idle Worker)" \
+                    "key:F10" "Key F10 (Pause Menu)" \
+                    "key:Space" "Key Space (Last Event/Hero)" \
+                    "key:Tab" "Key Tab (Next Subgroup)" \
+                    "key:Return" "Key Return / Enter" \
+                    "key:Escape" "Key Escape / Cancel" \
+                    "key:Left Shift" "Key Left Shift" \
+                    "key:Left Ctrl" "Key Left Ctrl" \
+                    "key:1" "Key 1 (Group 1)" \
+                    "key:2" "Key 2 (Group 2)" \
+                    "key:3" "Key 3 (Group 3)" \
+                    "key:4" "Key 4 (Group 4)" \
+                    "key:Keypad 7" "Key Keypad 7 (Item 1)" \
+                    "key:Keypad 8" "Key Keypad 8 (Item 2)" \
+                    "key:Keypad 4" "Key Keypad 4 (Item 3)" \
+                    "key:Keypad 5" "Key Keypad 5 (Item 4)" \
+                    "key:Keypad 1" "Key Keypad 1 (Item 5)" \
+                    "key:Keypad 2" "Key Keypad 2 (Item 6)" && return 0
+                ;;
+        esac
+    done
 }
 
 # ------------------------------------------------------------------------------
@@ -703,6 +894,7 @@ menu_profiles() {
             "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
             "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
             "overlay_delay" "Overlay Hold Delay: $(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)ms" \
+            "self_cast" "Double-Tap Self-Cast Window: $(cfg_get "$CFG_FILE" self_cast_window_ms 400)ms" \
             "duplicate" "Duplicate Active Profile" \
             "reset_rts" "Reset rts.cfg to Default" \
             "reset_moba" "Reset moba.cfg to Default"
@@ -758,6 +950,18 @@ menu_profiles() {
                     "750" "750 ms (Slow)" \
                     "1000" "1000 ms (Very Slow)"
                 [ $? -eq 0 ] && cfg_set "$CFG_FILE" controller_overlay_delay_ms "$(cat "$CHOICE_TMP")"
+                ;;
+            self_cast)
+                local scw
+                scw=$(cfg_get "$CFG_FILE" self_cast_window_ms 400)
+                dlg_menu_sub "Self-Cast Double-Tap Window" "Max ms between taps to self-cast on Portrait (0=off):" "$scw" \
+                    "0" "Off (Disable Double-Tap Self-Cast)" \
+                    "250" "250 ms (Fast)" \
+                    "350" "350 ms (Snappy)" \
+                    "400" "400 ms (Default)" \
+                    "500" "500 ms (Relaxed)" \
+                    "650" "650 ms (Slow)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" self_cast_window_ms "$(cat "$CHOICE_TMP")"
                 ;;
             duplicate)
                 n=1
@@ -1001,18 +1205,45 @@ menu_display() {
 }
 
 # ------------------------------------------------------------------------------
+# Sub-menu: WC3 CustomKeys.txt Generator
+# ------------------------------------------------------------------------------
+menu_customkeys() {
+    local cur rc sel
+    while true; do
+        cur=$(cfg_get "$CFG_FILE" wc3_customkeys "off")
+        dlg_menu_sub "WC3 CustomKeys.txt" "Current mode: $cur (updates CustomKeys.txt + registry)" "$cur" \
+            "off"  "Off (Classic WC3 Default Hotkeys)" \
+            "qwer" "QWER (MOBA/DotA: Q/W/E/R + D/F, A/S/H/M/P)" \
+            "grid" "Full Grid 4x3 (RTS: QWER / ASDF / ZXCV)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        if apply_wc3_customkeys "$sel"; then
+            case "$sel" in
+                off)  dlg_msg "CustomKeys Disabled" "CustomKeys.txt removed and registry customkeys=0." ;;
+                qwer) dlg_msg "QWER CustomKeys Applied" "Installed QWER CustomKeys.txt and enabled customkeys=1." ;;
+                grid) dlg_msg "Grid CustomKeys Applied" "Installed Full Grid 4x3 CustomKeys.txt and enabled customkeys=1." ;;
+            esac
+        fi
+    done
+}
+
+# ------------------------------------------------------------------------------
 # Main Menu (2 buttons: Select, Exit)
 # ------------------------------------------------------------------------------
 LAST_MAIN="keymap"
 while true; do
     ACTIVE_PROF=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
+    ACTIVE_CK=$(cfg_get "$CFG_FILE" wc3_customkeys "off")
     dialog --clear --backtitle "reFrozen Config (R36H)" \
         --title "reFrozen Settings" \
         --ok-label "Select" --cancel-label "Exit" \
         --default-item "$LAST_MAIN" \
-        --menu "Active profile: $ACTIVE_PROF" 17 58 8 \
+        --menu "Active profile: $ACTIVE_PROF | CustomKeys: $ACTIVE_CK" 18 60 9 \
         "profiles" "Controller Profiles (rts / moba / custom)" \
         "keymap" "Key Mapping Editor ($ACTIVE_PROF)" \
+        "customkeys" "WC3 CustomKeys.txt ($ACTIVE_CK)" \
         "cursor" "Cursor Speed, Deadzone & 60Hz Smoothing" \
         "autosnap" "Menu & Confirm Exit Auto-Snap" \
         "display" "Graphics Presets, Render Scale & FPS OSD" \
@@ -1027,18 +1258,20 @@ while true; do
     case "$CHOICE" in
         profiles) menu_profiles ;;
         keymap) menu_keymap ;;
+        customkeys) menu_customkeys ;;
         cursor) menu_cursor ;;
         autosnap) menu_autosnap ;;
         display) menu_display ;;
         reset)
             dialog --clear --backtitle "reFrozen Config (R36H)" \
                 --title "Confirm Reset" \
-                --yesno "Reset refrozen.cfg, controllers, and graphics to Story High?" 7 58 \
+                --yesno "Reset refrozen.cfg, controllers, CustomKeys, and graphics to Story High?" 7 58 \
                 < "$DIALOG_IN" > "$DIALOG_OUT"
             if [ $? -eq 0 ]; then
                 write_default_refrozen_cfg
                 write_default_rts_cfg
                 write_default_moba_cfg
+                apply_wc3_customkeys "off"
                 apply_graphics_preset "story_high"
                 dlg_msg "Reset Complete" "All settings restored to defaults (Story High)."
             fi
