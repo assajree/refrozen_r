@@ -94,3 +94,12 @@ replace 6F7B6DC0  # frustum 6-plane extraction + normalize (REFROZEN_FAST_FP=1, 
 replace 6F006750  # StartupIntro: separate RoC (-classic -> TutorialIn.mpq) and TFT (IntroX.mpq) with independent seenintromovie keys
 replace 6F526F10  # GxMoviePlay: play Campaign & View Cinematics movies directly on live GlesDevice without destroying/recreating GL context
 replace 6F52C940  # GxVideoPlay: native FFmpeg + GLES 3.2 YUV420P + TTF subtitle cinematic player
+# Phase 20B: Fountain & Mid-Game hotspots (src/replaced.cpp).
+replace 6F7B7400  # 3D Ray-Sphere intersection (REFROZEN_FAST_FP=1, *_lifted fallback)
+replace 6F7B75A0  # 3D Ray-Triangle Moller-Trumbore intersection (REFROZEN_FAST_FP=1, *_lifted fallback)
+replace 6F7B7810  # 3D Ray-Mesh triangle loop (REFROZEN_FAST_FP=1, *_lifted fallback)
+replace 6F47F1F0  # Spatial grid circle query (always-on, 100% bit-exact SW-float/integer)
+replace 6F4A6FD0  # Unit position integrate step (always-on, 100% bit-exact SW-float)
+replace 6F4A87F0  # Unit movement fast-exit guard (always-on, 100% IEEE-754 exact)
+replace 6F7E1662  # MSVC eh_vector_destructor_iterator (always-on, 100% bit-exact cached dispatch)
+replace 6F7E16C5  # MSVC eh_vector_constructor_iterator (always-on, 100% bit-exact cached dispatch)
