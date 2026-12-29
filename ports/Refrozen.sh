@@ -56,6 +56,8 @@ CURSOR_POLL_HZ="60"
 CURSOR_SMOOTHING="0.35"
 CTRL_PROFILE="rts.cfg"
 CTRL_TOGGLE="select_l3"
+CTRL_OVERLAY="1"
+CTRL_OVERLAY_DELAY_MS="300"
 AUTO_SNAP_MENU="1"
 AUTO_SNAP_DIALOG_TARGET="first"
 RENDER_SCALE="1.0"
@@ -78,6 +80,13 @@ if [ -r "$REFROZEN_CFG" ]; then
     [ -n "$CFG_PROF" ] && CTRL_PROFILE="$CFG_PROF"
     CFG_TOGGLE=$(sed -nE 's/^\s*controller_profile_toggle\s*=\s*([^#[:space:]]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_TOGGLE" ] && CTRL_TOGGLE="$CFG_TOGGLE"
+    CFG_OV=$(sed -nE 's/^\s*controller_overlay\s*=\s*(0|1|true|false|yes|no|TRUE|FALSE|YES|NO)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    case "$CFG_OV" in
+        0|false|no|FALSE|NO) CTRL_OVERLAY="0" ;;
+        1|true|yes|TRUE|YES) CTRL_OVERLAY="1" ;;
+    esac
+    CFG_OV_DELAY=$(sed -nE 's/^\s*controller_overlay_delay_ms\s*=\s*([0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_OV_DELAY" ] && CTRL_OVERLAY_DELAY_MS="$CFG_OV_DELAY"
     CFG_SNAP=$(sed -nE 's/^\s*auto_snap_menu\s*=\s*(0|1|true|false|yes|no|TRUE|FALSE|YES|NO)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     case "$CFG_SNAP" in
         0|false|no|FALSE|NO) AUTO_SNAP_MENU="0" ;;
@@ -114,6 +123,8 @@ export REFROZEN_CURSOR_SMOOTHING="${REFROZEN_CURSOR_SMOOTHING:-$CURSOR_SMOOTHING
 export REFROZEN_CTRL_DIR="${REFROZEN_CTRL_DIR:-$PORT_DIR/controllers}"
 export REFROZEN_CTRL_PROFILE="${REFROZEN_CTRL_PROFILE:-$CTRL_PROFILE}"
 export REFROZEN_CTRL_TOGGLE="${REFROZEN_CTRL_TOGGLE:-$CTRL_TOGGLE}"
+export REFROZEN_CTRL_OVERLAY="${REFROZEN_CTRL_OVERLAY:-$CTRL_OVERLAY}"
+export REFROZEN_CTRL_OVERLAY_DELAY_MS="${REFROZEN_CTRL_OVERLAY_DELAY_MS:-$CTRL_OVERLAY_DELAY_MS}"
 export REFROZEN_AUTO_SNAP="${REFROZEN_AUTO_SNAP:-$AUTO_SNAP_MENU}"
 export REFROZEN_AUTO_SNAP_DIALOG_TARGET="${REFROZEN_AUTO_SNAP_DIALOG_TARGET:-$AUTO_SNAP_DIALOG_TARGET}"
 

@@ -175,6 +175,8 @@ cursor_poll_hz=60
 cursor_smoothing=0.35
 controller_profile=rts.cfg
 controller_profile_toggle=select_l3
+controller_overlay=1
+controller_overlay_delay_ms=300
 auto_snap_menu=1
 auto_snap_dialog_target=first
 render_scale=1.0
@@ -512,49 +514,30 @@ pick_action_for_key() {
 }
 
 # ------------------------------------------------------------------------------
-# Sub-menu: Key Mapping Editor
 # ------------------------------------------------------------------------------
-menu_keymap() {
-    local pfile pname last="bind_x" rc sel cur
-    pfile=$(active_profile_path)
-    if [ ! -f "$pfile" ]; then
-        dlg_msg "Profile Missing" "File not found: $pfile"
-        return
+# Sub-menu: Key Mapping Editor (Organized by Layer)
+# ------------------------------------------------------------------------------
+layer_bind_key() {
+    # Prefer legacy _confirm/_back key if already present in file so edits stay in place.
+    local pfile="$1" prefix="$2" suffix="$3"
+    if [ "$suffix" = "b" ] && grep -qE "^[[:space:]]*${prefix}_confirm[[:space:]]*=" "$pfile" 2>/dev/null; then
+        echo "${prefix}_confirm"
+    elif [ "$suffix" = "a" ] && grep -qE "^[[:space:]]*${prefix}_back[[:space:]]*=" "$pfile" 2>/dev/null; then
+        echo "${prefix}_back"
+    else
+        echo "${prefix}_${suffix}"
     fi
+}
+
+menu_keymap_sticks() {
+    local pfile="$1" pname last="left_stick_mode" rc sel cur
+    pname=$(basename "$pfile")
     while true; do
-        pname=$(basename "$pfile")
-        dlg_menu_sub "Key Mapping: $pname" "Edit sticks and bindings (saved immediately):" "$last" \
+        dlg_menu_sub "Sticks & Modes: $pname" "Configure sticks, D-Pad mode, and camera follow:" "$last" \
             "left_stick_mode" "Left Stick: $(cfg_get "$pfile" left_stick_mode cursor)" \
             "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
             "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
-            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
-            "bind_b" "B (gameplay) = $(cfg_get "$pfile" bind_b auto)" \
-            "bind_a" "A (gameplay) = $(cfg_get "$pfile" bind_a auto)" \
-            "bind_x" "X = $(cfg_get "$pfile" bind_x none)" \
-            "bind_y" "Y = $(cfg_get "$pfile" bind_y none)" \
-            "bind_l1" "L1 = $(cfg_get "$pfile" bind_l1 none)" \
-            "bind_r1" "R1 = $(cfg_get "$pfile" bind_r1 none)" \
-            "bind_l2" "L2 = $(cfg_get "$pfile" bind_l2 none)" \
-            "bind_r2" "R2 = $(cfg_get "$pfile" bind_r2 none)" \
-            "bind_l3" "L3 = $(cfg_get "$pfile" bind_l3 none)" \
-            "bind_r3" "R3 = $(cfg_get "$pfile" bind_r3 none)" \
-            "bind_select" "Select (tap) = $(cfg_get "$pfile" bind_select none)" \
-            "bind_start" "Start (tap) = $(cfg_get "$pfile" bind_start key:F10)" \
-            "bind_sel_back" "Select+A = $(cfg_get "$pfile" bind_sel_back none)" \
-            "bind_sel_x" "Select+X = $(cfg_get "$pfile" bind_sel_x none)" \
-            "bind_sel_y" "Select+Y = $(cfg_get "$pfile" bind_sel_y none)" \
-            "bind_l1_x" "L1+X = $(cfg_get "$pfile" bind_l1_x none)" \
-            "bind_l1_y" "L1+Y = $(cfg_get "$pfile" bind_l1_y none)" \
-            "bind_l1_confirm" "L1+Confirm = $(cfg_get "$pfile" bind_l1_confirm none)" \
-            "bind_l1_back" "L1+Back = $(cfg_get "$pfile" bind_l1_back none)" \
-            "bind_r1_x" "R1+X = $(cfg_get "$pfile" bind_r1_x none)" \
-            "bind_r1_y" "R1+Y = $(cfg_get "$pfile" bind_r1_y none)" \
-            "bind_r1_confirm" "R1+Confirm = $(cfg_get "$pfile" bind_r1_confirm none)" \
-            "bind_r1_back" "R1+Back = $(cfg_get "$pfile" bind_r1_back none)" \
-            "bind_dpad_up" "D-Pad Up (items) = $(cfg_get "$pfile" bind_dpad_up none)" \
-            "bind_dpad_right" "D-Pad Right (items) = $(cfg_get "$pfile" bind_dpad_right none)" \
-            "bind_dpad_left" "D-Pad Left (items) = $(cfg_get "$pfile" bind_dpad_left none)" \
-            "bind_dpad_down" "D-Pad Down (items) = $(cfg_get "$pfile" bind_dpad_down none)"
+            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
@@ -588,9 +571,122 @@ menu_keymap() {
                 cur=$(cfg_get "$pfile" camera_follow 0)
                 if [ "$cur" = "1" ]; then cfg_set "$pfile" camera_follow "0"; else cfg_set "$pfile" camera_follow "1"; fi
                 ;;
-            bind_*)
-                pick_action_for_key "$pfile" "$sel" "$sel"
-                ;;
+        esac
+    done
+}
+
+menu_keymap_base() {
+    local pfile="$1" pname last="bind_x" rc sel
+    pname=$(basename "$pfile")
+    while true; do
+        dlg_menu_sub "Base Buttons: $pname" "Direct button actions (no modifier held):" "$last" \
+            "bind_b" "B (gameplay) = $(cfg_get "$pfile" bind_b auto)" \
+            "bind_a" "A (gameplay) = $(cfg_get "$pfile" bind_a auto)" \
+            "bind_x" "X = $(cfg_get "$pfile" bind_x none)" \
+            "bind_y" "Y = $(cfg_get "$pfile" bind_y none)" \
+            "bind_l1" "L1 = $(cfg_get "$pfile" bind_l1 none)" \
+            "bind_r1" "R1 = $(cfg_get "$pfile" bind_r1 none)" \
+            "bind_l2" "L2 = $(cfg_get "$pfile" bind_l2 none)" \
+            "bind_r2" "R2 = $(cfg_get "$pfile" bind_r2 none)" \
+            "bind_l3" "L3 = $(cfg_get "$pfile" bind_l3 none)" \
+            "bind_r3" "R3 = $(cfg_get "$pfile" bind_r3 none)" \
+            "bind_select" "Select (tap) = $(cfg_get "$pfile" bind_select none)" \
+            "bind_start" "Start (tap) = $(cfg_get "$pfile" bind_start key:F10)" \
+            "bind_dpad_up" "D-Pad Up (items) = $(cfg_get "$pfile" bind_dpad_up none)" \
+            "bind_dpad_down" "D-Pad Down (items) = $(cfg_get "$pfile" bind_dpad_down none)" \
+            "bind_dpad_left" "D-Pad Left (items) = $(cfg_get "$pfile" bind_dpad_left none)" \
+            "bind_dpad_right" "D-Pad Right (items) = $(cfg_get "$pfile" bind_dpad_right none)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        pick_action_for_key "$pfile" "$sel" "$sel"
+    done
+}
+
+menu_keymap_layer() {
+    local pfile="$1" prefix="$2" title="$3" self_btn="$4"
+    local pname last="x" rc sel key kb ka items tg
+    pname=$(basename "$pfile")
+    while true; do
+        kb=$(layer_bind_key "$pfile" "$prefix" "b")
+        ka=$(layer_bind_key "$pfile" "$prefix" "a")
+        items=(
+            "x" "X = $(cfg_get "$pfile" "${prefix}_x" none)"
+            "y" "Y = $(cfg_get "$pfile" "${prefix}_y" none)"
+            "b" "B = $(cfg_get "$pfile" "$kb" none)"
+            "a" "A = $(cfg_get "$pfile" "$ka" none)"
+            "dpad_up" "D-Pad Up = $(cfg_get "$pfile" "${prefix}_dpad_up" none)"
+            "dpad_down" "D-Pad Down = $(cfg_get "$pfile" "${prefix}_dpad_down" none)"
+            "dpad_left" "D-Pad Left = $(cfg_get "$pfile" "${prefix}_dpad_left" none)"
+            "dpad_right" "D-Pad Right = $(cfg_get "$pfile" "${prefix}_dpad_right" none)"
+            "lstick_up" "L-Stick Up = $(cfg_get "$pfile" "${prefix}_lstick_up" none)"
+            "lstick_down" "L-Stick Down = $(cfg_get "$pfile" "${prefix}_lstick_down" none)"
+            "lstick_left" "L-Stick Left = $(cfg_get "$pfile" "${prefix}_lstick_left" none)"
+            "lstick_right" "L-Stick Right = $(cfg_get "$pfile" "${prefix}_lstick_right" none)"
+            "rstick_up" "R-Stick Up = $(cfg_get "$pfile" "${prefix}_rstick_up" none)"
+            "rstick_down" "R-Stick Down = $(cfg_get "$pfile" "${prefix}_rstick_down" none)"
+            "rstick_left" "R-Stick Left = $(cfg_get "$pfile" "${prefix}_rstick_left" none)"
+            "rstick_right" "R-Stick Right = $(cfg_get "$pfile" "${prefix}_rstick_right" none)"
+        )
+        [ "$self_btn" != "l1" ] && items+=("l1" "L1 = $(cfg_get "$pfile" "${prefix}_l1" none)")
+        if [ "$self_btn" != "r1" ] && [ "$self_btn" != "sel" ]; then
+            items+=("r1" "R1 = $(cfg_get "$pfile" "${prefix}_r1" none)")
+        fi
+        [ "$self_btn" != "l2" ] && items+=("l2" "L2 = $(cfg_get "$pfile" "${prefix}_l2" none)")
+        [ "$self_btn" != "r2" ] && items+=("r2" "R2 = $(cfg_get "$pfile" "${prefix}_r2" none)")
+        if [ "$self_btn" = "sel" ]; then
+            tg=$(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)
+            if [ "$tg" = "none" ]; then
+                items+=("l3" "L3 = $(cfg_get "$pfile" "${prefix}_l3" none)")
+            fi
+        else
+            items+=("l3" "L3 = $(cfg_get "$pfile" "${prefix}_l3" none)")
+            items+=("r3" "R3 = $(cfg_get "$pfile" "${prefix}_r3" none)")
+        fi
+
+        dlg_menu_sub "$title: $pname" "Hold modifier + button/stick (saved immediately):" "$last" "${items[@]}"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        key=$(layer_bind_key "$pfile" "$prefix" "$sel")
+        pick_action_for_key "$pfile" "$key" "$title + $sel"
+    done
+}
+
+menu_keymap() {
+    local pfile pname last="base" rc sel
+    pfile=$(active_profile_path)
+    if [ ! -f "$pfile" ]; then
+        dlg_msg "Profile Missing" "File not found: $pfile"
+        return
+    fi
+    while true; do
+        pname=$(basename "$pfile")
+        dlg_menu_sub "Key Mapping: $pname" "Choose layer to edit (hold modifier in-game to view overlay):" "$last" \
+            "sticks" "Sticks, D-Pad Mode & Camera Follow" \
+            "base" "Base Buttons (no modifier)" \
+            "l1" "L1 Modifier Layer (L1 + ...)" \
+            "r1" "R1 Modifier Layer (R1 + ...)" \
+            "l2" "L2 Modifier Layer (L2 + ...)" \
+            "r2" "R2 Modifier Layer (R2 + ...)" \
+            "sel" "Select Modifier Layer (Select + ...)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        last="$sel"
+        case "$sel" in
+            sticks) menu_keymap_sticks "$pfile" ;;
+            base)   menu_keymap_base "$pfile" ;;
+            l1)     menu_keymap_layer "$pfile" "bind_l1" "L1 Layer" "l1" ;;
+            r1)     menu_keymap_layer "$pfile" "bind_r1" "R1 Layer" "r1" ;;
+            l2)     menu_keymap_layer "$pfile" "bind_l2" "L2 Layer" "l2" ;;
+            r2)     menu_keymap_layer "$pfile" "bind_r2" "R2 Layer" "r2" ;;
+            sel)    menu_keymap_layer "$pfile" "bind_sel" "Select Layer" "sel" ;;
         esac
     done
 }
@@ -605,6 +701,8 @@ menu_profiles() {
         dlg_menu_sub "Controller Profiles" "Active: $cur" "$last" \
             "select" "Select Active Profile ($cur)" \
             "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
+            "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
+            "overlay_delay" "Overlay Hold Delay: $(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)ms" \
             "duplicate" "Duplicate Active Profile" \
             "reset_rts" "Reset rts.cfg to Default" \
             "reset_moba" "Reset moba.cfg to Default"
@@ -639,6 +737,27 @@ menu_profiles() {
                 else
                     cfg_set "$CFG_FILE" controller_profile_toggle "none"
                 fi
+                ;;
+            overlay)
+                local ov
+                ov=$(cfg_get "$CFG_FILE" controller_overlay 1)
+                if [ "$ov" = "1" ]; then
+                    cfg_set "$CFG_FILE" controller_overlay "0"
+                else
+                    cfg_set "$CFG_FILE" controller_overlay "1"
+                fi
+                ;;
+            overlay_delay)
+                local od
+                od=$(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)
+                dlg_menu_sub "Overlay Hold Delay" "Hold duration before controller diagram appears:" "$od" \
+                    "100" "100 ms (Instant)" \
+                    "200" "200 ms (Fast)" \
+                    "300" "300 ms (Default)" \
+                    "500" "500 ms (Medium)" \
+                    "750" "750 ms (Slow)" \
+                    "1000" "1000 ms (Very Slow)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" controller_overlay_delay_ms "$(cat "$CHOICE_TMP")"
                 ;;
             duplicate)
                 n=1
