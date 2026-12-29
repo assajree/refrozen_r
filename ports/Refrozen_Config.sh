@@ -168,6 +168,7 @@ write_default_refrozen_cfg() {
     cat > "$CFG_FILE" << 'EOF'
 # reFrozen configuration for R36H / playOS
 fps_osd=1
+fps_cap=20
 cursor_speed=320
 cursor_deadzone=0.18
 cursor_poll_hz=60
@@ -799,11 +800,18 @@ reset_intro_movie() {
 }
 
 menu_display() {
-    local last="preset" rc sel cur cur_preset chosen intro_sel
+    local last="preset" rc sel cur cur_preset cur_cap cap_label chosen intro_sel
     while true; do
         cur_preset=$(detect_graphics_preset)
-        dlg_menu_sub "Display & Performance" "Graphics presets, render scale and intro movies:" "$last" \
+        cur_cap=$(cfg_get "$CFG_FILE" fps_cap 20)
+        if [ "$cur_cap" = "0" ]; then
+            cap_label="Unlimited (60Hz VSync)"
+        else
+            cap_label="${cur_cap} FPS"
+        fi
+        dlg_menu_sub "Display & Performance" "Graphics presets, FPS cap, scale and intro movies:" "$last" \
             "preset" "Graphics Preset: $cur_preset" \
+            "fps_cap" "FPS Cap: $cap_label" \
             "scale" "3D Render Scale: $(cfg_get "$CFG_FILE" render_scale 1.0)" \
             "osd" "FPS OSD at Startup: $(cfg_get "$CFG_FILE" fps_osd 1)" \
             "intro" "Replay Intro Movie (TFT / RoC)"
@@ -825,6 +833,16 @@ menu_display() {
                     apply_graphics_preset "$chosen"
                     dlg_msg "Preset Applied" "Graphics preset set to: $(detect_graphics_preset)\n3D Render Scale: $(cfg_get "$CFG_FILE" render_scale 1.0)"
                 fi
+                ;;
+            fps_cap)
+                cur=$(cfg_get "$CFG_FILE" fps_cap 20)
+                dlg_menu_sub "FPS Cap" "Limit frame rate (Select+R1 or F11 cycles in-game):" "$cur" \
+                    "0" "Unlimited (60Hz VSync)" \
+                    "15" "15 FPS (Max Battery)" \
+                    "20" "20 FPS (Default)" \
+                    "30" "30 FPS (Balanced)" \
+                    "60" "60 FPS (Smooth)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" fps_cap "$(cat "$CHOICE_TMP")"
                 ;;
             scale)
                 cur=$(cfg_get "$CFG_FILE" render_scale 1.0)

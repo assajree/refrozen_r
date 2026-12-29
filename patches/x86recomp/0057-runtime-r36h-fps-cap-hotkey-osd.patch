@@ -1,0 +1,286 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index c318ccd..30cf083 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -30,6 +30,26 @@ void InitFpsOsdFromEnv() {
+     g_fps_osd.store(on, std::memory_order_relaxed);
+   });
+ }
++
++std::atomic<int> g_fps_cap{0};
++std::once_flag g_fps_cap_once;
++
++int SanitizeFpsCap(int fps) {
++  if (fps <= 0) return 0;
++  return std::clamp(fps, 1, 240);
++}
++
++void InitFpsCapFromEnv() {
++  std::call_once(g_fps_cap_once, [] {
++    const char* e = std::getenv("REFROZEN_FPS_CAP");
++    if (!e || !*e) return;
++    char* end = nullptr;
++    long v = std::strtol(e, &end, 10);
++    if (end && end != e) {
++      g_fps_cap.store(SanitizeFpsCap(int(v)), std::memory_order_relaxed);
++    }
++  });
++}
+ }  // namespace
+ 
+ bool IsFpsOsdEnabled() {
+@@ -50,6 +70,41 @@ bool ToggleFpsOsd() {
+   return !prev;
+ }
+ 
++int GetFpsCap() {
++  InitFpsCapFromEnv();
++  return g_fps_cap.load(std::memory_order_relaxed);
++}
++
++void SetFpsCap(int fps) {
++  InitFpsCapFromEnv();
++  g_fps_cap.store(SanitizeFpsCap(fps), std::memory_order_relaxed);
++}
++
++int CycleFpsCap() {
++  InitFpsCapFromEnv();
++  static constexpr int kPresets[] = {15, 20, 30, 60, 0};
++  int cur = g_fps_cap.load(std::memory_order_relaxed);
++  int next = 15;
++  for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); i++) {
++    if (cur == kPresets[i]) {
++      next = kPresets[(i + 1) % (sizeof(kPresets) / sizeof(kPresets[0]))];
++      g_fps_cap.store(next, std::memory_order_relaxed);
++      return next;
++    }
++  }
++  if (cur > 0) {
++    next = 0;
++    for (int p : {15, 20, 30, 60}) {
++      if (cur < p) {
++        next = p;
++        break;
++      }
++    }
++  }
++  g_fps_cap.store(next, std::memory_order_relaxed);
++  return next;
++}
++
+ Rect FitRect(int src_w, int src_h, int dst_w, int dst_h) {
+   if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return {0, 0, dst_w, dst_h};
+   int64_t w = dst_w, h = dst_h;
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 2841b75..3d47897 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -314,6 +314,11 @@ bool IsFpsOsdEnabled();
+ void SetFpsOsdEnabled(bool enabled);
+ bool ToggleFpsOsd();
+ 
++// Software FPS cap (0 = unlimited/VSync; initialized from REFROZEN_FPS_CAP).
++int GetFpsCap();
++void SetFpsCap(int fps);
++int CycleFpsCap();
++
+ // Vertex size in bytes for a D3D7 FVF code.
+ uint32_t FvfStride(uint32_t fvf);
+ uint32_t PrimitiveCountFromVertices(uint32_t prim_type, uint32_t verts);
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 10bb90c..2ead33b 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -3942,7 +3942,7 @@ class GlesDevice final : public Device {
+ 
+   void Present() override {
+     WorkScope work(Work::Present);
+-    std::lock_guard<std::recursive_mutex> l(mu_);
++    std::unique_lock<std::recursive_mutex> l(mu_);
+     if (!ok()) return;
+     int cur_ww = win_w_, cur_wh = win_h_;
+     if (!direct_bb_) {
+@@ -4035,6 +4035,33 @@ class GlesDevice final : public Device {
+       }
+     }
+ #endif
++    // Software frame pacer (Main Thread, outside mu_, skips 2D loading-bar throttle).
++    l.unlock();
++    if (throttle_swap) {
++      fps_cap_next_ns_ = 0;
++    } else {
++      const int cap = GetFpsCap();
++      if (cap > 0) {
++        const uint64_t period_ns = 1000000000ull / uint64_t(cap);
++        uint64_t now_ns = SDL_GetTicksNS();
++        if (fps_cap_next_ns_ == 0 || cap != fps_cap_last_) {
++          fps_cap_next_ns_ = now_ns + period_ns;
++          fps_cap_last_ = cap;
++        } else {
++          if (now_ns < fps_cap_next_ns_) {
++            SDL_DelayNS(fps_cap_next_ns_ - now_ns);
++            now_ns = SDL_GetTicksNS();
++          }
++          fps_cap_next_ns_ += period_ns;
++          if (now_ns > fps_cap_next_ns_ + period_ns) {
++            fps_cap_next_ns_ = now_ns + period_ns;
++          }
++        }
++      } else {
++        fps_cap_next_ns_ = 0;
++        fps_cap_last_ = 0;
++      }
++    }
+   }
+ 
+   // ---- programmable shaders (not used by Warcraft III 1.26a)
+@@ -5966,14 +5993,22 @@ class GlesDevice final : public Device {
+     uint64_t now = SDL_GetTicksNS();
+     if (!osd_t0_ns_) osd_t0_ns_ = now;
+     uint64_t dt_ns = now - osd_t0_ns_;
+-    if (dt_ns >= 500000000ull || osd_text_.empty()) {
++    const int cap = GetFpsCap();
++    if (dt_ns >= 500000000ull || osd_text_.empty() || cap != osd_last_cap_) {
+       if (dt_ns >= 500000000ull && osd_frames_ > 0) {
+         osd_fps_ = int(std::lround(double(osd_frames_) * 1e9 / double(dt_ns)));
+         osd_frames_ = 0;
+         osd_t0_ns_ = now;
+       }
++      osd_last_cap_ = cap;
+       char buf[64];
+-      std::snprintf(buf, sizeof buf, "%d FPS  %u->%u", osd_fps_, osd_last_draws_, osd_last_batches_);
++      if (cap > 0) {
++        std::snprintf(buf, sizeof buf, "%d/%d FPS  %u->%u", osd_fps_, cap, osd_last_draws_,
++                      osd_last_batches_);
++      } else {
++        std::snprintf(buf, sizeof buf, "%d FPS  %u->%u", osd_fps_, osd_last_draws_,
++                      osd_last_batches_);
++      }
+       if (osd_text_ != buf) {
+         osd_text_ = buf;
+         const int len = int(osd_text_.size());
+@@ -7197,12 +7232,15 @@ class GlesDevice final : public Device {
+   float c_po_slope_ = 0.0f, c_po_const_ = 0.0f;
+   uint64_t last_present_ns_ = 0;
+   uint64_t last_load_swap_ns_ = 0;
++  uint64_t fps_cap_next_ns_ = 0;
++  int fps_cap_last_ = 0;
+   bool no_load_throttle_ = false;
+   uint64_t osd_t0_ns_ = 0;
+   uint32_t osd_frames_ = 0;
+   uint32_t osd_last_draws_ = 0;
+   uint32_t osd_last_batches_ = 0;
+   int osd_fps_ = 0;
++  int osd_last_cap_ = -1;
+   int osd_tex_w_ = 0, osd_tex_h_ = 0;
+   GLuint osd_prog_ = 0, osd_tex_ = 0;
+   GLuint movie_yuv_prog_ = 0;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index fa6fb2d..c411c9e 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -570,6 +570,18 @@ void HandleSdlEvent(const SDL_Event& e) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) ToggleFullscreen();
+         break;
+       }
++      if (e.key.scancode == SDL_SCANCODE_F11) {
++        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++          int cap = gfx::CycleFpsCap();
++          if (cap > 0) {
++            std::fprintf(stderr, "fps-cap: %d (F11)\n", cap);
++          } else {
++            std::fprintf(stderr, "fps-cap: unlimited (F11)\n");
++          }
++          std::fflush(stderr);
++        }
++        break;
++      }
+       if (e.key.scancode == SDL_SCANCODE_F12) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+           bool on = gfx::ToggleFpsOsd();
+@@ -1699,7 +1711,9 @@ void PumpGamepadBridge() {
+   static bool prev_pan[4] = {};  // left, right, up, down
+   static bool prev_osd_combo = false;
+   static bool prev_toggle_combo = false;
++  static bool prev_fps_cap_combo = false;
+   static bool l3_combo_used = false;
++  static bool r1_combo_used = false;
+   static bool start_prev = false;
+   static bool start_pending = false;
+   static bool select_prev = false;
+@@ -2012,11 +2026,12 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
+-  // System chords: Select+Start (clean exit), Select+R3 (FPS OSD), Select+L3 (profile toggle).
++  // System chords: Select+Start (clean exit), Select+R3 (FPS OSD), Select+L3 (profile toggle), Select+R1 (FPS cap).
+   bool back_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
+   bool start_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_START);
+   bool l3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+   bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++  bool r1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+ 
+   if (back_down && start_down) {
+     start_pending = false;
+@@ -2061,10 +2076,24 @@ void PumpGamepadBridge() {
+   prev_toggle_combo = toggle_combo;
+   if (!l3_down) l3_combo_used = false;
+ 
+-  // Standalone Select (release-triggered tap so Select+Start/L3/R3/chords never fire F1).
++  bool fps_cap_combo = back_down && r1_down;
++  if (fps_cap_combo && !prev_fps_cap_combo) {
++    r1_combo_used = true;
++    int cap = gfx::CycleFpsCap();
++    if (cap > 0) {
++      std::fprintf(stderr, "fps-cap: %d (Select+R1)\n", cap);
++    } else {
++      std::fprintf(stderr, "fps-cap: unlimited (Select+R1)\n");
++    }
++    std::fflush(stderr);
++  }
++  prev_fps_cap_combo = fps_cap_combo;
++  if (!r1_down) r1_combo_used = false;
++
++  // Standalone Select (release-triggered tap so Select+Start/L3/R3/R1/chords never fire F1).
+   if (back_down && !select_prev) {
+-    select_pending = !(start_down || l3_down || r3_down);
+-  } else if (back_down && (start_down || l3_down || r3_down ||
++    select_pending = !(start_down || l3_down || r3_down || r1_down);
++  } else if (back_down && (start_down || l3_down || r3_down || r1_down ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH) ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST) ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH) ||
+@@ -2247,7 +2276,6 @@ void PumpGamepadBridge() {
+   const SDL_GamepadButton confirm_gb = swap_ab ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+   const SDL_GamepadButton back_gb = swap_ab ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+   bool l1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+-  bool r1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+   bool lt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+   bool rt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
+ 
+@@ -2298,7 +2326,7 @@ void PumpGamepadBridge() {
+   slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
+   slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
+   slot_down[kSlotL1] = l1_down;
+-  slot_down[kSlotR1] = r1_down;
++  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
+   slot_down[kSlotL3] = l3_down && !back_down && !l3_combo_used;
+@@ -2732,7 +2760,15 @@ MovieInputAction PollMovieInput() {
+       SDL_CloseGamepad(g_movie_gp);
+       g_movie_gp = nullptr;
+     } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+-      if (e.key.scancode == SDL_SCANCODE_F12) {
++      if (e.key.scancode == SDL_SCANCODE_F11) {
++        int cap = gfx::CycleFpsCap();
++        if (cap > 0) {
++          std::fprintf(stderr, "fps-cap: %d (F11)\n", cap);
++        } else {
++          std::fprintf(stderr, "fps-cap: unlimited (F11)\n");
++        }
++        std::fflush(stderr);
++      } else if (e.key.scancode == SDL_SCANCODE_F12) {
+         bool on = gfx::ToggleFpsOsd();
+         std::fprintf(stderr, "fps-osd: %s (F12)\n", on ? "on" : "off");
+         std::fflush(stderr);

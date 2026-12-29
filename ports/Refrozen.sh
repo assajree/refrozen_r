@@ -49,6 +49,7 @@ fi
 
 # Read preferences from refrozen.cfg if env vars are not already set.
 FPS_OSD="0"
+FPS_CAP="20"
 CURSOR_SPEED="320"
 CURSOR_DEADZONE="0.18"
 CURSOR_POLL_HZ="60"
@@ -63,6 +64,8 @@ if [ -r "$REFROZEN_CFG" ]; then
     if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
         FPS_OSD="1"
     fi
+    CFG_FPS_CAP=$(sed -nE 's/^\s*fps_cap\s*=\s*([0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_FPS_CAP" ] && FPS_CAP="$CFG_FPS_CAP"
     CFG_SPEED=$(sed -nE 's/^\s*cursor_speed\s*=\s*([0-9]+(\.[0-9]+)?)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_SPEED" ] && CURSOR_SPEED="$CFG_SPEED"
     CFG_DZ=$(sed -nE 's/^\s*cursor_deadzone\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
@@ -95,6 +98,7 @@ export REFROZEN_GLES_TEX16="1"
 export REFROZEN_FAST_FP="1"
 export REFROZEN_RENDER_SCALE="${REFROZEN_RENDER_SCALE:-$RENDER_SCALE}"
 export REFROZEN_FPS_OSD="${REFROZEN_FPS_OSD:-$FPS_OSD}"
+export REFROZEN_FPS_CAP="${REFROZEN_FPS_CAP:-$FPS_CAP}"
 export REFROZEN_RES_W="640"
 export REFROZEN_RES_H="480"
 export REFROZEN_RES_BPP="32"
