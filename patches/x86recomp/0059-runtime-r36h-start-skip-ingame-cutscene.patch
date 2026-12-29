@@ -1,0 +1,85 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index ab91960..dfa31b7 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2002,6 +2002,7 @@ void PumpGamepadBridge() {
+   // Detect active menu root frame (verified live on WC3 1.26a / R36H).
+   uint32_t menu_root = 0;
+   bool in_glue_menu = false;
++  bool in_ingame_cutscene = false;
+   uint32_t glue_screen_id = 0x11u;
+   uint32_t glue_mgr = 0;
+   if (safe_rd32(0x6FACCC44u, glue_mgr) && glue_mgr != 0 &&
+@@ -2018,21 +2019,33 @@ void PumpGamepadBridge() {
+     // sibling panels +0x1C/+0x20 have +0xB0 & 3 != 0). Check both esc_menu+0x108 and
+     // the active child panels via is_frame_shown().
+     uint32_t game_ui = 0, esc_menu = 0;
+-    if (safe_rd32(0x6FAB4F80u, game_ui) && game_ui != 0 &&
+-        safe_rd32(game_ui + 0x228u, esc_menu) && esc_menu != 0) {
+-      uint32_t esc_vis = 0;
+-      if (safe_rd32(esc_menu + 0x108u, esc_vis) && esc_vis != 0) {
+-        menu_root = esc_menu;
+-      } else {
+-        const uint32_t panel_offs[3] = {0x18u, 0x1Cu, 0x20u};
+-        for (uint32_t off : panel_offs) {
+-          uint32_t pan = 0;
+-          if (safe_rd32(esc_menu + off, pan) && pan != 0 && is_frame_shown(pan)) {
+-            menu_root = pan;
+-            break;
++    if (safe_rd32(0x6FAB4F80u, game_ui) && game_ui != 0) {
++      if (safe_rd32(game_ui + 0x228u, esc_menu) && esc_menu != 0) {
++        uint32_t esc_vis = 0;
++        if (safe_rd32(esc_menu + 0x108u, esc_vis) && esc_vis != 0) {
++          menu_root = esc_menu;
++        } else {
++          const uint32_t panel_offs[3] = {0x18u, 0x1Cu, 0x20u};
++          for (uint32_t off : panel_offs) {
++            uint32_t pan = 0;
++            if (safe_rd32(esc_menu + off, pan) && pan != 0 && is_frame_shown(pan)) {
++              menu_root = pan;
++              break;
++            }
+           }
+         }
+       }
++      // In-game cinematic / letterbox detection (verified from game.dll 1.26a
++      // CGameUI::ShowInterface f_6F2FD5C0 & f_6F2F4060):
++      // [CGameUI + 0x180]: 0=initial, 1=fading out to letterbox, 2=fading in UI,
++      //                    3=hidden/letterbox (in-game cutscene), 4=UI shown.
++      if (menu_root == 0) {
++        uint32_t iface_state = 0;
++        if (safe_rd32(game_ui + 0x180u, iface_state) &&
++            (iface_state == 1u || iface_state == 3u)) {
++          in_ingame_cutscene = true;
++        }
++      }
+     }
+   }
+ 
+@@ -2120,7 +2133,9 @@ void PumpGamepadBridge() {
+   }
+   select_prev = back_down;
+ 
+-  // Standalone Start (release-triggered tap so Select+Start never fires F10).
++  // Standalone Start (release-triggered tap so Select+Start never fires F10/Escape).
++  // In an in-game cutscene (letterbox/cinematic mode, not in a menu), always send Escape
++  // to skip the cutscene (matching FMV cinematic UX regardless of bind_start).
+   if (g_movie_suppress_start) {
+     start_pending = false;
+     start_prev = start_down;
+@@ -2131,8 +2146,13 @@ void PumpGamepadBridge() {
+     start_pending = false;
+   } else if (!start_down && start_prev && start_pending) {
+     start_pending = false;
+-    send_action(profile.act_start, true);
+-    send_action(profile.act_start, false);
++    if (in_ingame_cutscene) {
++      post_key(SDL_SCANCODE_ESCAPE, true);
++      post_key(SDL_SCANCODE_ESCAPE, false);
++    } else {
++      send_action(profile.act_start, true);
++      send_action(profile.act_start, false);
++    }
+   }
+   start_prev = start_down;
+ 
