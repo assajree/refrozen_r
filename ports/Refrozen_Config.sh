@@ -727,14 +727,86 @@ menu_autosnap() {
     done
 }
 
+reset_intro_movie() {
+    local mode="$1" tmp
+    mkdir -p "$REG_DIR" 2>/dev/null || true
+    tmp="${REG_FILE}.tmp.$$"
+    awk -F'\t' -v mode="$mode" '
+        BEGIN {
+            OFS = "\t"
+            in_misc = 0
+            saw_misc = 0
+            wrote_tft = 0
+            wrote_roc = 0
+        }
+        function flush_missing() {
+            if ((mode == "tft" || mode == "both") && !wrote_tft) {
+                print "seenintromovie_tft", "4", "00000000"
+                wrote_tft = 1
+            }
+            if ((mode == "roc" || mode == "both") && !wrote_roc) {
+                print "seenintromovie_roc", "4", "00000000"
+                wrote_roc = 1
+            }
+        }
+        /^\[/ {
+            if (in_misc) flush_missing()
+            s = tolower($0); gsub(/\r$/, "", s)
+            if (s == "[hkcu\\software\\blizzard entertainment\\warcraft iii\\misc]") {
+                in_misc = 1
+                saw_misc = 1
+            } else {
+                in_misc = 0
+            }
+            print $0
+            next
+        }
+        {
+            if (in_misc) {
+                lk = tolower($1)
+                if (lk == "seenintromovie_tft" && (mode == "tft" || mode == "both")) {
+                    print "seenintromovie_tft", "4", "00000000"
+                    wrote_tft = 1
+                    next
+                }
+                if (lk == "seenintromovie_roc" && (mode == "roc" || mode == "both")) {
+                    print "seenintromovie_roc", "4", "00000000"
+                    wrote_roc = 1
+                    next
+                }
+            }
+            print $0
+        }
+        END {
+            if (in_misc) {
+                flush_missing()
+            } else if (!saw_misc) {
+                print "[hkcu\\software\\blizzard entertainment\\warcraft iii\\misc]"
+                flush_missing()
+            }
+        }
+    ' "$REG_FILE" 2>/dev/null > "$tmp" || {
+        printf '[hkcu\\software\\blizzard entertainment\\warcraft iii\\misc]\n' > "$tmp"
+        if [ "$mode" = "tft" ] || [ "$mode" = "both" ]; then
+            printf 'seenintromovie_tft\t4\t00000000\n' >> "$tmp"
+        fi
+        if [ "$mode" = "roc" ] || [ "$mode" = "both" ]; then
+            printf 'seenintromovie_roc\t4\t00000000\n' >> "$tmp"
+        fi
+    }
+    mv -f "$tmp" "$REG_FILE"
+    chown ark:ark "$REG_FILE" 2>/dev/null || true
+}
+
 menu_display() {
-    local last="preset" rc sel cur cur_preset chosen
+    local last="preset" rc sel cur cur_preset chosen intro_sel
     while true; do
         cur_preset=$(detect_graphics_preset)
-        dlg_menu_sub "Display & Performance" "Graphics presets and render options:" "$last" \
+        dlg_menu_sub "Display & Performance" "Graphics presets, render scale and intro movies:" "$last" \
             "preset" "Graphics Preset: $cur_preset" \
             "scale" "3D Render Scale: $(cfg_get "$CFG_FILE" render_scale 1.0)" \
-            "osd" "FPS OSD at Startup: $(cfg_get "$CFG_FILE" fps_osd 1)"
+            "osd" "FPS OSD at Startup: $(cfg_get "$CFG_FILE" fps_osd 1)" \
+            "intro" "Replay Intro Movie (TFT / RoC)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
@@ -764,6 +836,21 @@ menu_display() {
             osd)
                 cur=$(cfg_get "$CFG_FILE" fps_osd 1)
                 if [ "$cur" = "1" ]; then cfg_set "$CFG_FILE" fps_osd "0"; else cfg_set "$CFG_FILE" fps_osd "1"; fi
+                ;;
+            intro)
+                dlg_menu_sub "Replay Intro Movie" "Choose which intro cinematic to replay on next launch:" "tft" \
+                    "tft" "Replay TFT Intro (IntroX)" \
+                    "roc" "Replay RoC Intro (TutorialIn)" \
+                    "both" "Replay Both Intros (TFT & RoC)"
+                if [ $? -eq 0 ]; then
+                    intro_sel=$(cat "$CHOICE_TMP")
+                    reset_intro_movie "$intro_sel"
+                    case "$intro_sel" in
+                        tft) dlg_msg "Intro Reset" "The Frozen Throne intro (IntroX) will play on the next TFT launch." ;;
+                        roc) dlg_msg "Intro Reset" "Reign of Chaos intro (TutorialIn) will play on the next RoC launch." ;;
+                        both) dlg_msg "Intro Reset" "Both TFT and RoC intro movies will play on their next launch." ;;
+                    esac
+                fi
                 ;;
         esac
     done

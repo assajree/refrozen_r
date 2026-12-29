@@ -91,3 +91,5 @@ replace 6F4D23E0  # INI/TXT profile parser (always-on, 100% bit-exact integer)
 replace 6F6D98E0  # TlsGetValue+GetLastError wrapper (always-on, 100% bit-exact direct TEB)
 replace 6F7523C0  # terrain vertex height lookup (REFROZEN_FAST_FP=1, *_lifted fallback)
 replace 6F7B6DC0  # frustum 6-plane extraction + normalize (REFROZEN_FAST_FP=1, *_lifted fallback)
+replace 6F006750  # StartupIntro: separate RoC (-classic -> TutorialIn.mpq) and TFT (IntroX.mpq) with independent seenintromovie keys
+replace 6F52C940  # GxVideoPlay: native FFmpeg + GLES 3.2 YUV420P + TTF subtitle cinematic player

@@ -1,0 +1,624 @@
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 0424c79..2841b75 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -22,6 +22,7 @@
+ 
+ #include <cstdint>
+ #include <memory>
++#include <vector>
+ 
+ #include "runtime/hlsl/hlsl.h"
+ 
+@@ -259,6 +260,25 @@ class Device {
+   virtual void DrawMapped(uint32_t prim, uint32_t fvf) = 0;
+   virtual void Present() = 0;
+ 
++  // ---- native full-motion video presentation (YUV420P + optional RGBA8 subtitle strip)
++  struct MovieFrameDesc {
++    const uint8_t* y_plane = nullptr;
++    const uint8_t* u_plane = nullptr;
++    const uint8_t* v_plane = nullptr;
++    int y_stride = 0, uv_stride = 0;
++    int video_w = 0, video_h = 0;
++    // Optional RGBA8 subtitle bitmap rendered with alpha blending at (sub_x, sub_y).
++    const uint8_t* sub_rgba = nullptr;
++    int sub_w = 0, sub_h = 0;
++    int sub_x = 0, sub_y = 0;
++    uint64_t sub_generation = 0;
++    // Optional readback buffer populated from FBO 0 right before swap (bottom-up RGBA8).
++    std::vector<uint8_t>* shot_rgba_out = nullptr;
++    int* shot_w_out = nullptr;
++    int* shot_h_out = nullptr;
++  };
++  virtual bool PresentMovieFrame(const MovieFrameDesc&) { return false; }
++
+   // ---- programmable pipeline. A shader from the HLSL translation (null
+   // on failure); render states (blend, depth, stencil, cull, colour
+   // write, alpha test, scissor), the viewport and the targets as set
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 057dee5..10bb90c 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -1358,6 +1358,25 @@ void main() {
+ }
+ )";
+ 
++static const char* kMovieYuvFs = R"(#version 320 es
++precision mediump float;
++layout(binding = 0) uniform sampler2D u_tex_y;
++layout(binding = 1) uniform sampler2D u_tex_u;
++layout(binding = 2) uniform sampler2D u_tex_v;
++layout(location = 0) in vec2 v_uv;
++layout(location = 0) out vec4 o_color;
++void main() {
++  float y = texture(u_tex_y, v_uv).r;
++  float u = texture(u_tex_u, v_uv).r - 0.5;
++  float v = texture(u_tex_v, v_uv).r - 0.5;
++  float yn = (y - 0.0627451) * 1.1643835;
++  float r = yn + 1.5960268 * v;
++  float g = yn - 0.3917623 * u - 0.8129676 * v;
++  float b = yn + 2.0172321 * u;
++  o_color = vec4(clamp(vec3(r, g, b), 0.0, 1.0), 1.0);
++}
++)";
++
+ // Minimal 5x7 bitmap font (5 columns, MSB=top or LSB=top: bit 0=top row, bit 6=bottom row).
+ // Each glyph stores 5 bytes (columns left to right).
+ static const uint8_t* OsdGlyph5x7(char c) {
+@@ -4493,6 +4512,11 @@ class GlesDevice final : public Device {
+     if (present_prog_) { glDeleteProgram(present_prog_); present_prog_ = 0; }
+     if (osd_prog_) { glDeleteProgram(osd_prog_); osd_prog_ = 0; }
+     if (osd_tex_) { glDeleteTextures(1, &osd_tex_); osd_tex_ = 0; }
++    if (movie_yuv_prog_) { glDeleteProgram(movie_yuv_prog_); movie_yuv_prog_ = 0; }
++    if (movie_tex_y_) { glDeleteTextures(1, &movie_tex_y_); movie_tex_y_ = 0; }
++    if (movie_tex_u_) { glDeleteTextures(1, &movie_tex_u_); movie_tex_u_ = 0; }
++    if (movie_tex_v_) { glDeleteTextures(1, &movie_tex_v_); movie_tex_v_ = 0; }
++    if (movie_sub_tex_) { glDeleteTextures(1, &movie_sub_tex_); movie_sub_tex_ = 0; }
+   }
+ 
+   void ExecuteSlot(StagingSlot& sl) {
+@@ -5753,6 +5777,170 @@ class GlesDevice final : public Device {
+     rt_acc_swap_ms_ += (SDL_GetTicksNS() - swap_t0) / 1e6;
+   }
+ 
++  bool PresentMovieFrame(const MovieFrameDesc& f) override {
++    if (!ok() || !f.y_plane || !f.u_plane || !f.v_plane || f.video_w <= 0 || f.video_h <= 0)
++      return false;
++    int ww = 0, wh = 0;
++    SDL_GetWindowSizeInPixels(window_, &ww, &wh);
++    if (ww <= 0) ww = win_w_ > 0 ? win_w_ : 640;
++    if (wh <= 0) wh = win_h_ > 0 ? win_h_ : 480;
++    bool result = false;
++    RunOnRenderThread([&] { result = PresentMovieFrameGl(f, ww, wh); });
++    return result;
++  }
++
++  bool PresentMovieFrameGl(const MovieFrameDesc& f, int cur_ww, int cur_wh) {
++    if (!ctx_) return false;
++    if (sync_mode_ && SDL_GL_GetCurrentContext() != ctx_) SDL_GL_MakeCurrent(window_, ctx_);
++    win_w_ = cur_ww;
++    win_h_ = cur_wh;
++
++    if (!movie_yuv_prog_) {
++      GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "movie.vert");
++      GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kMovieYuvFs, "movie.frag");
++      if (vs && fs) movie_yuv_prog_ = LinkProgram(vs, fs, "movie_yuv");
++      if (vs) glDeleteShader(vs);
++      if (fs) glDeleteShader(fs);
++      if (!movie_yuv_prog_) return false;
++      glUseProgram(movie_yuv_prog_);
++      GLint ly = glGetUniformLocation(movie_yuv_prog_, "u_tex_y");
++      GLint lu = glGetUniformLocation(movie_yuv_prog_, "u_tex_u");
++      GLint lv = glGetUniformLocation(movie_yuv_prog_, "u_tex_v");
++      if (ly >= 0) glUniform1i(ly, 0);
++      if (lu >= 0) glUniform1i(lu, 1);
++      if (lv >= 0) glUniform1i(lv, 2);
++      bound_prog_ = movie_yuv_prog_;
++    }
++
++    auto ensure_plane_tex = [](GLuint& tex) {
++      if (!tex) {
++        glGenTextures(1, &tex);
++        glBindTexture(GL_TEXTURE_2D, tex);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++      }
++    };
++    const int cw = (f.video_w + 1) / 2;
++    const int ch = (f.video_h + 1) / 2;
++    const bool alloc_planes = (!movie_tex_y_ || movie_tex_w_ != f.video_w || movie_tex_h_ != f.video_h);
++
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++    auto upload_plane = [&](int unit, GLuint& tex, const uint8_t* ptr, int w, int h, int stride) {
++      glActiveTexture(GL_TEXTURE0 + unit);
++      ensure_plane_tex(tex);
++      glBindTexture(GL_TEXTURE_2D, tex);
++      glBindSampler(unit, 0);
++      glPixelStorei(GL_UNPACK_ROW_LENGTH, stride > w ? stride : 0);
++      if (alloc_planes) {
++        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, ptr);
++      } else {
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, ptr);
++      }
++    };
++    upload_plane(0, movie_tex_y_, f.y_plane, f.video_w, f.video_h, f.y_stride);
++    upload_plane(1, movie_tex_u_, f.u_plane, cw, ch, f.uv_stride);
++    upload_plane(2, movie_tex_v_, f.v_plane, cw, ch, f.uv_stride);
++    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    active_tex_unit_ = 2;
++    movie_tex_w_ = f.video_w;
++    movie_tex_h_ = f.video_h;
++
++    if (bound_vao_ != vao_) {
++      glBindVertexArray(vao_);
++      bound_vao_ = vao_;
++    }
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    bound_fbo_ = 0;
++    glDisable(GL_SCISSOR_TEST);
++    glDisable(GL_DEPTH_TEST);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_BLEND);
++    glDisable(GL_CULL_FACE);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++
++    glViewport(0, 0, win_w_, win_h_);
++    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
++    glClear(GL_COLOR_BUFFER_BIT);
++
++    Rect vr = FitRect(f.video_w, f.video_h, win_w_, win_h_);
++    const int vw = vr.right - vr.left;
++    const int vh = vr.bottom - vr.top;
++    glViewport(vr.left, win_h_ - vr.bottom, vw, vh);
++    UseProgram(movie_yuv_prog_);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++
++    // Optional pre-rasterized RGBA8 subtitle strip on the bottom letterbox bar.
++    if (f.sub_rgba && f.sub_w > 0 && f.sub_h > 0) {
++      if (!osd_prog_) {
++        GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "osd.vert");
++        GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kOsdFs, "osd.frag");
++        if (vs && fs) osd_prog_ = LinkProgram(vs, fs, "osd");
++        if (vs) glDeleteShader(vs);
++        if (fs) glDeleteShader(fs);
++        if (osd_prog_) {
++          glUseProgram(osd_prog_);
++          GLint loc = glGetUniformLocation(osd_prog_, "u_tex");
++          if (loc >= 0) glUniform1i(loc, 0);
++          bound_prog_ = osd_prog_;
++        }
++      }
++      if (osd_prog_) {
++        glActiveTexture(GL_TEXTURE0);
++        active_tex_unit_ = 0;
++        if (!movie_sub_tex_) {
++          glGenTextures(1, &movie_sub_tex_);
++          glBindTexture(GL_TEXTURE_2D, movie_sub_tex_);
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        } else {
++          glBindTexture(GL_TEXTURE_2D, movie_sub_tex_);
++        }
++        glBindSampler(0, 0);
++        if (f.sub_generation != movie_sub_gen_ || f.sub_w != movie_sub_w_ || f.sub_h != movie_sub_h_) {
++          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, f.sub_w, f.sub_h, 0,
++                       GL_RGBA, GL_UNSIGNED_BYTE, f.sub_rgba);
++          movie_sub_w_ = f.sub_w;
++          movie_sub_h_ = f.sub_h;
++          movie_sub_gen_ = f.sub_generation;
++        }
++        glEnable(GL_BLEND);
++        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++        glViewport(f.sub_x, win_h_ - (f.sub_y + f.sub_h), f.sub_w, f.sub_h);
++        UseProgram(osd_prog_);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++        glDisable(GL_BLEND);
++      }
++    }
++
++    Rect full_r = {0, 0, win_w_, win_h_};
++    osd_frames_++;
++    osd_last_draws_ = 1;
++    osd_last_batches_ = 1;
++    if (IsFpsOsdEnabled()) {
++      DrawFpsOsd(full_r, win_w_, win_h_);
++    }
++
++    if (f.shot_rgba_out) {
++      f.shot_rgba_out->resize(size_t(win_w_) * size_t(win_h_) * 4);
++      glReadPixels(0, 0, win_w_, win_h_, GL_RGBA, GL_UNSIGNED_BYTE, f.shot_rgba_out->data());
++      if (f.shot_w_out) *f.shot_w_out = win_w_;
++      if (f.shot_h_out) *f.shot_h_out = win_h_;
++    }
++
++    const GLenum inv[2] = {GL_DEPTH, GL_STENCIL};
++    glInvalidateFramebuffer(GL_FRAMEBUFFER, 2, inv);
++    NotePresentation({win_w_, win_h_, win_w_, win_h_, full_r});
++    SDL_GL_SwapWindow(window_);
++    InvalidateState();
++    if (rt_cur_color_ != 0) BindTargetGl(rt_cur_color_, rt_cur_level_, rt_cur_depth_);
++    return true;
++  }
++
+   void DrawFpsOsd(const Rect& dst_rect, int win_w, int win_h) {
+     if (!osd_prog_) {
+       GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "osd.vert");
+@@ -7017,6 +7205,12 @@ class GlesDevice final : public Device {
+   int osd_fps_ = 0;
+   int osd_tex_w_ = 0, osd_tex_h_ = 0;
+   GLuint osd_prog_ = 0, osd_tex_ = 0;
++  GLuint movie_yuv_prog_ = 0;
++  GLuint movie_tex_y_ = 0, movie_tex_u_ = 0, movie_tex_v_ = 0;
++  int movie_tex_w_ = 0, movie_tex_h_ = 0;
++  GLuint movie_sub_tex_ = 0;
++  int movie_sub_w_ = 0, movie_sub_h_ = 0;
++  uint64_t movie_sub_gen_ = 0;
+   std::string osd_text_;
+   double mt_acc_st_ms_ = 0.0, mt_acc_tex_ms_ = 0.0, mt_last_wait_ms_ = 0.0;
+   double rt_acc_draw_ms_ = 0.0, rt_acc_vb_ms_ = 0.0, rt_acc_ubo_ms_ = 0.0;
+diff --git a/src/runtime/hle/advapi32.cpp b/src/runtime/hle/advapi32.cpp
+index 6deb639..e7f3ed4 100644
+--- a/src/runtime/hle/advapi32.cpp
++++ b/src/runtime/hle/advapi32.cpp
+@@ -274,5 +274,40 @@ HLE("ole32.dll", IIDFromString, 2) {
+   return 0;
+ }
+ 
++bool GetRegDwordImpl(const std::string& key, const std::string& name, uint32_t* out) {
++  std::lock_guard<std::mutex> l(g_reg_mu);
++  LoadOnce();
++  auto kit = g_reg.find(Lower(key));
++  if (kit == g_reg.end()) return false;
++  auto vit = kit->second.find(Lower(name));
++  if (vit == kit->second.end() || vit->second.type != kRegDword || vit->second.data.size() < 4)
++    return false;
++  uint32_t v = uint32_t(vit->second.data[0]) | (uint32_t(vit->second.data[1]) << 8) |
++               (uint32_t(vit->second.data[2]) << 16) | (uint32_t(vit->second.data[3]) << 24);
++  if (out) *out = v;
++  return true;
++}
++
++void SetRegDwordImpl(const std::string& key, const std::string& name, uint32_t value) {
++  std::lock_guard<std::mutex> l(g_reg_mu);
++  LoadOnce();
++  RegValue v{kRegDword, {}};
++  for (int i = 0; i < 4; i++) v.data.push_back(uint8_t(value >> (8 * i)));
++  SeedKey(key)[Lower(name)] = std::move(v);
++  Save();
++}
++
+ }  // namespace
+ }  // namespace recomp::hle
++
++namespace recomp {
++
++bool GetRegistryDword(const std::string& key, const std::string& name, uint32_t* out) {
++  return hle::GetRegDwordImpl(key, name, out);
++}
++
++void SetRegistryDword(const std::string& key, const std::string& name, uint32_t value) {
++  hle::SetRegDwordImpl(key, name, value);
++}
++
++}  // namespace recomp
+diff --git a/src/runtime/hle/opengl32.cpp b/src/runtime/hle/opengl32.cpp
+index aeee68b..9d9d8f0 100644
+--- a/src/runtime/hle/opengl32.cpp
++++ b/src/runtime/hle/opengl32.cpp
+@@ -286,6 +286,15 @@ HLE("opengl32.dll", wglSwapLayerBuffers, 2) {
+   return Swap(Arg(c, 0));
+ }
+ 
++gfx::Device* ActiveMovieDevice() {
++  if (t_current && t_current->dev) return t_current->dev.get();
++  std::lock_guard<std::mutex> l(g_mu);
++  for (auto& [h, x] : g_contexts) {
++    if (x && x->dev) return x->dev.get();
++  }
++  return nullptr;
++}
++
+ // Extension entry points exist only for what GL_EXTENSIONS advertises.
+ HLE("opengl32.dll", wglGetProcAddress, 1) {
+   static const char* const kExt[] = {
+@@ -758,4 +767,24 @@ HLE("opengl32.dll", glReadPixels, 7) {
+ }
+ 
+ }  // namespace
++
++bool PresentMovieOnCurrentContext(const gfx::Device::MovieFrameDesc& in) {
++  gfx::Device* dev = ActiveMovieDevice();
++  if (!dev) return false;
++  gfx::Device::MovieFrameDesc desc = in;
++  std::string shot = ConsumePendingShotName();
++  std::vector<uint8_t> shot_rgba;
++  int shot_w = 0, shot_h = 0;
++  if (!shot.empty()) {
++    desc.shot_rgba_out = &shot_rgba;
++    desc.shot_w_out = &shot_w;
++    desc.shot_h_out = &shot_h;
++  }
++  bool ok = dev->PresentMovieFrame(desc);
++  if (ok && !shot.empty() && !shot_rgba.empty()) {
++    SaveShotRgba(shot_rgba.data(), shot_w, shot_h, true, shot.c_str());
++  }
++  return ok;
++}
++
+ }  // namespace recomp::hle
+diff --git a/src/runtime/hle/present.cpp b/src/runtime/hle/present.cpp
+index 639c6eb..213a0f0 100644
+--- a/src/runtime/hle/present.cpp
++++ b/src/runtime/hle/present.cpp
+@@ -38,6 +38,29 @@ void SaveShot(gfx::Device& dev, int w, int h, const char* name) {
+ 
+ void RequestShot(const std::string& name) { g_shot_name = name; }
+ 
++std::string ConsumePendingShotName() {
++  std::string out = std::move(g_shot_name);
++  g_shot_name.clear();
++  return out;
++}
++
++void SaveShotRgba(const uint8_t* rgba, int w, int h, bool bottom_up, const char* name) {
++  if (!rgba || w <= 0 || h <= 0 || !name || !*name) return;
++  std::vector<uint8_t> top_down(size_t(w) * size_t(h) * 4);
++  const size_t row_bytes = size_t(w) * 4;
++  for (int y = 0; y < h; y++) {
++    const int sy = bottom_up ? (h - 1 - y) : y;
++    std::memcpy(top_down.data() + size_t(y) * row_bytes, rgba + size_t(sy) * row_bytes, row_bytes);
++  }
++  SDL_Surface* surf = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_ABGR8888, top_down.data(), w * 4);
++  const char* dir = Env("SHOT_DIR");
++  char path[512];
++  std::snprintf(path, sizeof path, "%s/%s.bmp", dir ? dir : ".", name);
++  if (!surf || !SDL_SaveBMP(surf, path)) WarnF("shot: cannot save %s\n", path);
++  else WarnF("shot: %s (movie %dx%d)\n", name, w, h);
++  if (surf) SDL_DestroySurface(surf);
++}
++
+ // Dev aid: <ID>_SHOT_EVERY=N saves every Nth presented frame (from frame
+ // <ID>_SHOT_FROM on) as $<ID>_SHOT_DIR/frame_NNNNN.bmp (default dir: current
+ // directory); RequestShot names the next one.
+diff --git a/src/runtime/hle/present.h b/src/runtime/hle/present.h
+index c531791..c6a59df 100644
+--- a/src/runtime/hle/present.h
++++ b/src/runtime/hle/present.h
+@@ -15,6 +15,12 @@ namespace recomp::hle {
+ void PresentFrame(gfx::Device& dev, int w, int h);
+ // Saves the next presented frame as $<ID>_SHOT_DIR/<name>.bmp (main thread).
+ void RequestShot(const std::string& name);
++// Consumes any pending RequestShot() name (used by native movie presentation).
++std::string ConsumePendingShotName();
++// Saves an RGBA8 (bottom-up or top-down) buffer as $<ID>_SHOT_DIR/<name>.bmp.
++void SaveShotRgba(const uint8_t* rgba, int w, int h, bool bottom_up, const char* name);
++// Presents a YUV420P movie frame on the currently active OpenGL gfx::Device.
++bool PresentMovieOnCurrentContext(const gfx::Device::MovieFrameDesc& f);
+ 
+ // The gfx::Device backend every graphics API uses: <ID>_GFX=d3d9 or gpu;
+ // by default d3d9 where the build has it, else SDL_GPU.
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index ae73cb7..fa6fb2d 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1100,6 +1100,14 @@ void InjectTestFocus() {
+ // <ID>_TEST_INPUT_FOLLOW=<file>: lines appended to that file while the game
+ // runs are queued too (polled every 0.2 s), so a harness can react to what
+ // it sees; there "+<s>" as the time means s seconds after the line is read.
++bool g_movie_active = false;
++bool g_movie_test_skip = false;
++bool g_movie_suppress_start = false;
++bool g_movie_start_prev = false;
++bool g_movie_start_pending = false;
++bool g_movie_osd_prev = false;
++SDL_Gamepad* g_movie_gp = nullptr;
++
+ constexpr Sint32 kTestShot = 1;
+ struct TestEvent {
+   double t;
+@@ -1285,6 +1293,15 @@ void InjectTestInput() {
+       next++;
+       continue;
+     }
++    if (g_movie_active) {
++      if (e.type == SDL_EVENT_KEY_DOWN &&
++          (e.key.scancode == SDL_SCANCODE_ESCAPE || e.key.scancode == SDL_SCANCODE_RETURN ||
++           e.key.scancode == SDL_SCANCODE_SPACE)) {
++        g_movie_test_skip = true;
++      }
++      next++;
++      continue;
++    }
+     if (e.type == SDL_EVENT_MOUSE_MOTION) {
+       if (moved) break;
+       moved = true;
+@@ -2065,7 +2082,11 @@ void PumpGamepadBridge() {
+   select_prev = back_down;
+ 
+   // Standalone Start (release-triggered tap so Select+Start never fires F10).
+-  if (start_down && !start_prev) {
++  if (g_movie_suppress_start) {
++    start_pending = false;
++    start_prev = start_down;
++    if (!start_down) g_movie_suppress_start = false;
++  } else if (start_down && !start_prev) {
+     start_pending = !back_down;
+   } else if (start_down && back_down) {
+     start_pending = false;
+@@ -2673,6 +2694,111 @@ void PumpHostEvents() {
+   WatchdogHeartbeat();
+ }
+ 
++void BeginMovieInput() {
++  g_movie_active = true;
++  g_movie_test_skip = false;
++  g_movie_start_prev = false;
++  g_movie_start_pending = false;
++  g_movie_osd_prev = false;
++  if (g_sdl_up && OnMainThread()) {
++    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
++    if (!g_movie_gp) {
++      int count = 0;
++      SDL_JoystickID* ids = SDL_GetGamepads(&count);
++      if (ids && count > 0) g_movie_gp = SDL_OpenGamepad(ids[0]);
++      SDL_free(ids);
++    }
++    if (g_movie_gp) {
++      g_movie_start_prev = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_START);
++      g_movie_osd_prev = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_BACK) &&
++                         SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++    }
++  }
++}
++
++MovieInputAction PollMovieInput() {
++  if (!g_sdl_up || !OnMainThread()) return MovieInputAction::None;
++  MovieInputAction action = MovieInputAction::None;
++  SDL_Event e;
++  while (SDL_PollEvent(&e)) {
++    if (e.type == SDL_EVENT_QUIT) {
++      HandleSdlEvent(e);
++      return MovieInputAction::Quit;
++    }
++    if (e.type == SDL_EVENT_GAMEPAD_ADDED && !g_movie_gp) {
++      g_movie_gp = SDL_OpenGamepad(e.gdevice.which);
++    } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED && g_movie_gp &&
++               SDL_GetGamepadID(g_movie_gp) == e.gdevice.which) {
++      SDL_CloseGamepad(g_movie_gp);
++      g_movie_gp = nullptr;
++    } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++      if (e.key.scancode == SDL_SCANCODE_F12) {
++        bool on = gfx::ToggleFpsOsd();
++        std::fprintf(stderr, "fps-osd: %s (F12)\n", on ? "on" : "off");
++        std::fflush(stderr);
++      } else if (!Background() &&
++                 (e.key.scancode == SDL_SCANCODE_ESCAPE ||
++                  e.key.scancode == SDL_SCANCODE_RETURN ||
++                  e.key.scancode == SDL_SCANCODE_SPACE)) {
++        action = MovieInputAction::Skip;
++      }
++    }
++  }
++
++  if (g_movie_gp) {
++    bool back_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_BACK);
++    bool start_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_START);
++    bool r3_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++
++    if (back_down && start_down) {
++      g_movie_start_pending = false;
++      g_movie_start_prev = start_down;
++      std::fprintf(stderr, "gamepad: Select+Start pressed during cinematic, exiting cleanly\n");
++      std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++      recomp_flush_pgo_profiles();
++#endif
++      SDL_Event q{};
++      q.type = SDL_EVENT_QUIT;
++      HandleSdlEvent(q);
++      return MovieInputAction::Quit;
++    }
++
++    bool osd_combo = back_down && r3_down;
++    if (osd_combo && !g_movie_osd_prev) {
++      bool on = gfx::ToggleFpsOsd();
++      std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
++      std::fflush(stderr);
++    }
++    g_movie_osd_prev = osd_combo;
++
++    // Standalone Start ONLY (release-triggered so Select+Start never skips and A/B/Vol+ never skip).
++    if (start_down && !g_movie_start_prev) {
++      g_movie_start_pending = !back_down;
++    } else if (start_down && back_down) {
++      g_movie_start_pending = false;
++    } else if (!start_down && g_movie_start_prev && g_movie_start_pending) {
++      g_movie_start_pending = false;
++      action = MovieInputAction::Skip;
++    }
++    g_movie_start_prev = start_down;
++  }
++
++  InjectTestInput();
++  if (g_movie_test_skip) {
++    g_movie_test_skip = false;
++    action = MovieInputAction::Skip;
++  }
++  WatchdogHeartbeat();
++  return action;
++}
++
++void EndMovieInput() {
++  g_movie_active = false;
++  g_movie_test_skip = false;
++  g_movie_suppress_start = true;
++}
++
+ uint32_t DcForWindow(uint32_t hwnd) { return hwnd ? 0x40000000u | hwnd : 0x00D00001u; }
+ 
+ uint32_t WindowForDc(uint32_t hdc) { return hdc & 0x40000000u ? hdc & ~0x40000000u : 0; }
+@@ -2874,7 +3000,10 @@ HLE("user32.dll", CreateWindowExA, 12) {
+   win.h = h;
+   win.title = title_va ? GStr(title_va) : "";
+   win.tid = CurrentThread()->tid;
+-  if (!(style & WS_CHILD)) {
++  // Skip creating a second SDL KMSDRM window for WC3's DirectShow movie backdrop
++  // ("BlockingWindow"); our native GLES cinematic player renders directly on the
++  // main window, and a second KMSDRM window steals the DRM CRTC (pageflip: -22).
++  if (!(style & WS_CHILD) && cls != "blockingwindow") {
+     EnsureSdlVideo();
+     int cw, ch;
+     ClientSize(win, &cw, &ch);
+@@ -4238,7 +4367,10 @@ bool GdiFillWindow(uint32_t hwnd, int32_t l, int32_t t, int32_t r, int32_t b, ui
+   Window* w = Win(hwnd);
+   if (!w || w->destroyed) return false;
+   if (w->gfx) FatalF("%s: GDI drawing on window %08X, which a graphics device presents on: not implemented", who, hwnd);
+-  if (!w->sdl) FatalF("%s: GDI drawing on child window %08X is not implemented", who, hwnd);
++  if (!w->sdl) {
++    if (w->cls == "blockingwindow") return true;
++    FatalF("%s: GDI drawing on child window %08X is not implemented", who, hwnd);
++  }
+   std::vector<uint32_t>& px = GdiSurface(*w);
+   l = std::max(l, 0);
+   t = std::max(t, 0);
+diff --git a/src/runtime/hle/user32_window.h b/src/runtime/hle/user32_window.h
+index 48c0f7d..b0f6b4c 100644
+--- a/src/runtime/hle/user32_window.h
++++ b/src/runtime/hle/user32_window.h
+@@ -37,6 +37,14 @@ void EnsureSdlVideo();
+ // called from PeekMessage/GetMessage and long waits.
+ void PumpHostEvents();
+ 
++// Input polling while a native cinematic is playing on the main thread.
++// Gamepad skip is strictly standalone Start release; Select+Start exits cleanly;
++// Select+R3 or F12 toggles FPS OSD; Escape/Return/Space (keyboard or TEST_INPUT) skips.
++enum class MovieInputAction : uint8_t { None = 0, Skip = 1, Quit = 2 };
++void BeginMovieInput();
++MovieInputAction PollMovieInput();
++void EndMovieInput();
++
+ // DirectDraw exclusive mode on hwnd: the SDL window's client area is the
+ // display mode (w x h) and the game's own window placement (MoveWindow,
+ // minimize/restore on deactivation) is bookkeeping only, as it would be
+diff --git a/src/runtime/runtime.h b/src/runtime/runtime.h
+index 5604de0..addeb31 100644
+--- a/src/runtime/runtime.h
++++ b/src/runtime/runtime.h
+@@ -85,6 +85,11 @@ const GameConfig& Game();
+ // e.g. Env("TRACE") reads GAME_TRACE for id "game". Null if unset.
+ const char* Env(const char* name);
+ 
++// Host-side access to the persisted Win32 registry store (registry.txt).
++// Keys use abbreviated root paths such as "HKCU\\Software\\...".
++bool GetRegistryDword(const std::string& key, const std::string& name, uint32_t* out);
++void SetRegistryDword(const std::string& key, const std::string& name, uint32_t value);
++
+ // Processors reported to the game (PEB, GetSystemInfo): never 1. Games
+ // that see one CPU may install uniprocessor lock functions (plain inc/dec),
+ // which corrupt their data once their threads really run in parallel.

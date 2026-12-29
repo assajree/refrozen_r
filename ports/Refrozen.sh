@@ -145,6 +145,6 @@ if [ "${REFROZEN_NO_PERF_GOV:-0}" != "1" ]; then
 fi
 
 cd "$PORT_DIR"
-./refrozen --game "$GAME_VIEW"
+./refrozen --game "$GAME_VIEW" "$@"
 RC=$?
 exit $RC

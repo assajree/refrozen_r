@@ -8,11 +8,14 @@
 // it and listed below in load-dependency order (an importer after what it
 // imports), which is also the order they are mapped in.
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
 
+#include "cinematic_player.h"
 #include "runtime/runtime.h"
 
 #ifdef REFROZEN_PGO_GENERATE
@@ -50,10 +53,12 @@ recomp::GameConfig Config() {
     g.registry.push_back({std::string(root) + kWar3Key, "GamePath", dir + "Frozen Throne.exe"});
   }
   g.registry.push_back({std::string("HKCU\\") + kWar3Key, "Program", dir + "Warcraft III.exe"});
-  // Settings game.dll keeps as DWORDs. seenintromovie: the intro has been
-  // seen, so it is not played (it needs DirectShow, blizzard.ax). Gfx
-  // OpenGL: the game's own OpenGL renderer instead of Direct3D 8.
-  g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Misc", "seenintromovie", 1});
+  // Settings game.dll keeps as DWORDs. Gfx OpenGL: the game's own OpenGL
+  // renderer instead of Direct3D 8. Startup intro plays natively unless
+  // REFROZEN_SKIP_INTRO=1 is set (automated headless tests).
+  if (const char* skip = std::getenv("REFROZEN_SKIP_INTRO"); skip && std::atoi(skip) != 0) {
+    g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key + "\\Misc", "seenintromovie", 1});
+  }
   g.registry_dwords.push_back({std::string("HKCU\\") + kWar3Key, "Gfx OpenGL", 1});
   if (const char* rw = std::getenv("REFROZEN_RES_W"); rw && *rw) {
     int w = std::atoi(rw);
@@ -155,6 +160,12 @@ int main(int argc, char** argv) {
       continue;
     }
 #endif
+    std::string low = a;
+    std::transform(low.begin(), low.end(), low.begin(),
+                   [](unsigned char ch) { return char(std::tolower(ch)); });
+    if (low == "-classic") {
+      refrozen::SetClassicMode(true);
+    }
     args += (args.empty() ? "" : " ") + a;
   }
   const std::filesystem::path exe = std::filesystem::path(game_dir) / "war3.exe";

@@ -58,3 +58,15 @@ These are not part of this repository; their licences apply to the copies you in
 |---|---|
 | **Vue**, **Vue Router**, **Vite**, **Tailwind CSS**, **markdown-it** | MIT |
 | Typefaces **Cinzel**, **Cormorant Garamond**, **Inter** (served as latin subsets, licence texts in `.website/public/fonts/`) | SIL Open Font License 1.1 |
+
+## stb_truetype (`src/third_party/stb_truetype.h`)
+
+- Source: https://github.com/nothings/stb
+- License: Public Domain (Unlicense) or MIT License (Sean Barrett)
+- Used for rasterizing TrueType subtitle glyphs during native cinematic playback.
+
+## Noto Looped Thai (`ports/fonts/NotoLoopedThai-Regular.ttf`)
+
+- Source: https://github.com/notofonts/thai
+- License: SIL Open Font License 1.1 (OFL-1.1)
+- Used as Thai script fallback font for localized cinematic subtitles on R36H.

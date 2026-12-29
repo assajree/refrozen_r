@@ -1,6 +1,7 @@
 // Game functions reFrozen replaces (config/game.manifest, "replace"). The lifter keeps
 // each one's translated body as f_<address>_lifted; the replacement runs it except
 // where noted.
+#include "cinematic_player.h"
 #include "runtime/lifted.h"
 #include "runtime/log.h"
 
@@ -10029,6 +10030,30 @@ void f_6F7B6DC0(::recomp::Ctx& c) {
   }
   std::memcpy(B + out_va, pl, sizeof(pl));
   c.esp += 4u;
+}
+
+// StartupIntro (0x6F006750): plays RoC TutorialIn.mpq (-classic) or TFT IntroX.mpq
+// on first launch for each mode, remembering seenintromovie_roc / seenintromovie_tft.
+void f_6F006750(::recomp::Ctx& c) {
+  ::refrozen::PlayStartupIntro(c);
+  c.esp += 4u;
+}
+
+// GxVideoPlay (0x6F52C940, __fastcall + 3 stack args, ret 0x0C):
+//   edx        = const char* movie_path
+//   [esp+0x04] = const char* caption_path
+//   [esp+0x08] = uint32_t mute_audio (0 = play sound, non-zero = mute)
+//   [esp+0x0C] = const void* display_mode_desc (unused by native GLES player)
+void f_6F52C940(::recomp::Ctx& c) {
+  const uint8_t* B = ::recomp::g_guest_base;
+  const uint32_t movie_va = c.edx;
+  const uint32_t cap_va = *reinterpret_cast<const uint32_t*>(B + c.esp + 4u);
+  const uint32_t mute_flag = *reinterpret_cast<const uint32_t*>(B + c.esp + 8u);
+  const char* movie_path = movie_va ? reinterpret_cast<const char*>(B + movie_va) : "";
+  const char* cap_path = cap_va ? reinterpret_cast<const char*>(B + cap_va) : "";
+  ::refrozen::PlayCinematic(c, movie_path, cap_path, mute_flag != 0u);
+  c.eax = 0u;
+  c.esp += 16u;  // return address + 0x0C stack args
 }
 
 }  // namespace recomp::gen
