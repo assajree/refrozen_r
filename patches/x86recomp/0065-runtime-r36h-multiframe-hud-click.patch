@@ -1,0 +1,167 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 8f8d8f7..cd82a67 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1995,6 +1995,15 @@ void PumpGamepadBridge() {
+   static uint8_t locked_color = 0;
+   static bool aim_overlay_was_active = false;
+   static bool prev_aim_dpad_lr[2] = {};  // [0]=left, [1]=right
++  struct HudClickState {
++    enum Phase : uint8_t { Idle = 0, HoldDown, WaitRestore, QuickHoldDown };
++    Phase phase = Idle;
++    int tx = 0, ty = 0;
++    int saved_x = 0, saved_y = 0;
++    bool also_click_saved = false;
++    Uint64 phase_ns = 0;
++  };
++  static HudClickState hud_click{};
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -2432,25 +2441,38 @@ void PumpGamepadBridge() {
+     Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(ix, iy));
+   };
+   auto click_hud_and_restore = [&](int tx, int ty, bool also_click_saved) {
+-    const int saved_x = g_mouse_x - win_ox;
+-    const int saved_y = g_mouse_y - win_oy;
++    int saved_x = g_mouse_x - win_ox;
++    int saved_y = g_mouse_y - win_oy;
++    if (hud_click.phase != HudClickState::Idle) {
++      if (hud_click.phase == HudClickState::HoldDown ||
++          hud_click.phase == HudClickState::QuickHoldDown) {
++        post_btn(SDL_BUTTON_LEFT, false);
++      }
++      // Preserve the pre-HUD-click user cursor rather than the previous HUD button position.
++      saved_x = hud_click.saved_x;
++      saved_y = hud_click.saved_y;
++    }
+     tx = std::clamp(tx, 0, guest_w - 1);
+     ty = std::clamp(ty, 0, guest_h - 1);
++    saved_x = std::clamp(saved_x, 0, guest_w - 1);
++    saved_y = std::clamp(saved_y, 0, guest_h - 1);
++    hud_click.tx = tx;
++    hud_click.ty = ty;
++    hud_click.saved_x = saved_x;
++    hud_click.saved_y = saved_y;
++    hud_click.also_click_saved = also_click_saved;
++    hud_click.phase = HudClickState::HoldDown;
++    hud_click.phase_ns = now;
++
++    // Step 1: Move to HUD slot and press left button; hold across >=1 WC3 frame (~18 ms)
++    // so GetCursorPos() and VK_LBUTTON stay at the HUD slot while WC3 processes WM_LBUTTONDOWN.
+     g_mouse_x = win_ox + tx;
+     g_mouse_y = win_oy + ty;
++    cur_x = float(tx);
++    cur_y = float(ty);
+     g_pointer_inside = true;
+     Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(tx, ty));
+     post_btn(SDL_BUTTON_LEFT, true);
+-    post_btn(SDL_BUTTON_LEFT, false);
+-    g_mouse_x = win_ox + saved_x;
+-    g_mouse_y = win_oy + saved_y;
+-    cur_x = float(saved_x);
+-    cur_y = float(saved_y);
+-    Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
+-    if (also_click_saved) {
+-      post_btn(SDL_BUTTON_LEFT, true);
+-      post_btn(SDL_BUTTON_LEFT, false);
+-    }
+   };
+   auto send_action = [&](const CtrlAction& a, bool down) {
+     if (a.kind == ActKind::LClick) post_btn(SDL_BUTTON_LEFT, down);
+@@ -2944,26 +2966,72 @@ void PumpGamepadBridge() {
+     poll_thread.raw_y.store(0, std::memory_order_relaxed);
+   }
+ 
++  // Advance multi-frame HUD click state machine (18 ms per phase so WC3 processes
++  // WM_LBUTTONDOWN, WM_LBUTTONUP, and cursor restore on separate ticks with consistent
++  // GetCursorPos() and VK_LBUTTON state even at 20 FPS).
++  constexpr Uint64 kHudClickPhaseNs = 18000000ULL;
++  if (hud_click.phase != HudClickState::Idle) {
++    if (in_menu) {
++      if (hud_click.phase == HudClickState::HoldDown ||
++          hud_click.phase == HudClickState::QuickHoldDown) {
++        post_btn(SDL_BUTTON_LEFT, false);
++      }
++      hud_click.phase = HudClickState::Idle;
++    } else if (now >= hud_click.phase_ns && (now - hud_click.phase_ns) >= kHudClickPhaseNs) {
++      if (hud_click.phase == HudClickState::HoldDown) {
++        g_mouse_x = win_ox + hud_click.tx;
++        g_mouse_y = win_oy + hud_click.ty;
++        cur_x = float(hud_click.tx);
++        cur_y = float(hud_click.ty);
++        post_btn(SDL_BUTTON_LEFT, false);
++        hud_click.phase = HudClickState::WaitRestore;
++        hud_click.phase_ns = now;
++      } else if (hud_click.phase == HudClickState::WaitRestore) {
++        g_mouse_x = win_ox + hud_click.saved_x;
++        g_mouse_y = win_oy + hud_click.saved_y;
++        cur_x = float(hud_click.saved_x);
++        cur_y = float(hud_click.saved_y);
++        Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(hud_click.saved_x, hud_click.saved_y));
++        if (hud_click.also_click_saved) {
++          post_btn(SDL_BUTTON_LEFT, true);
++          hud_click.phase = HudClickState::QuickHoldDown;
++          hud_click.phase_ns = now;
++        } else {
++          hud_click.phase = HudClickState::Idle;
++        }
++      } else if (hud_click.phase == HudClickState::QuickHoldDown) {
++        post_btn(SDL_BUTTON_LEFT, false);
++        hud_click.phase = HudClickState::Idle;
++      }
++    }
++  }
++
+   // Consume accumulated sub-pixel cursor delta from 60 Hz polling thread.
+   int32_t adx_q10 = poll_thread.acc_dx_q10.exchange(0, std::memory_order_relaxed);
+   int32_t ady_q10 = poll_thread.acc_dy_q10.exchange(0, std::memory_order_relaxed);
+   if (adx_q10 != 0 || ady_q10 != 0) {
+     float dx = float(adx_q10) / 1024.0f;
+     float dy = float(ady_q10) / 1024.0f;
+-    float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
+-    float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
+-    if (nx != cur_x || ny != cur_y) {
+-      SDL_Event ev{};
+-      ev.type = SDL_EVENT_MOUSE_MOTION;
+-      ev.motion.windowID = win_id;
+-      ev.motion.which = kTestPointer;
+-      ev.motion.x = nx;
+-      ev.motion.y = ny;
+-      ev.motion.xrel = nx - cur_x;
+-      ev.motion.yrel = ny - cur_y;
+-      cur_x = nx;
+-      cur_y = ny;
+-      HandleSdlEvent(ev);
++    if (hud_click.phase != HudClickState::Idle) {
++      // Fold stick movement into the pending restore target instead of pulling cursor off the HUD button.
++      hud_click.saved_x = std::clamp(int(std::lround(float(hud_click.saved_x) + dx)), 0, guest_w - 1);
++      hud_click.saved_y = std::clamp(int(std::lround(float(hud_click.saved_y) + dy)), 0, guest_h - 1);
++    } else {
++      float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
++      float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
++      if (nx != cur_x || ny != cur_y) {
++        SDL_Event ev{};
++        ev.type = SDL_EVENT_MOUSE_MOTION;
++        ev.motion.windowID = win_id;
++        ev.motion.which = kTestPointer;
++        ev.motion.x = nx;
++        ev.motion.y = ny;
++        ev.motion.xrel = nx - cur_x;
++        ev.motion.yrel = ny - cur_y;
++        cur_x = nx;
++        cur_y = ny;
++        HandleSdlEvent(ev);
++      }
+     }
+   }
+ 
+@@ -3204,7 +3272,7 @@ void PumpGamepadBridge() {
+           post_btn(SDL_BUTTON_LEFT, false);
+         }
+       }
+-    } else if (++pending_aim_ticks >= 4) {
++    } else if (hud_click.phase == HudClickState::Idle && ++pending_aim_ticks >= 8) {
+       pending_aim_active = false;
+     }
+   }

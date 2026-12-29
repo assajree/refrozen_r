@@ -1,0 +1,239 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 620ed0c..823cbe1 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2085,6 +2085,8 @@ class GlesDevice final : public Device {
+     no_mtex_batch_ = env_no_mtex && env_no_mtex[0] == '1';
+     const char* env_no_lt = std::getenv("REFROZEN_NO_LOAD_THROTTLE");
+     no_load_throttle_ = env_no_lt && env_no_lt[0] == '1';
++    const char* env_no_occ = std::getenv("REFROZEN_NO_OCCLUSION_CULL");
++    no_occlusion_cull_ = env_no_occ && env_no_occ[0] == '1';
+     const char* env_dump = std::getenv("REFROZEN_GLES_DUMP_FRAME");
+     dump_frame_ = env_dump ? uint64_t(std::strtoull(env_dump, nullptr, 10)) : 0;
+     const char* env_sync = std::getenv("REFROZEN_GLES_SYNC");
+@@ -2233,6 +2235,8 @@ class GlesDevice final : public Device {
+     t.alive = true;
+     t.target = GL_TEXTURE_2D;
+     ChooseGlFormat(fmt, rt, t);
++    t.alpha_opaque = !rt && (fmt == Format::X8R8G8B8 || fmt == Format::R5G6B5 ||
++                             fmt == Format::R8G8B8 || t.internal_fmt == GL_RGB565);
+ 
+     TextureId id = next_id_++;
+     if (id >= tex_meta_.size()) tex_meta_.resize(size_t(id) + 64u);
+@@ -2290,6 +2294,14 @@ class GlesDevice final : public Device {
+     Rect c = Clip(r, t.w, t.h);
+     int w = c.right - c.left, h = c.bottom - c.top;
+     if (w <= 0 || h <= 0) return;
++    if (!t.rt) {
++      const bool fill_opaque = ((argb >> 24) == 0xFFu);
++      if (c.left == 0 && c.top == 0 && w == t.w && h == t.h) {
++        tex_meta_[id].alpha_opaque = fill_opaque;
++      } else if (!fill_opaque) {
++        tex_meta_[id].alpha_opaque = false;
++      }
++    }
+ 
+     StagingSlot& sl = CurSlot();
+     frame_world_vp_captured_ = false;
+@@ -3740,15 +3752,59 @@ class GlesDevice final : public Device {
+       return false;
+     };
+ 
++    // Detect 100% bit-exact fullscreen opaque 2D cover quads on the main backbuffer
++    // (e.g. WC3 cinematic fade-to-black / campaign victory fadeout) so Present() can
++    // discard all completely occluded earlier draws in the same frame before GPU submit.
++    bool full_opaque_cover = false;
++    if (!no_occlusion_cull_ && mt_pass_is_default_ && use_fast1 && has_aabb &&
++        (is_ortho_diag || lay.pos_kind == 1) && mode == GL_TRIANGLES && count == 2u &&
++        rs_snap.wm == 0xFu && !rs_snap.dt && !rs_snap.st_on && rs_snap.cull_mode == 0 &&
++        fs_cur_.mode[0] == 0 &&
++        aabb_minx <= 0.5f && aabb_miny <= 0.5f &&
++        aabb_maxx >= float(mt_pass_w_) - 0.5f && aabb_maxy >= float(mt_pass_h_) - 0.5f &&
++        rs_snap.sx <= 0 && rs_snap.sy <= 0 && rs_snap.sw >= mt_pass_w_ && rs_snap.sh >= mt_pass_h_ &&
++        rs_snap.vx <= 0 && rs_snap.vy <= 0 && rs_snap.vw >= mt_pass_w_ && rs_snap.vh >= mt_pass_h_) {
++      if (!rs_snap.blend_on) {
++        full_opaque_cover = true;
++      } else if (rs_snap.bsrc == GL_SRC_ALPHA && rs_snap.bdst == GL_ONE_MINUS_SRC_ALPHA &&
++                 rs_snap.beq == GL_FUNC_ADD) {
++        bool all_vtx_ff = true;
++        if (mtex_bake_emissive) {
++          all_vtx_ff = ((mtex_const_diff >> 24) == 0xFFu);
++        } else if (lay.diffuse >= 0) {
++          const auto* vbase = static_cast<const uint8_t*>(vertices);
++          for (uint32_t i = 0; i < nv; i++) {
++            uint32_t c = *reinterpret_cast<const uint32_t*>(vbase + size_t(i) * stride + lay.diffuse);
++            if ((c >> 24) != 0xFFu) {
++              all_vtx_ff = false;
++              break;
++            }
++          }
++        }
++        if (all_vtx_ff) {
++          const int mk = SimpleModulateKind(fs_cur_);
++          const bool tex0_alpha_ff =
++              (tex_ids[0] == 0) ||
++              (tex_ids[0] < tex_meta_.size() && tex_meta_[tex_ids[0]].alive &&
++               tex_meta_[tex_ids[0]].alpha_opaque);
++          if (mk == 2 || (mk == 1 && tex0_alpha_ff) ||
++              (fs_cur_.color[0][0] <= 1 && fs_cur_.alpha[0][0] <= 1)) {
++            full_opaque_cover = true;
++          }
++        }
++      }
++    }
++
+     // Coalesce consecutive (order-preserving, incl. multi-texture) or strictly non-overlapping
+     // earlier indexed draws within the current pass.
+     int32_t merge_idx = -1;
+     int mtex_slot = 0;
+     const int32_t pass_start = int32_t(cur_pass_cmd_start_);
+     const int32_t n_cmds = int32_t(sl.cmds.size());
+-    if (as_triangles && nv <= 65535 && n_cmds > pass_start) {
+-      if (use_mtex ? matches_mtex_state(sl.cmds[n_cmds - 1], mtex_slot)
+-                   : matches_state(sl.cmds[n_cmds - 1])) {
++    if (!full_opaque_cover && as_triangles && nv <= 65535 && n_cmds > pass_start) {
++      if (!sl.cmds[n_cmds - 1].full_opaque_cover &&
++          (use_mtex ? matches_mtex_state(sl.cmds[n_cmds - 1], mtex_slot)
++                    : matches_state(sl.cmds[n_cmds - 1]))) {
+         merge_idx = n_cmds - 1;
+       } else if (!no_ui_batch_ && has_aabb) {
+         const int32_t min_scan = std::max<int32_t>(pass_start, n_cmds - 32);
+@@ -3868,6 +3924,7 @@ class GlesDevice final : public Device {
+     cmd.tex_count = tex_count;
+     cmd.indexed = as_triangles;
+     cmd.has_aabb = has_aabb;
++    cmd.full_opaque_cover = full_opaque_cover;
+     cmd.is_mtex = use_mtex;
+     cmd.mtex_kind = use_mtex ? uint8_t(mtex_kind) : 0u;
+     cmd.vs_ubo_size = vs_ubo_size;
+@@ -4012,6 +4069,48 @@ class GlesDevice final : public Device {
+     StagingSlot& sl = CurSlot();
+     frame_world_vp_captured_ = false;
+     SealOpenDrawPass(sl);
++
++    // Fullscreen opaque 2D cover culling: if a 100%-opaque fullscreen 2D quad
++    // (no depth test, no stencil test, verified alpha=1.0) was drawn on the main
++    // backbuffer and no subsequent draw reads the depth buffer, discard all
++    // earlier draws in the same backbuffer pass before submitting to Mali-G31.
++    if (!no_occlusion_cull_ && !sl.cmds.empty()) {
++      bool post_uses_depth = false;
++      int found_op = -1;
++      uint32_t found_cmd = 0;
++      for (int oi = int(sl.ops.size()) - 1; oi >= 0; oi--) {
++        const AsyncOp& o = sl.ops[size_t(oi)];
++        if (o.kind == AsyncOpKind::kSetTarget || o.kind == AsyncOpKind::kClear ||
++            o.kind == AsyncOpKind::kHybridBlit3D) {
++          break;
++        }
++        if (o.kind != AsyncOpKind::kDrawPass) continue;
++        for (uint32_t ci = o.cmd_end; ci > o.cmd_begin; ci--) {
++          const QueuedDraw& q = sl.cmds[ci - 1u];
++          if (q.full_opaque_cover && !post_uses_depth) {
++            found_op = oi;
++            found_cmd = ci - 1u;
++            break;
++          }
++          if (q.rs.dt != 0) post_uses_depth = true;
++        }
++        if (found_op >= 0) break;
++      }
++      if (found_op >= 0) {
++        sl.ops[size_t(found_op)].cmd_begin = found_cmd;
++        for (int oi = found_op - 1; oi >= 0; oi--) {
++          AsyncOp& o = sl.ops[size_t(oi)];
++          if (o.kind == AsyncOpKind::kSetTarget || o.kind == AsyncOpKind::kClear) break;
++          if (o.kind == AsyncOpKind::kDrawPass) {
++            o.cmd_begin = o.cmd_end;
++          } else if (o.kind == AsyncOpKind::kHybridBlit3D) {
++            o.kind = AsyncOpKind::kDrawPass;
++            o.cmd_begin = o.cmd_end = 0;
++          }
++        }
++      }
++    }
++
+     sl.draws_in_frame = draws_in_frame_;
+     sl.draws_fast1 = draws_fast1_;
+     sl.draws_mod = draws_mod_;
+@@ -4169,6 +4268,7 @@ class GlesDevice final : public Device {
+     bool cube = false;
+     bool compressed = false;
+     bool pack16 = false;
++    bool alpha_opaque = false;
+     bool alive = false;
+   };
+   struct TexGl {
+@@ -4233,6 +4333,7 @@ class GlesDevice final : public Device {
+     uint8_t tex_count = 1;
+     bool indexed = true;
+     bool has_aabb = false;
++    bool full_opaque_cover = false;
+     bool is_mtex = false;
+     uint8_t mtex_kind = 0;
+     uint16_t vs_ubo_size = 0;
+@@ -5109,6 +5210,17 @@ class GlesDevice final : public Device {
+     bool is_comp_upload = false;
+     uint32_t pay_bytes = 0;
+ 
++    const bool track_alpha = (level == 0 && target == GL_TEXTURE_2D && !t.rt);
++    const bool full_rect = (c.left == 0 && c.top == 0 && w == lw && h == lh);
++    const bool fmt_opaque = (t.fmt == Format::X8R8G8B8 || t.fmt == Format::R5G6B5 ||
++                             t.fmt == Format::R8G8B8 || t.internal_fmt == GL_RGB565);
++    auto all_px_alpha_ff = [](const uint32_t* px, size_t n) -> bool {
++      for (size_t i = 0; i < n; i++) {
++        if ((px[i] & 0xFF000000u) != 0xFF000000u) return false;
++      }
++      return true;
++    };
++
+     if (t.compressed) {
+       uint32_t row = RowPitch(t.fmt, uint32_t(w));
+       uint32_t rows = RowCount(t.fmt, uint32_t(h));
+@@ -5119,9 +5231,14 @@ class GlesDevice final : public Device {
+         std::memcpy(dst + size_t(i) * row, s + size_t(i) * pitch, row);
+       }
+       is_comp_upload = true;
++      if (track_alpha) tex_meta_[id].alpha_opaque = false;
+     } else if (IsCompressed(t.fmt)) {
+       std::vector<uint32_t> rgba;
+       DecodeDxtToRgba(s, pitch, t.fmt, w, h, rgba);
++      if (track_alpha) {
++        tex_meta_[id].alpha_opaque =
++            fmt_opaque || (full_rect && all_px_alpha_ff(rgba.data(), size_t(w) * size_t(h)));
++      }
+       pay_bytes = PackPixelsInto(sl.tex_payload, pay_off, rgba.data(), size_t(w) * size_t(h), true,
+                                  t.internal_fmt);
+     } else if (IsFloat(t.fmt)) {
+@@ -5132,14 +5249,22 @@ class GlesDevice final : public Device {
+       for (int y = 0; y < h; y++) {
+         std::memcpy(dst + size_t(y) * row, s + size_t(y) * pitch, row);
+       }
++      if (track_alpha) tex_meta_[id].alpha_opaque = false;
+     } else {
+       const size_t n = size_t(w) * size_t(h);
+       if (t.fmt == Format::A8R8G8B8 && pitch == uint32_t(w) * 4u) {
+-        pay_bytes = PackPixelsInto(sl.tex_payload, pay_off, reinterpret_cast<const uint32_t*>(s), n,
+-                                   false, t.internal_fmt);
++        const auto* px = reinterpret_cast<const uint32_t*>(s);
++        if (track_alpha) {
++          tex_meta_[id].alpha_opaque = fmt_opaque || (full_rect && all_px_alpha_ff(px, n));
++        }
++        pay_bytes = PackPixelsInto(sl.tex_payload, pay_off, px, n, false, t.internal_fmt);
+       } else {
+         mt_tex_argb_scratch_.resize(n);
+         ConvertToArgb(s, pitch, t.fmt, w, h, mt_tex_argb_scratch_.data());
++        if (track_alpha) {
++          tex_meta_[id].alpha_opaque =
++              fmt_opaque || (full_rect && all_px_alpha_ff(mt_tex_argb_scratch_.data(), n));
++        }
+         pay_bytes = PackPixelsInto(sl.tex_payload, pay_off, mt_tex_argb_scratch_.data(), n, false,
+                                    t.internal_fmt);
+       }
+@@ -7765,6 +7890,7 @@ void main() { o_col = u_color; }
+   uint64_t fps_cap_next_ns_ = 0;
+   int fps_cap_last_ = 0;
+   bool no_load_throttle_ = false;
++  bool no_occlusion_cull_ = false;
+   uint64_t osd_t0_ns_ = 0;
+   uint32_t osd_frames_ = 0;
+   uint32_t osd_last_draws_ = 0;

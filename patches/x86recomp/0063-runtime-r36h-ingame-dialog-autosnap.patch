@@ -1,0 +1,58 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 5ad185c..8f8d8f7 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2656,6 +2656,32 @@ void PumpGamepadBridge() {
+           }
+         }
+       }
++      // In-game modal dialogs (verified from game.dll 1.26a RTTI & live R36H memory):
++      // When an in-game dialog is active, [CGameUI + 0x1B4] (current CInputMode*)
++      // points to one of the dialog mode wrappers below, whose CDialogWar3/CScriptDialog
++      // frame lives at [mode + 0x0C].
++      if (menu_root == 0) {
++        uint32_t cur_mode = 0;
++        if (safe_rd32(game_ui + 0x1B4u, cur_mode) && cur_mode != 0) {
++          const uint32_t modal_offs[5] = {
++              0x22Cu,  // CGameOverMenu (CGameResultDialog: Skirmish/Custom Victory/Defeat)
++              0x238u,  // CAllianceMode (CAllianceDialog: F11)
++              0x23Cu,  // CChatMode (CChatDialog / CLogDialog: F12)
++              0x240u,  // CQuestMode (CQuestDialog: F9)
++              0x244u,  // CScriptDialogMode (CScriptDialog: Campaign Victory / JASS dialogs)
++          };
++          for (uint32_t off : modal_offs) {
++            uint32_t mode = 0;
++            if (safe_rd32(game_ui + off, mode) && mode == cur_mode) {
++              uint32_t dlg = 0;
++              if (safe_rd32(cur_mode + 0x0Cu, dlg) && dlg != 0 && is_frame_shown(dlg)) {
++                menu_root = dlg;
++              }
++              break;
++            }
++          }
++        }
++      }
+       // In-game cinematic / letterbox detection (verified from game.dll 1.26a
+       // CGameUI::ShowInterface f_6F2FD5C0 & f_6F2F4060):
+       // [CGameUI + 0x180]: 0=initial, 1=fading out to letterbox, 2=fading in UI,
+@@ -3392,6 +3418,20 @@ void PumpGamepadBridge() {
+           scan_listbox(frame);
+           return;
+         }
++        if (vt == 0x6F93F4F4u) {
++          // Verified live on WC3 1.26a / R36H: CScriptDialog stores its dynamic
++          // CGlueTextButtonWar3* buttons in a TSGrowableArray at +0x184 (count) / +0x188 (data).
++          uint32_t count = 0, arr = 0;
++          if (safe_rd32(frame + 0x184u, count) && count > 0 && count <= 64u &&
++              safe_rd32(frame + 0x188u, arr) && arr >= 0x100000u && (arr & 3u) == 0) {
++            for (uint32_t i = 0; i < count; i++) {
++              uint32_t btn = 0, bvt = 0;
++              if (!safe_rd32(arr + i * 4u, btn) || btn < 0x100000u || (btn & 3u) != 0) continue;
++              if (!safe_rd32(btn, bvt) || !is_button_vtable(bvt)) continue;
++              if (visited.insert(btn).second) try_add_button(btn);
++            }
++          }
++        }
+         if (depth > 0 && (vt < 0x6F86D000u || vt >= 0x6FA4F000u)) return;
+         for (uint32_t off = 0x18u; off <= 0x480u; off += 4u) {
+           uint32_t p = 0;

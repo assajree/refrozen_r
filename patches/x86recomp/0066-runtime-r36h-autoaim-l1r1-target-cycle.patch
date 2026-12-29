@@ -1,0 +1,84 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index cd82a67..f3feaaa 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1994,7 +1994,7 @@ void PumpGamepadBridge() {
+   static float locked_static_x = 0.0f, locked_static_y = 0.0f;
+   static uint8_t locked_color = 0;
+   static bool aim_overlay_was_active = false;
+-  static bool prev_aim_dpad_lr[2] = {};  // [0]=left, [1]=right
++  static bool prev_aim_lr[2] = {};       // [0]=L1 (prev), [1]=R1 (next)
+   struct HudClickState {
+     enum Phase : uint8_t { Idle = 0, HoldDown, WaitRestore, QuickHoldDown };
+     Phase phase = Idle;
+@@ -3199,20 +3199,20 @@ void PumpGamepadBridge() {
+   slot_down[kSlotBack] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);      // physical A (b1)
+   slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
+   slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
+-  slot_down[kSlotL1] = l1_down;
+-  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
++  const bool aim_target_active = (!in_menu && profile.auto_aim && is_target_cursor_mode());
++  const bool aim_lr_cycle_active = (aim_target_active && !back_down);
++  slot_down[kSlotL1] = l1_down && !aim_lr_cycle_active;
++  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used && !aim_lr_cycle_active;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
+   slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
+   slot_down[kSlotR3] = r3_down && !back_down;
+-  const bool aim_target_active = (!in_menu && profile.auto_aim && is_target_cursor_mode());
+-  const bool aim_dpad_lr_active = (aim_target_active && !dpad_chord_active);
+ 
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+     slot_down[kSlotDpadUp] = dpad_down[0];
+     slot_down[kSlotDpadDown] = dpad_down[1];
+-    slot_down[kSlotDpadLeft] = aim_dpad_lr_active ? false : dpad_down[2];
+-    slot_down[kSlotDpadRight] = aim_dpad_lr_active ? false : dpad_down[3];
++    slot_down[kSlotDpadLeft] = dpad_down[2];
++    slot_down[kSlotDpadRight] = dpad_down[3];
+   }
+   if (lstick_chord_active) {
+     slot_down[kSlotLStickUp] = lstick_dir[0];
+@@ -3278,12 +3278,12 @@ void PumpGamepadBridge() {
+   }
+ 
+   if (in_target_now) {
+-    // Context-Aware D-Pad Left/Right Target Cycling (Up/Down remain unchanged).
+-    const bool dl = aim_dpad_lr_active && dpad_down[2];
+-    const bool dr = aim_dpad_lr_active && dpad_down[3];
+-    const int step_dir = (dr && !prev_aim_dpad_lr[1]) ? 1 : ((dl && !prev_aim_dpad_lr[0]) ? -1 : 0);
+-    prev_aim_dpad_lr[0] = dl;
+-    prev_aim_dpad_lr[1] = dr;
++    // Context-Aware L1/R1 Target Cycling (D-Pad stays free for skills/items & double-tap self-cast).
++    const bool cl = aim_lr_cycle_active && l1_down;
++    const bool cr = aim_lr_cycle_active && r1_down && !r1_combo_used;
++    const int step_dir = (cr && !prev_aim_lr[1]) ? 1 : ((cl && !prev_aim_lr[0]) ? -1 : 0);
++    prev_aim_lr[0] = cl;
++    prev_aim_lr[1] = cr;
+     if (step_dir != 0) {
+       aim_class = read_target_class();
+       if (aim_candidates.empty()) build_aim_candidates(aim_class, aim_candidates);
+@@ -3339,8 +3339,8 @@ void PumpGamepadBridge() {
+     gfx::SetAimOverlayState(aov);
+     aim_overlay_was_active = true;
+   } else {
+-    prev_aim_dpad_lr[0] = false;
+-    prev_aim_dpad_lr[1] = false;
++    prev_aim_lr[0] = false;
++    prev_aim_lr[1] = false;
+     if (!aim_candidates.empty()) aim_candidates.clear();
+     aim_idx = -1;
+     locked_unit_va = 0;
+@@ -3670,10 +3670,9 @@ void PumpGamepadBridge() {
+       }
+     } else if (profile.dpad_mode == DpadMode::Pan) {
+       for (int i = 0; i < 4; i++) {
+-        const bool want = (aim_dpad_lr_active && (i == 2 || i == 3)) ? false : dpad_down[i];
+-        if (want != prev_dpad_key[i]) {
+-          prev_dpad_key[i] = want;
+-          post_key(dpad_sc[i], want);
++        if (dpad_down[i] != prev_dpad_key[i]) {
++          prev_dpad_key[i] = dpad_down[i];
++          post_key(dpad_sc[i], dpad_down[i]);
+         }
+       }
+     } else if (profile.dpad_mode == DpadMode::Cursor) {

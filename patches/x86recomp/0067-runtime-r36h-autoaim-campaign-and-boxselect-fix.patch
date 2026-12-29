@@ -1,0 +1,139 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 823cbe1..b8b0119 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2813,7 +2813,7 @@ class GlesDevice final : public Device {
+         std::fabs(proj_[15]) < 0.5f &&
+         raw_viewport_.width > uint32_t(std::max(logical_w_, 1) / 2) &&
+         raw_viewport_.height > uint32_t(std::max(logical_h_, 1) / 2)) {
+-      Mat wvp = Mul(Mul(world_[0], view_), proj_);
++      Mat wvp = Mul(view_, proj_);
+       const float lw = float(std::max(logical_w_, 1));
+       const float lh = float(std::max(logical_h_, 1));
+       SetWorldViewProj(wvp.data(), float(raw_viewport_.x) / lw, float(raw_viewport_.y) / lh,
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index f3feaaa..446b7da 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1996,9 +1996,10 @@ void PumpGamepadBridge() {
+   static bool aim_overlay_was_active = false;
+   static bool prev_aim_lr[2] = {};       // [0]=L1 (prev), [1]=R1 (next)
+   struct HudClickState {
+-    enum Phase : uint8_t { Idle = 0, HoldDown, WaitRestore, QuickHoldDown };
++    enum Phase : uint8_t { Idle = 0, DragMove, HoldDown, WaitRestore, QuickHoldDown };
+     Phase phase = Idle;
+     int tx = 0, ty = 0;
++    int drag_x1 = 0, drag_y1 = 0;
+     int saved_x = 0, saved_y = 0;
+     bool also_click_saved = false;
+     Uint64 phase_ns = 0;
+@@ -2309,7 +2310,7 @@ void PumpGamepadBridge() {
+       uint32_t limit = 0, arr = 0;
+       if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
+           !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
+-      const uint32_t cap = std::min<uint32_t>(limit, 16000u);
++      const uint32_t cap = std::min<uint32_t>(limit, 262144u);
+       for (uint32_t idx = 0; idx < cap; idx++) {
+         uint32_t sent = 0, obj = 0, sig = 0, u = 0, vt = 0;
+         if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
+@@ -2444,7 +2445,8 @@ void PumpGamepadBridge() {
+     int saved_x = g_mouse_x - win_ox;
+     int saved_y = g_mouse_y - win_oy;
+     if (hud_click.phase != HudClickState::Idle) {
+-      if (hud_click.phase == HudClickState::HoldDown ||
++      if (hud_click.phase == HudClickState::DragMove ||
++          hud_click.phase == HudClickState::HoldDown ||
+           hud_click.phase == HudClickState::QuickHoldDown) {
+         post_btn(SDL_BUTTON_LEFT, false);
+       }
+@@ -2479,27 +2481,39 @@ void PumpGamepadBridge() {
+     else if (a.kind == ActKind::RClick) post_btn(SDL_BUTTON_RIGHT, down);
+     else if (a.kind == ActKind::Key) post_key(a.sc, down);
+     else if (a.kind == ActKind::BoxSelectAll && down) {
+-      // Simulate left-drag box select across the playable viewport (avoiding top bar & bottom HUD).
+-      const int saved_x = g_mouse_x - win_ox;
+-      const int saved_y = g_mouse_y - win_oy;
++      // Multi-frame left-drag box select across the playable viewport (avoiding top bar & bottom HUD)
++      // so WC3 builds a real marquee selection even at 20 FPS.
++      int saved_x = g_mouse_x - win_ox;
++      int saved_y = g_mouse_y - win_oy;
++      if (hud_click.phase != HudClickState::Idle) {
++        if (hud_click.phase == HudClickState::DragMove ||
++            hud_click.phase == HudClickState::HoldDown ||
++            hud_click.phase == HudClickState::QuickHoldDown) {
++          post_btn(SDL_BUTTON_LEFT, false);
++        }
++        saved_x = hud_click.saved_x;
++        saved_y = hud_click.saved_y;
++      }
+       const int x0 = 16;
+       const int y0 = 36;
+       const int x1 = std::max(x0 + 1, guest_w - 16);
+       const int y1 = std::max(y0 + 1, int(float(guest_h) * 0.72f));
++      hud_click.tx = x0;
++      hud_click.ty = y0;
++      hud_click.drag_x1 = x1;
++      hud_click.drag_y1 = y1;
++      hud_click.saved_x = std::clamp(saved_x, 0, guest_w - 1);
++      hud_click.saved_y = std::clamp(saved_y, 0, guest_h - 1);
++      hud_click.also_click_saved = false;
++      hud_click.phase = HudClickState::DragMove;
++      hud_click.phase_ns = now;
+       g_mouse_x = win_ox + x0;
+       g_mouse_y = win_oy + y0;
++      cur_x = float(x0);
++      cur_y = float(y0);
+       g_pointer_inside = true;
+       Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(x0, y0));
+       post_btn(SDL_BUTTON_LEFT, true);
+-      g_mouse_x = win_ox + x1;
+-      g_mouse_y = win_oy + y1;
+-      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(x1, y1));
+-      post_btn(SDL_BUTTON_LEFT, false);
+-      g_mouse_x = win_ox + saved_x;
+-      g_mouse_y = win_oy + saved_y;
+-      cur_x = float(saved_x);
+-      cur_y = float(saved_y);
+-      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(saved_x, saved_y));
+     } else if ((a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot ||
+                 a.kind == ActKind::ItemSlot || a.kind == ActKind::QuickItemSlot) && down) {
+       // Only trigger HUD slot clicks when actually in-game (CGameUI != 0).
+@@ -2972,13 +2986,24 @@ void PumpGamepadBridge() {
+   constexpr Uint64 kHudClickPhaseNs = 18000000ULL;
+   if (hud_click.phase != HudClickState::Idle) {
+     if (in_menu) {
+-      if (hud_click.phase == HudClickState::HoldDown ||
++      if (hud_click.phase == HudClickState::DragMove ||
++          hud_click.phase == HudClickState::HoldDown ||
+           hud_click.phase == HudClickState::QuickHoldDown) {
+         post_btn(SDL_BUTTON_LEFT, false);
+       }
+       hud_click.phase = HudClickState::Idle;
+     } else if (now >= hud_click.phase_ns && (now - hud_click.phase_ns) >= kHudClickPhaseNs) {
+-      if (hud_click.phase == HudClickState::HoldDown) {
++      if (hud_click.phase == HudClickState::DragMove) {
++        hud_click.tx = hud_click.drag_x1;
++        hud_click.ty = hud_click.drag_y1;
++        g_mouse_x = win_ox + hud_click.tx;
++        g_mouse_y = win_oy + hud_click.ty;
++        cur_x = float(hud_click.tx);
++        cur_y = float(hud_click.ty);
++        Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(hud_click.tx, hud_click.ty));
++        hud_click.phase = HudClickState::HoldDown;
++        hud_click.phase_ns = now;
++      } else if (hud_click.phase == HudClickState::HoldDown) {
+         g_mouse_x = win_ox + hud_click.tx;
+         g_mouse_y = win_oy + hud_click.ty;
+         cur_x = float(hud_click.tx);
+@@ -3245,7 +3270,10 @@ void PumpGamepadBridge() {
+   // Context-Aware D-Pad Left/Right Target Cycling, and real-time Reticle/Raycast overlay.
+   const bool in_target_now = (!in_menu && profile.auto_aim && is_target_cursor_mode());
+   if (pending_aim_active) {
+-    if (in_target_now) {
++    if (in_target_now && (hud_click.phase == HudClickState::Idle ||
++                          hud_click.phase == HudClickState::WaitRestore)) {
++      // Cancel pending WaitRestore so it does not overwrite the auto-aim cursor snap.
++      if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
+       pending_aim_active = false;
+       aim_class = read_target_class();
+       build_aim_candidates(aim_class, aim_candidates);
