@@ -10032,11 +10032,41 @@ void f_6F7B6DC0(::recomp::Ctx& c) {
   c.esp += 4u;
 }
 
+void f_6F6CE230(::recomp::Ctx& c);
+
 // StartupIntro (0x6F006750): plays RoC TutorialIn.mpq (-classic) or TFT IntroX.mpq
 // on first launch for each mode, remembering seenintromovie_roc / seenintromovie_tft.
 void f_6F006750(::recomp::Ctx& c) {
   ::refrozen::PlayStartupIntro(c);
   c.esp += 4u;
+}
+
+// GxMoviePlay (0x6F526F10, __fastcall + 3 stack args, ret 0x0C):
+//   edx        = const char* movie_path
+//   [esp+0x04] = const char* caption_path
+//   [esp+0x08] = uint32_t mute_audio (0 = play sound, non-zero = mute)
+//   [esp+0x0C] = const void* display_mode_desc (unused)
+// Plays Campaign and View Cinematics movies directly on the already-live GlesDevice
+// without calling f_6F526990 (DeviceDestroy) / f_6F526E50 (DeviceCreate).
+void f_6F526F10(::recomp::Ctx& c) {
+  uint8_t* B = ::recomp::g_guest_base;
+  const uint32_t movie_va = c.edx;
+  const uint32_t cap_va = *reinterpret_cast<const uint32_t*>(B + c.esp + 4u);
+  const uint32_t mute_flag = *reinterpret_cast<const uint32_t*>(B + c.esp + 8u);
+  const char* movie_path = movie_va ? reinterpret_cast<const char*>(B + movie_va) : "";
+  const char* cap_path = cap_va ? reinterpret_cast<const char*>(B + cap_va) : "";
+  const bool played = ::refrozen::PlayCinematic(c, movie_path, cap_path, mute_flag != 0u);
+  if (played) {
+    // Mirror f_6F526F10's post-movie timer/input reset: xor ecx, ecx; call 0x6F6CE230.
+    c.ecx = 0u;
+    c.esp -= 4u;
+    *reinterpret_cast<uint32_t*>(B + c.esp) = 0xDEADBEEFu;
+    f_6F6CE230(c);
+    c.eax = 1u;
+  } else {
+    c.eax = 0u;
+  }
+  c.esp += 16u;  // return address + 0x0C stack args
 }
 
 // GxVideoPlay (0x6F52C940, __fastcall + 3 stack args, ret 0x0C):

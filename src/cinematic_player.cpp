@@ -857,8 +857,16 @@ bool PlayCinematic(recomp::Ctx& c, const char* guest_movie_path,
           desc.sub_y = sub_y;
           desc.sub_generation = sub_gen;
         }
-        recomp::hle::PresentMovieOnCurrentContext(desc);
-        frames_shown++;
+        if (recomp::hle::PresentMovieOnCurrentContext(desc)) {
+          frames_shown++;
+        } else if (frames_shown == 0) {
+          static bool warned_no_dev = false;
+          if (!warned_no_dev) {
+            warned_no_dev = true;
+            std::fprintf(stderr, "cinematic: warning: PresentMovieOnCurrentContext returned false\n");
+            std::fflush(stderr);
+          }
+        }
       }
       av_frame_unref(vframe);
     }
