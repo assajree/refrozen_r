@@ -1,0 +1,15 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index e11ace8..19b6437 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -3306,8 +3306,8 @@ void PumpGamepadBridge() {
+   bool slot_down[kSlotCount] = {};
+   slot_down[kSlotConfirm] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);  // physical B (b0)
+   slot_down[kSlotBack] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);      // physical A (b1)
+-  slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
+-  slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
++  slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);          // SDL "x" -> b2 (physical X / top)
++  slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);         // SDL "y" -> b3 (physical Y / left)
+   const bool aim_target_active = (!in_menu && profile.auto_aim && is_target_cursor_mode());
+   const bool aim_lr_cycle_active = (aim_target_active && !back_down);
+   slot_down[kSlotL1] = l1_down && !aim_lr_cycle_active;
