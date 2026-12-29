@@ -1,0 +1,398 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 22fe3e4..11176e4 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -90,6 +90,7 @@ void InitCtrlOverlayFromEnv() {
+       else if (std::strcmp(f, "r1") == 0) fm = uint8_t(CtrlOverlayMode::LayerR1);
+       else if (std::strcmp(f, "l2") == 0) fm = uint8_t(CtrlOverlayMode::LayerL2);
+       else if (std::strcmp(f, "r2") == 0) fm = uint8_t(CtrlOverlayMode::LayerR2);
++      else if (std::strcmp(f, "base") == 0) fm = uint8_t(CtrlOverlayMode::Base);
+       if (fm != 0) {
+         g_ctrl_overlay_force.store(fm, std::memory_order_relaxed);
+         g_ctrl_overlay_enabled.store(true, std::memory_order_relaxed);
+@@ -179,8 +180,10 @@ CtrlOverlayMode GetCtrlOverlayMode() {
+   InitCtrlOverlayFromEnv();
+   uint8_t forced = g_ctrl_overlay_force.load(std::memory_order_relaxed);
+   if (forced != 0) return static_cast<CtrlOverlayMode>(forced);
++  CtrlOverlayMode cur = static_cast<CtrlOverlayMode>(g_ctrl_overlay_mode.load(std::memory_order_relaxed));
++  if (cur == CtrlOverlayMode::Base) return cur;
+   if (!g_ctrl_overlay_enabled.load(std::memory_order_relaxed)) return CtrlOverlayMode::Hidden;
+-  return static_cast<CtrlOverlayMode>(g_ctrl_overlay_mode.load(std::memory_order_relaxed));
++  return cur;
+ }
+ 
+ bool GetCtrlOverlaySnapshot(CtrlOverlayMode& out_mode, uint64_t& out_rev, CtrlOverlayData& out) {
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 235890d..117b37a 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -319,7 +319,7 @@ int GetFpsCap();
+ void SetFpsCap(int fps);
+ int CycleFpsCap();
+ 
+-// Controller key-mapping overlay (hold Select/L1/R1/L2/R2 to show that layer's R36H diagram).
++// Controller key-mapping overlay (hold Select/L1/R1/L2/R2 or R3 Base Map to show R36H diagram).
+ enum class CtrlOverlayMode : uint8_t {
+   Hidden = 0,
+   LayerSelect = 1,
+@@ -327,6 +327,7 @@ enum class CtrlOverlayMode : uint8_t {
+   LayerR1 = 3,
+   LayerL2 = 4,
+   LayerR2 = 5,
++  Base = 6,
+ };
+ 
+ struct CtrlOverlayLayer {
+@@ -343,8 +344,11 @@ struct CtrlOverlayData {
+   uint64_t revision = 0;
+   std::string profile_name;
+   std::string profile_file;
+-  // Index: 0=Select, 1=L1, 2=R1, 3=L2, 4=R2
+-  CtrlOverlayLayer layers[5];
++  std::string lstick_mode;
++  std::string rstick_mode;
++  std::string dpad_mode;
++  // Index: 0=Select, 1=L1, 2=R1, 3=L2, 4=R2, 5=Base
++  CtrlOverlayLayer layers[6];
+ };
+ 
+ bool IsCtrlOverlayEnabled();
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index b8b0119..5a398f1 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6510,7 +6510,7 @@ void main() { o_col = u_color; }
+         draw_text(rx - text_w(s, sc), y, s, sc, col);
+       };
+ 
+-      const int layer_idx = std::clamp(int(mode) - 1, 0, 4);
++      const int layer_idx = std::clamp(int(mode) - 1, 0, 5);
+       const CtrlOverlayLayer& L = ctrl_overlay_data_.layers[layer_idx];
+ 
+       // Accent colors per modifier layer
+@@ -6528,6 +6528,8 @@ void main() { o_col = u_color; }
+           layer_tag = "HOLD L2";     accent = rgba(165, 130, 255); accent_bg = rgba(48, 34, 86, 245); break;
+         case CtrlOverlayMode::LayerR2:
+           layer_tag = "HOLD R2";     accent = rgba(255, 105, 135); accent_bg = rgba(84, 24, 40, 245); break;
++        case CtrlOverlayMode::Base:
++          layer_tag = "BASE MAP";    accent = rgba(95, 225, 165); accent_bg = rgba(18, 68, 48, 245); break;
+         default: break;
+       }
+ 
+@@ -6575,10 +6577,11 @@ void main() { o_col = u_color; }
+         }
+       };
+ 
+-      draw_shoulder(26,  44, 118, "L2", L.l2, mode == CtrlOverlayMode::LayerL2);
+-      draw_shoulder(152, 44, 118, "L1", L.l1, mode == CtrlOverlayMode::LayerL1);
+-      draw_shoulder(310, 44, 118, "R1", L.r1, mode == CtrlOverlayMode::LayerR1);
+-      draw_shoulder(436, 44, 118, "R2", L.r2, mode == CtrlOverlayMode::LayerR2);
++      // Physical R36H top-edge order (left to right): outer L1, inner L2, inner R2, outer R1.
++      draw_shoulder(26,  44, 118, "L1", L.l1, mode == CtrlOverlayMode::LayerL1);
++      draw_shoulder(152, 44, 118, "L2", L.l2, mode == CtrlOverlayMode::LayerL2);
++      draw_shoulder(310, 44, 118, "R2", L.r2, mode == CtrlOverlayMode::LayerR2);
++      draw_shoulder(436, 44, 118, "R1", L.r1, mode == CtrlOverlayMode::LayerR1);
+ 
+       // R36H Horizontal Shell Silhouette
+       fill_rrect(14, 78, 552, 268, 22, col_shell);
+@@ -6599,6 +6602,13 @@ void main() { o_col = u_color; }
+         draw_text(214, 208, "SEL+R3 : FPS OSD", 1, col_white);
+         draw_text(214, 224, "SEL+ST : EXIT",    1, col_white);
+         draw_text_c(290, 248, "L3 SWITCHES LIVE", 1, col_muted);
++      } else if (mode == CtrlOverlayMode::Base) {
++        draw_text_c(290, 158, "BASE CONTROLS", 1, col_gold);
++        draw_text(214, 176, "L-STK : " + ctrl_overlay_data_.lstick_mode, 1, col_white);
++        draw_text(214, 192, "R-STK : " + ctrl_overlay_data_.rstick_mode, 1, col_white);
++        draw_text(214, 208, "D-PAD : " + ctrl_overlay_data_.dpad_mode,   1, col_white);
++        draw_text_c(290, 232, "HOLD L1/R1/SEL", 1, col_bright);
++        draw_text_c(290, 248, "FOR CHORD LAYERS", 1, col_muted);
+       } else {
+         draw_text_c(290, 164, "CHORD LAYER", 1, col_gold);
+         draw_text_c(290, 184, "HOLD MODIFIER +", 1, col_white);
+@@ -6678,7 +6688,11 @@ void main() { o_col = u_color; }
+       draw_stick(474, 272, "R3", L.r3, L.rstick_up, L.rstick_down, L.rstick_left, L.rstick_right);
+ 
+       // Footer hint
+-      draw_text_c(W / 2, H - 22, "HOLD SELECT / L1 / R1 / L2 / R2 TO VIEW LAYER", 1, col_muted);
++      draw_text_c(W / 2, H - 22,
++                  (mode == CtrlOverlayMode::Base)
++                      ? "RELEASE TO HIDE  |  HOLD SELECT / L1 / R1 FOR LAYERS"
++                      : "HOLD SELECT / L1 / R1 / L2 / R2 TO VIEW LAYER",
++                  1, col_muted);
+ 
+       glActiveTexture(GL_TEXTURE0);
+       glBindTexture(GL_TEXTURE_2D, ctrl_overlay_tex_);
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 446b7da..e11ace8 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1368,7 +1368,9 @@ enum class ActKind : uint8_t {
+   CmdSlot,
+   QuickCmdSlot,
+   ItemSlot,
+-  QuickItemSlot
++  QuickItemSlot,
++  CenterCursor,
++  BaseOverlay
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+@@ -1394,9 +1396,9 @@ struct CtrlProfile {
+ 
+   LeftStickMode left_mode = LeftStickMode::Cursor;
+   RightStickMode right_mode = RightStickMode::Pan;
+-  DpadMode dpad_mode = DpadMode::Pan;
++  DpadMode dpad_mode = DpadMode::Items;
+   bool camera_follow = false;
+-  bool auto_aim = false;
++  bool auto_aim = true;
+   float move_radius = 110.0f;
+   uint32_t move_interval_ms = 140;
+   float move_world_dist = 250.0f;
+@@ -1407,14 +1409,14 @@ struct CtrlProfile {
+   // Explicit bindings ignore swap_ab in gameplay (menus always follow swap_ab).
+   CtrlAction act_b{ActKind::Auto, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_a{ActKind::Auto, SDL_SCANCODE_UNKNOWN};
+-  CtrlAction act_x{ActKind::Key, SDL_SCANCODE_RETURN};
+-  CtrlAction act_y{ActKind::Key, SDL_SCANCODE_H};
+-  CtrlAction act_l1{ActKind::Key, SDL_SCANCODE_LSHIFT};
+-  CtrlAction act_r1{ActKind::Key, SDL_SCANCODE_LCTRL};
+-  CtrlAction act_l2{ActKind::Key, SDL_SCANCODE_A};
+-  CtrlAction act_r2{ActKind::Key, SDL_SCANCODE_S};
+-  CtrlAction act_l3{ActKind::Key, SDL_SCANCODE_F1};
+-  CtrlAction act_r3{};
++  CtrlAction act_x{ActKind::Key, SDL_SCANCODE_A};
++  CtrlAction act_y{ActKind::Key, SDL_SCANCODE_S};
++  CtrlAction act_l1{};
++  CtrlAction act_r1{};
++  CtrlAction act_l2{ActKind::Key, SDL_SCANCODE_F1};
++  CtrlAction act_r2{ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
++  CtrlAction act_l3{ActKind::CenterCursor, SDL_SCANCODE_UNKNOWN};
++  CtrlAction act_r3{ActKind::BaseOverlay, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_select{};
+   CtrlAction act_start{ActKind::Key, SDL_SCANCODE_F10};
+ 
+@@ -1475,18 +1477,35 @@ struct CtrlProfile {
+   CtrlAction dpad_down{};
+ 
+   CtrlProfile() {
+-    layer_l1.x = {ActKind::Key, SDL_SCANCODE_M};
+-    layer_l1.y = {ActKind::Key, SDL_SCANCODE_P};
+-    layer_l1.b = {ActKind::Key, SDL_SCANCODE_SPACE};
+-    layer_l1.a = {ActKind::Key, SDL_SCANCODE_TAB};
+-
+-    layer_r1.x = {ActKind::Key, SDL_SCANCODE_1};
+-    layer_r1.y = {ActKind::Key, SDL_SCANCODE_2};
+-    layer_r1.b = {ActKind::Key, SDL_SCANCODE_SPACE};
+-    layer_r1.a = {ActKind::Key, SDL_SCANCODE_F8};
++    // D-Pad Row 3 skills (Left, Up, Down, Right -> col 0..3, row 2)
++    dpad_left  = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 0, 2, 0};
++    dpad_up    = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 1, 2, 0};
++    dpad_down  = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 2, 2, 0};
++    dpad_right = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 3, 2, 0};
++
++    // L1 + D-Pad = Item left column (1, 3, 5); L1 + Face = Item right column (2, 4, 6)
++    layer_l1.dpad_up    = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 0, 0, 0};  // item:1
++    layer_l1.dpad_left  = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 2, 0, 0};  // item:3
++    layer_l1.dpad_right = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 2, 0, 0};  // item:3
++    layer_l1.dpad_down  = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 4, 0, 0};  // item:5
++    layer_l1.x          = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 1, 0, 0};  // item:2
++    layer_l1.y          = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 3, 0, 0};  // item:4
++    layer_l1.a          = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 3, 0, 0};  // item:4
++    layer_l1.b          = {ActKind::ItemSlot, SDL_SCANCODE_UNKNOWN, 5, 0, 0};  // item:6
++
++    // R1 + D-Pad = Row 2 skills (col 0..3, row 1); R1 + Face = Row 1 skills (col 0..3, row 0)
++    layer_r1.dpad_left  = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 0, 1, 0};
++    layer_r1.dpad_up    = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 1, 1, 0};
++    layer_r1.dpad_down  = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 2, 1, 0};
++    layer_r1.dpad_right = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 3, 1, 0};
++    layer_r1.y          = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 0, 0, 0};
++    layer_r1.x          = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 1, 0, 0};
++    layer_r1.b          = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 2, 0, 0};
++    layer_r1.a          = {ActKind::CmdSlot, SDL_SCANCODE_UNKNOWN, 3, 0, 0};
+ 
+     layer_sel.x = {ActKind::Key, SDL_SCANCODE_SPACE};
+     layer_sel.y = {ActKind::Key, SDL_SCANCODE_ESCAPE};
++    layer_sel.a = {ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
+     layer_sel.l2 = {ActKind::Key, SDL_SCANCODE_TAB};
+     layer_sel.r2 = {ActKind::Key, SDL_SCANCODE_SPACE};
+   }
+@@ -1519,6 +1538,10 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "lclick" || lv == "leftclick" || lv == "mouse_left") return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "rclick" || lv == "rightclick" || lv == "mouse_right") return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "box_select_all" || lv == "select_all") return {ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
++  if (lv == "center_cursor" || lv == "cursor_center") return {ActKind::CenterCursor, SDL_SCANCODE_UNKNOWN};
++  if (lv == "base_overlay" || lv == "show_base_overlay" || lv == "keymap_overlay") {
++    return {ActKind::BaseOverlay, SDL_SCANCODE_UNKNOWN};
++  }
+   auto parse_skill_alias = [](const std::string& arg, bool quick) -> CtrlAction {
+     if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
+     uint8_t n = static_cast<uint8_t>(arg[0] - '0');
+@@ -1607,6 +1630,8 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::LClick: return "LClk";
+     case ActKind::RClick: return "RClk";
+     case ActKind::BoxSelectAll: return "SelAll";
++    case ActKind::CenterCursor: return "CtrCur";
++    case ActKind::BaseOverlay: return "KeyMap";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+       return std::string("C") + char('0' + act.param0) + char('0' + act.param1);
+@@ -1640,10 +1665,24 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+   return {};
+ }
+ 
+-void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3) {
++void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3, bool swap_ab) {
+   gfx::CtrlOverlayData d;
+   d.profile_name = p.name;
+   d.profile_file = p.filename;
++  switch (p.left_mode) {
++    case LeftStickMode::Cursor:    d.lstick_mode = "CURSOR"; break;
++    case LeftStickMode::MoveClick: d.lstick_mode = "MOVE";   break;
++    case LeftStickMode::MoveOrder: d.lstick_mode = "ORDER";  break;
++  }
++  switch (p.right_mode) {
++    case RightStickMode::Pan:    d.rstick_mode = "PAN";    break;
++    case RightStickMode::Cursor: d.rstick_mode = "CURSOR"; break;
++  }
++  switch (p.dpad_mode) {
++    case DpadMode::Pan:    d.dpad_mode = "PAN";    break;
++    case DpadMode::Cursor: d.dpad_mode = "CURSOR"; break;
++    case DpadMode::Items:  d.dpad_mode = "SKILLS"; break;
++  }
+ 
+   auto fill_layer = [](const CtrlProfile::ModifierLayer& src, gfx::CtrlOverlayLayer& dst) {
+     dst.has_bindings = src.HasAny();
+@@ -1689,6 +1728,36 @@ void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3) {
+   fill_layer(p.layer_r2, d.layers[4]);
+   d.layers[4].r2.clear();
+ 
++  // 5 = Base (unmodified controls + modifier layer hints)
++  auto& base = d.layers[5];
++  base.has_bindings = true;
++  base.b = (p.act_b.kind == ActKind::Auto) ? (swap_ab ? "RClk" : "LClk") : FormatCtrlActionShort(p.act_b);
++  base.a = (p.act_a.kind == ActKind::Auto) ? (swap_ab ? "LClk" : "RClk") : FormatCtrlActionShort(p.act_a);
++  base.x = FormatCtrlActionShort(p.act_x);
++  base.y = FormatCtrlActionShort(p.act_y);
++  base.l1 = FormatCtrlActionShort(p.act_l1);
++  if (base.l1.empty() && p.layer_l1.HasAny()) base.l1 = "[Mod]";
++  base.r1 = FormatCtrlActionShort(p.act_r1);
++  if (base.r1.empty() && p.layer_r1.HasAny()) base.r1 = "[Mod]";
++  base.l2 = FormatCtrlActionShort(p.act_l2);
++  if (base.l2.empty() && p.layer_l2.HasAny()) base.l2 = "[Mod]";
++  base.r2 = FormatCtrlActionShort(p.act_r2);
++  if (base.r2.empty() && p.layer_r2.HasAny()) base.r2 = "[Mod]";
++  base.l3 = FormatCtrlActionShort(p.act_l3);
++  base.r3 = FormatCtrlActionShort(p.act_r3);
++  base.select_btn = FormatCtrlActionShort(p.act_select);
++  if (base.select_btn.empty()) base.select_btn = "[Sys]";
++  base.start_btn = FormatCtrlActionShort(p.act_start);
++  if (p.dpad_mode == DpadMode::Items) {
++    base.dpad_up    = FormatCtrlActionShort(p.dpad_up);
++    base.dpad_down  = FormatCtrlActionShort(p.dpad_down);
++    base.dpad_left  = FormatCtrlActionShort(p.dpad_left);
++    base.dpad_right = FormatCtrlActionShort(p.dpad_right);
++  } else {
++    const char* m = (p.dpad_mode == DpadMode::Pan) ? "Pan" : "Cur";
++    base.dpad_up = m; base.dpad_down = m; base.dpad_left = m; base.dpad_right = m;
++  }
++
+   gfx::SetCtrlOverlayData(d);
+ }
+ 
+@@ -1940,6 +2009,7 @@ void PumpGamepadBridge() {
+   enum class ActiveMod : uint8_t { None = 0, Select, L1, R1, L2, R2 };
+   static ActiveMod active_mod = ActiveMod::None;
+   static Uint64 active_mod_t0_ns = 0;
++  static bool base_overlay_held = false;
+   static CtrlAction prev_slot_act[kSlotCount] = {};
+   static bool prev_slot_down[kSlotCount] = {};
+   static bool prev_pan[4] = {};  // left, right, up, down
+@@ -2077,7 +2147,7 @@ void PumpGamepadBridge() {
+     }
+ 
+     if (enabled) {
+-      PublishCtrlOverlayProfile(profile, toggle_select_l3);
++      PublishCtrlOverlayProfile(profile, toggle_select_l3, swap_ab);
+       if (!SDL_WasInit(SDL_INIT_GAMEPAD)) SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+       poll_thread.Start(cursor_speed, cursor_dz, cursor_smoothing, cursor_poll_hz);
+       std::fprintf(stderr,
+@@ -2097,6 +2167,7 @@ void PumpGamepadBridge() {
+     SDL_CloseGamepad(gp);
+     gp = nullptr;
+     active_mod = ActiveMod::None;
++    base_overlay_held = false;
+     gfx::SetCtrlOverlayMode(gfx::CtrlOverlayMode::Hidden);
+     poll_thread.raw_x.store(0, std::memory_order_relaxed);
+     poll_thread.raw_y.store(0, std::memory_order_relaxed);
+@@ -2480,7 +2551,20 @@ void PumpGamepadBridge() {
+     if (a.kind == ActKind::LClick) post_btn(SDL_BUTTON_LEFT, down);
+     else if (a.kind == ActKind::RClick) post_btn(SDL_BUTTON_RIGHT, down);
+     else if (a.kind == ActKind::Key) post_key(a.sc, down);
+-    else if (a.kind == ActKind::BoxSelectAll && down) {
++    else if (a.kind == ActKind::BaseOverlay) {
++      base_overlay_held = down;
++    } else if (a.kind == ActKind::CenterCursor && down) {
++      // Cancel pending WaitRestore so it does not snap back after centering.
++      if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
++      const int cx = std::clamp(int(std::lround(float(guest_w) * 0.50f)), 0, guest_w - 1);
++      const int cy = std::clamp(int(std::lround(float(guest_h) * 0.40f)), 0, guest_h - 1);
++      g_mouse_x = win_ox + cx;
++      g_mouse_y = win_oy + cy;
++      cur_x = float(cx);
++      cur_y = float(cy);
++      g_pointer_inside = true;
++      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(cx, cy));
++    } else if (a.kind == ActKind::BoxSelectAll && down) {
+       // Multi-frame left-drag box select across the playable viewport (avoiding top bar & bottom HUD)
+       // so WC3 builds a real marquee selection even at 20 FPS.
+       int saved_x = g_mouse_x - win_ox;
+@@ -2597,6 +2681,7 @@ void PumpGamepadBridge() {
+     }
+   };
+   auto release_all_slots = [&]() {
++    base_overlay_held = false;
+     for (int i = 0; i < kSlotCount; i++) {
+       if (prev_slot_down[i]) {
+         send_action(prev_slot_act[i], false);
+@@ -2776,7 +2861,7 @@ void PumpGamepadBridge() {
+         profile = std::move(np);
+         profile_idx = next;
+         warned_move_order = false;
+-        PublishCtrlOverlayProfile(profile, toggle_select_l3);
++        PublishCtrlOverlayProfile(profile, toggle_select_l3, swap_ab);
+         std::fprintf(stderr, "gamepad: profile -> '%s' (%s)\n",
+                      profile.name.c_str(), profile.filename.c_str());
+         std::fflush(stderr);
+@@ -2834,10 +2919,10 @@ void PumpGamepadBridge() {
+     default: break;
+   }
+ 
+-  // Controller key-mapping overlay (hold active modifier >= delay_ms).
++  // Controller key-mapping overlay (hold active modifier >= delay_ms; Base Map updated after slots).
+   bool select_overlay_shown = false;
++  gfx::CtrlOverlayMode want_ov = gfx::CtrlOverlayMode::Hidden;
+   {
+-    gfx::CtrlOverlayMode want_ov = gfx::CtrlOverlayMode::Hidden;
+     if (gfx::IsCtrlOverlayEnabled() && active_mod != ActiveMod::None) {
+       const uint64_t delay_ns = uint64_t(gfx::GetCtrlOverlayDelayMs()) * 1000000ULL;
+       if (now >= active_mod_t0_ns && (now - active_mod_t0_ns) >= delay_ns) {
+@@ -2864,7 +2949,6 @@ void PumpGamepadBridge() {
+         }
+       }
+     }
+-    gfx::SetCtrlOverlayMode(want_ov);
+   }
+ 
+   // Read sticks early so Select-tap suppression and 4-dir Dominant-Axis chords can use them.
+@@ -3265,6 +3349,10 @@ void PumpGamepadBridge() {
+       prev_slot_act[i] = target_act;
+     }
+   }
++  if (want_ov == gfx::CtrlOverlayMode::Hidden && base_overlay_held) {
++    want_ov = gfx::CtrlOverlayMode::Base;
++  }
++  gfx::SetCtrlOverlayMode(want_ov);
+ 
+   // Smart Auto-Aim resolution (1-frame deferred sync after HUD slot click),
+   // Context-Aware D-Pad Left/Right Target Cycling, and real-time Reticle/Raycast overlay.

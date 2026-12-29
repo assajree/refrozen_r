@@ -419,13 +419,13 @@ write_default_rts_cfg() {
     cat > "$CTRL_DIR/rts.cfg" << 'EOF'
 # reFrozen Controller Profile: RTS (Default)
 name=RTS (Default)
-description=Classic Warcraft III RTS controls with cursor on left stick and pan on right stick/D-Pad
+description=Warcraft III RTS controls with left stick cursor, right stick pan, 3-row skills, items & Base Overlay
 author=reFrozen R36H
 left_stick_mode=cursor
 right_stick_mode=pan
-dpad_mode=pan
+dpad_mode=items
 camera_follow=0
-auto_aim=0
+auto_aim=1
 move_radius=110
 move_interval_ms=140
 move_world_dist=250
@@ -433,31 +433,39 @@ bind_b=auto
 bind_a=auto
 bind_x=key:A
 bind_y=key:S
-bind_l1=key:Left Shift
-bind_r1=key:Left Ctrl
-bind_l2=key:A
-bind_r2=key:S
-bind_l3=key:F1
-bind_r3=box_select_all
-bind_select=key:F1
+bind_l1=none
+bind_r1=none
+bind_l2=key:F1
+bind_r2=box_select_all
+bind_l3=center_cursor
+bind_r3=base_overlay
+bind_select=none
 bind_start=key:F10
-bind_l1_x=key:M
-bind_l1_y=key:P
-bind_l1_confirm=key:Space
-bind_l1_back=key:Tab
-bind_r1_x=key:1
-bind_r1_y=key:2
-bind_r1_confirm=key:Space
-bind_r1_back=key:F8
+bind_l1_dpad_up=item:1
+bind_l1_dpad_left=item:3
+bind_l1_dpad_right=item:3
+bind_l1_dpad_down=item:5
+bind_l1_x=item:2
+bind_l1_y=item:4
+bind_l1_a=item:4
+bind_l1_b=item:6
+bind_r1_dpad_left=cmd:0,1
+bind_r1_dpad_up=cmd:1,1
+bind_r1_dpad_down=cmd:2,1
+bind_r1_dpad_right=cmd:3,1
+bind_r1_y=cmd:0,0
+bind_r1_x=cmd:1,0
+bind_r1_b=cmd:2,0
+bind_r1_a=cmd:3,0
 bind_sel_x=key:Space
 bind_sel_y=key:Escape
 bind_sel_back=box_select_all
 bind_sel_l2=key:Tab
 bind_sel_r2=key:Space
-bind_dpad_up=none
-bind_dpad_right=none
-bind_dpad_left=none
-bind_dpad_down=none
+bind_dpad_left=cmd:0,2
+bind_dpad_up=cmd:1,2
+bind_dpad_down=cmd:2,2
+bind_dpad_right=cmd:3,2
 EOF
 }
 
@@ -668,6 +676,8 @@ pick_action_for_key() {
             mouse_keys)
                 pick_action_from_list "$pfile" "$key" "Mouse & Keys: $label" "$cur" \
                     "box_select_all" "Select All Visible Units" \
+                    "center_cursor" "Center Cursor (Playfield)" \
+                    "base_overlay" "Show Base Key Mapping Overlay" \
                     "lclick" "Mouse Left Click" \
                     "rclick" "Mouse Right Click" \
                     "key:A" "Key A (Attack-Move)" \
@@ -731,7 +741,7 @@ menu_keymap_sticks() {
             "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
             "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
             "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
-            "auto_aim" "Smart Auto-Aim & D-Pad L/R Cycle: $(cfg_get "$pfile" auto_aim 0)"
+            "auto_aim" "Smart Auto-Aim & L1/R1 Cycle: $(cfg_get "$pfile" auto_aim 0)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
