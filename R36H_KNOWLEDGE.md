@@ -60,8 +60,8 @@ Vendor=0001 Product=0001  Name="odroidgo3-keys"                Handlers=kbd even
 1900bb3e4b4800000011000000010000,GO-Super Gamepad,a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,dpup:b8,dpdown:b9,dpleft:b10,dpright:b11,back:b12,start:b13,leftstick:b14,rightstick:b15,leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Linux,
 ```
 * **Important:** SDL2's default mapping on `playOS` **omits `back`, `start`, `leftstick`, and `rightstick`**. Without exporting `SDL_GAMECONTROLLERCONFIG`, `Select + Start` quit will not work.
-* **Verified Hardware Quirk:** On this R36H unit, pressing **Volume Up (`Vol+`)** fires **`b15`** (`rightstick`).
-* **FPS OSD Toggle Convention:** **`Select + R3`** chord (edge-triggered; safe despite `Vol+` firing `b15` standalone, while standalone `R3` stays unbound) and **`F12`** keyboard fallback (unused by Warcraft III).
+* **Verified R3 vs. Volume Up Separation (2026-12-29, Live `evdev` + `SDL3` + `reFrozen`):** Earlier `open-realm` notes suspected `Vol+` triggered `b15` (`rightstick`), but synchronized raw `evdev` + `libSDL3.so.0` + in-game testing on this R36H unit (`playOS`) proved they are **100% separate**: `Vol+` / `Vol-` fire only `event3: odroidgo3-keys` (`KEY_VOLUMEUP=115` / `KEY_VOLUMEDOWN=114`, **0 SDL3 events**), while `R3` fires only `event2: GO-Super Gamepad` (`BTN_TRIGGER_HAPPY4=707` → SDL3 `b15` / `rightstick`) and `L3` fires `BTN_TRIGGER_HAPPY3=706` (`b14` / `leftstick`). Standalone `R3` is safe to bind (`rts.cfg`: `box_select_all`, `moba.cfg`: `key:H`).
+* **FPS OSD Toggle Convention:** **`Select + R3`** chord (edge-triggered) and **`F12`** keyboard fallback (unused by Warcraft III).
 * **Controller UX expectation on R36H (`sims1`, `open-realm-r`)**: Left Stick = smooth mouse cursor (even during gameplay/cutscenes), Right Stick = camera pan, `B`/`A` = Left/Right Click (respecting `playfe.cfg` `swap_ab`), `Select + Start` = clean exit.
 
 ---
@@ -148,7 +148,7 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
 ## 10. Verified R36H OSD, Config, Cross-Build & Deploy Notes (2026-12-25)
 
 * **FPS/Draw-Call OSD & Config Convention:**
-  * User preference: **`Select + R3`** chord (edge-triggered; safe despite `Vol+` firing `b15` standalone) and **`F12`** keyboard fallback toggle the top-left GLES 5×7 bitmap OSD (`<fps> FPS  <draws>-><batches>`).
+  * User preference: **`Select + R3`** chord (edge-triggered) and **`F12`** keyboard fallback toggle the top-left GLES 5×7 bitmap OSD (`<fps> FPS  <draws>-><batches>`).
   * Port config lives at `/roms/ports/refrozen/refrozen.cfg` (template: `ports/refrozen.cfg`, default `fps_osd=1`). `ports/Refrozen.sh` reads `fps_osd` into `REFROZEN_FPS_OSD`; in-game toggles are **session-only** and do not overwrite `refrozen.cfg`.
 * **Docker Cross-Build Mount Path:** `build/r36h-arm64/CMakeFiles/VerifyGlobs.cmake` embeds absolute host paths. Always mount the repo at its exact host path (`-v /mnt/d/r36h/wc3/refrozen:/mnt/d/r36h/wc3/refrozen -w /mnt/d/r36h/wc3/refrozen`), not `/src`, when running `ninja` inside `refrozen-r36h-cross:latest`.
 * **`tools/x86recomp` Patch Export:** `tools/` is git-ignored in the root repo. Export any runtime/gfx changes inside `tools/x86recomp` to `patches/x86recomp/00XX-*.patch` before committing on branch `r36h` (e.g. `0032-runtime-gles-fps-osd.patch`).

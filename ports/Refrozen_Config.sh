@@ -347,6 +347,8 @@ camera_follow=0
 move_radius=110
 move_interval_ms=140
 move_world_dist=250
+bind_b=auto
+bind_a=auto
 bind_x=key:A
 bind_y=key:S
 bind_l1=key:Left Shift
@@ -354,7 +356,7 @@ bind_r1=key:Left Ctrl
 bind_l2=key:A
 bind_r2=key:S
 bind_l3=key:F1
-bind_r3=none
+bind_r3=box_select_all
 bind_select=key:F1
 bind_start=key:F10
 bind_l1_x=key:M
@@ -390,6 +392,8 @@ camera_follow=1
 move_radius=110
 move_interval_ms=140
 move_world_dist=250
+bind_b=auto
+bind_a=auto
 bind_x=key:Q
 bind_y=key:W
 bind_l1=none
@@ -397,7 +401,7 @@ bind_r1=none
 bind_l2=key:A
 bind_r2=key:S
 bind_l3=key:F1
-bind_r3=none
+bind_r3=key:H
 bind_select=none
 bind_start=key:F10
 bind_l1_x=key:E
@@ -458,6 +462,7 @@ pick_action_for_key() {
         --ok-label "Set" --extra-button --extra-label "Back" --cancel-label "Exit" \
         --default-item "$cur" \
         --menu "Current: $cur" 20 60 12 \
+        "auto" "Default Click (follows swap_ab)" \
         "none" "Unbound" \
         "box_select_all" "Select All Visible Units" \
         "lclick" "Mouse Left Click" \
@@ -523,6 +528,8 @@ menu_keymap() {
             "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
             "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
             "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
+            "bind_b" "B (gameplay) = $(cfg_get "$pfile" bind_b auto)" \
+            "bind_a" "A (gameplay) = $(cfg_get "$pfile" bind_a auto)" \
             "bind_x" "X = $(cfg_get "$pfile" bind_x none)" \
             "bind_y" "Y = $(cfg_get "$pfile" bind_y none)" \
             "bind_l1" "L1 = $(cfg_get "$pfile" bind_l1 none)" \

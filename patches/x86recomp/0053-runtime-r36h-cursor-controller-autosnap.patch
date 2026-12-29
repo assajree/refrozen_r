@@ -1,0 +1,417 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index ae73cb7..ab91960 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -570,6 +570,18 @@ void HandleSdlEvent(const SDL_Event& e) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) ToggleFullscreen();
+         break;
+       }
++      if (e.key.scancode == SDL_SCANCODE_F11) {
++        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++          int cap = gfx::CycleFpsCap();
++          if (cap > 0) {
++            std::fprintf(stderr, "fps-cap: %d (F11)\n", cap);
++          } else {
++            std::fprintf(stderr, "fps-cap: unlimited (F11)\n");
++          }
++          std::fflush(stderr);
++        }
++        break;
++      }
+       if (e.key.scancode == SDL_SCANCODE_F12) {
+         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+           bool on = gfx::ToggleFpsOsd();
+@@ -1100,6 +1112,14 @@ void InjectTestFocus() {
+ // <ID>_TEST_INPUT_FOLLOW=<file>: lines appended to that file while the game
+ // runs are queued too (polled every 0.2 s), so a harness can react to what
+ // it sees; there "+<s>" as the time means s seconds after the line is read.
++bool g_movie_active = false;
++bool g_movie_test_skip = false;
++bool g_movie_suppress_start = false;
++bool g_movie_start_prev = false;
++bool g_movie_start_pending = false;
++bool g_movie_osd_prev = false;
++SDL_Gamepad* g_movie_gp = nullptr;
++
+ constexpr Sint32 kTestShot = 1;
+ struct TestEvent {
+   double t;
+@@ -1285,6 +1305,15 @@ void InjectTestInput() {
+       next++;
+       continue;
+     }
++    if (g_movie_active) {
++      if (e.type == SDL_EVENT_KEY_DOWN &&
++          (e.key.scancode == SDL_SCANCODE_ESCAPE || e.key.scancode == SDL_SCANCODE_RETURN ||
++           e.key.scancode == SDL_SCANCODE_SPACE)) {
++        g_movie_test_skip = true;
++      }
++      next++;
++      continue;
++    }
+     if (e.type == SDL_EVENT_MOUSE_MOTION) {
+       if (moved) break;
+       moved = true;
+@@ -1329,7 +1358,7 @@ void InjectTestStall() {
+ 
+ namespace {
+ 
+-enum class ActKind : uint8_t { None = 0, LClick, RClick, Key, BoxSelectAll };
++enum class ActKind : uint8_t { None = 0, LClick, RClick, Key, BoxSelectAll, Auto };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+   SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+@@ -1356,6 +1385,11 @@ struct CtrlProfile {
+   float move_world_dist = 250.0f;
+ 
+   // Base actions
++  // act_b / act_a map directly to physical B (SOUTH/b0) and A (EAST/b1).
++  // ActKind::Auto keeps default Left/Right click following OS swap_ab.
++  // Explicit bindings ignore swap_ab in gameplay (menus always follow swap_ab).
++  CtrlAction act_b{ActKind::Auto, SDL_SCANCODE_UNKNOWN};
++  CtrlAction act_a{ActKind::Auto, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_x{ActKind::Key, SDL_SCANCODE_RETURN};
+   CtrlAction act_y{ActKind::Key, SDL_SCANCODE_H};
+   CtrlAction act_l1{ActKind::Key, SDL_SCANCODE_LSHIFT};
+@@ -1415,6 +1449,7 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   std::string v = TrimAscii(raw);
+   std::string lv = LowerAscii(v);
+   if (lv.empty() || lv == "none" || lv == "unbound" || lv == "off") return {};
++  if (lv == "auto" || lv == "default") return {ActKind::Auto, SDL_SCANCODE_UNKNOWN};
+   if (lv == "lclick" || lv == "leftclick" || lv == "mouse_left") return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "rclick" || lv == "rightclick" || lv == "mouse_right") return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
+   if (lv == "box_select_all" || lv == "select_all") return {ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
+@@ -1446,7 +1481,9 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+   p.filename = path.filename().string();
+   p.name = p.filename;
+   // Reset default bindings so unspecified keys in a custom file cleanly default to none
+-  // except Start=F10 if omitted.
++  // except A/B=auto (default click following swap_ab) and Start=F10 if omitted.
++  p.act_b = {ActKind::Auto, SDL_SCANCODE_UNKNOWN};
++  p.act_a = {ActKind::Auto, SDL_SCANCODE_UNKNOWN};
+   p.act_x = {};
+   p.act_y = {};
+   p.act_l1 = {};
+@@ -1502,7 +1539,9 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+       char* end = nullptr;
+       float f = std::strtof(val.c_str(), &end);
+       if (end != val.c_str() && std::isfinite(f)) p.move_world_dist = std::clamp(f, 100.0f, 600.0f);
+-    } else if (k == "bind_x") p.act_x = ParseCtrlAction(val);
++    } else if (k == "bind_b") p.act_b = ParseCtrlAction(val);
++    else if (k == "bind_a") p.act_a = ParseCtrlAction(val);
++    else if (k == "bind_x") p.act_x = ParseCtrlAction(val);
+     else if (k == "bind_y") p.act_y = ParseCtrlAction(val);
+     else if (k == "bind_l1") p.act_l1 = ParseCtrlAction(val);
+     else if (k == "bind_r1") p.act_r1 = ParseCtrlAction(val);
+@@ -1514,16 +1553,16 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+     else if (k == "bind_start") p.act_start = ParseCtrlAction(val);
+     else if (k == "bind_l1_x") p.l1_x = ParseCtrlAction(val);
+     else if (k == "bind_l1_y") p.l1_y = ParseCtrlAction(val);
+-    else if (k == "bind_l1_confirm") p.l1_confirm = ParseCtrlAction(val);
+-    else if (k == "bind_l1_back") p.l1_back = ParseCtrlAction(val);
++    else if (k == "bind_l1_confirm" || k == "bind_l1_b") p.l1_confirm = ParseCtrlAction(val);
++    else if (k == "bind_l1_back" || k == "bind_l1_a") p.l1_back = ParseCtrlAction(val);
+     else if (k == "bind_r1_x") p.r1_x = ParseCtrlAction(val);
+     else if (k == "bind_r1_y") p.r1_y = ParseCtrlAction(val);
+-    else if (k == "bind_r1_confirm") p.r1_confirm = ParseCtrlAction(val);
+-    else if (k == "bind_r1_back") p.r1_back = ParseCtrlAction(val);
++    else if (k == "bind_r1_confirm" || k == "bind_r1_b") p.r1_confirm = ParseCtrlAction(val);
++    else if (k == "bind_r1_back" || k == "bind_r1_a") p.r1_back = ParseCtrlAction(val);
+     else if (k == "bind_sel_x") p.sel_x = ParseCtrlAction(val);
+     else if (k == "bind_sel_y") p.sel_y = ParseCtrlAction(val);
+-    else if (k == "bind_sel_confirm") p.sel_confirm = ParseCtrlAction(val);
+-    else if (k == "bind_sel_back") p.sel_back = ParseCtrlAction(val);
++    else if (k == "bind_sel_confirm" || k == "bind_sel_b") p.sel_confirm = ParseCtrlAction(val);
++    else if (k == "bind_sel_back" || k == "bind_sel_a") p.sel_back = ParseCtrlAction(val);
+     else if (k == "bind_sel_l2") p.sel_l2 = ParseCtrlAction(val);
+     else if (k == "bind_sel_r2") p.sel_r2 = ParseCtrlAction(val);
+     else if (k == "bind_dpad_up") p.dpad_up = ParseCtrlAction(val);
+@@ -1682,7 +1721,9 @@ void PumpGamepadBridge() {
+   static bool prev_pan[4] = {};  // left, right, up, down
+   static bool prev_osd_combo = false;
+   static bool prev_toggle_combo = false;
++  static bool prev_fps_cap_combo = false;
+   static bool l3_combo_used = false;
++  static bool r1_combo_used = false;
+   static bool start_prev = false;
+   static bool start_pending = false;
+   static bool select_prev = false;
+@@ -1995,11 +2036,12 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
+-  // System chords: Select+Start (clean exit), Select+R3 (FPS OSD), Select+L3 (profile toggle).
++  // System chords: Select+Start (clean exit), Select+R3 (FPS OSD), Select+L3 (profile toggle), Select+R1 (FPS cap).
+   bool back_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_BACK);
+   bool start_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_START);
+   bool l3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+   bool r3_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++  bool r1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+ 
+   if (back_down && start_down) {
+     start_pending = false;
+@@ -2044,10 +2086,24 @@ void PumpGamepadBridge() {
+   prev_toggle_combo = toggle_combo;
+   if (!l3_down) l3_combo_used = false;
+ 
+-  // Standalone Select (release-triggered tap so Select+Start/L3/R3/chords never fire F1).
++  bool fps_cap_combo = back_down && r1_down;
++  if (fps_cap_combo && !prev_fps_cap_combo) {
++    r1_combo_used = true;
++    int cap = gfx::CycleFpsCap();
++    if (cap > 0) {
++      std::fprintf(stderr, "fps-cap: %d (Select+R1)\n", cap);
++    } else {
++      std::fprintf(stderr, "fps-cap: unlimited (Select+R1)\n");
++    }
++    std::fflush(stderr);
++  }
++  prev_fps_cap_combo = fps_cap_combo;
++  if (!r1_down) r1_combo_used = false;
++
++  // Standalone Select (release-triggered tap so Select+Start/L3/R3/R1/chords never fire F1).
+   if (back_down && !select_prev) {
+-    select_pending = !(start_down || l3_down || r3_down);
+-  } else if (back_down && (start_down || l3_down || r3_down ||
++    select_pending = !(start_down || l3_down || r3_down || r1_down);
++  } else if (back_down && (start_down || l3_down || r3_down || r1_down ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH) ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST) ||
+                            SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH) ||
+@@ -2065,7 +2121,11 @@ void PumpGamepadBridge() {
+   select_prev = back_down;
+ 
+   // Standalone Start (release-triggered tap so Select+Start never fires F10).
+-  if (start_down && !start_prev) {
++  if (g_movie_suppress_start) {
++    start_pending = false;
++    start_prev = start_down;
++    if (!start_down) g_movie_suppress_start = false;
++  } else if (start_down && !start_prev) {
+     start_pending = !back_down;
+   } else if (start_down && back_down) {
+     start_pending = false;
+@@ -2223,26 +2283,49 @@ void PumpGamepadBridge() {
+   }
+ 
+   // Face buttons, shoulders, triggers, L3, R3 with modifier layers (Select > L1 > R1 > Base).
+-  const SDL_GamepadButton confirm_gb = swap_ab ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH;
+-  const SDL_GamepadButton back_gb = swap_ab ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
++  // Menus always respect OS swap_ab (confirm=LClick, back=Escape).
++  // In gameplay, kSlotConfirm = physical B (SOUTH/b0), kSlotBack = physical A (EAST/b1);
++  // bind_b / bind_a override directly ignoring swap_ab, while ActKind::Auto follows swap_ab.
+   bool l1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+-  bool r1_down = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+   bool lt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+   bool rt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
+ 
+   auto pick_action = [&](Slot slot) -> CtrlAction {
+     switch (slot) {
+-      case kSlotConfirm:
+-        if (!in_menu && back_down && profile.sel_confirm.kind != ActKind::None) return profile.sel_confirm;
+-        if (!in_menu && l1_down && profile.l1_confirm.kind != ActKind::None) return profile.l1_confirm;
+-        if (!in_menu && r1_down && profile.r1_confirm.kind != ActKind::None) return profile.r1_confirm;
+-        return {ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+-      case kSlotBack:
+-        if (in_menu) return {ActKind::Key, SDL_SCANCODE_ESCAPE};
+-        if (back_down && profile.sel_back.kind != ActKind::None) return profile.sel_back;
+-        if (l1_down && profile.l1_back.kind != ActKind::None) return profile.l1_back;
+-        if (r1_down && profile.r1_back.kind != ActKind::None) return profile.r1_back;
+-        return {ActKind::RClick, SDL_SCANCODE_UNKNOWN};
++      case kSlotConfirm:  // physical B (SOUTH / b0)
++        if (in_menu) {
++          return swap_ab ? CtrlAction{ActKind::Key, SDL_SCANCODE_ESCAPE}
++                         : CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++        }
++        if (back_down && profile.sel_confirm.kind != ActKind::None && profile.sel_confirm.kind != ActKind::Auto) {
++          return profile.sel_confirm;
++        }
++        if (l1_down && profile.l1_confirm.kind != ActKind::None && profile.l1_confirm.kind != ActKind::Auto) {
++          return profile.l1_confirm;
++        }
++        if (r1_down && profile.r1_confirm.kind != ActKind::None && profile.r1_confirm.kind != ActKind::Auto) {
++          return profile.r1_confirm;
++        }
++        if (profile.act_b.kind != ActKind::Auto) return profile.act_b;
++        return swap_ab ? CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN}
++                       : CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++      case kSlotBack:  // physical A (EAST / b1)
++        if (in_menu) {
++          return swap_ab ? CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN}
++                         : CtrlAction{ActKind::Key, SDL_SCANCODE_ESCAPE};
++        }
++        if (back_down && profile.sel_back.kind != ActKind::None && profile.sel_back.kind != ActKind::Auto) {
++          return profile.sel_back;
++        }
++        if (l1_down && profile.l1_back.kind != ActKind::None && profile.l1_back.kind != ActKind::Auto) {
++          return profile.l1_back;
++        }
++        if (r1_down && profile.r1_back.kind != ActKind::None && profile.r1_back.kind != ActKind::Auto) {
++          return profile.r1_back;
++        }
++        if (profile.act_a.kind != ActKind::Auto) return profile.act_a;
++        return swap_ab ? CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN}
++                       : CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN};
+       case kSlotX:
+         if (back_down && profile.sel_x.kind != ActKind::None) return profile.sel_x;
+         if (l1_down && profile.l1_x.kind != ActKind::None) return profile.l1_x;
+@@ -2272,12 +2355,12 @@ void PumpGamepadBridge() {
+   };
+ 
+   bool slot_down[kSlotCount] = {};
+-  slot_down[kSlotConfirm] = SDL_GetGamepadButton(gp, confirm_gb);
+-  slot_down[kSlotBack] = SDL_GetGamepadButton(gp, back_gb);
++  slot_down[kSlotConfirm] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);  // physical B (b0)
++  slot_down[kSlotBack] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);      // physical A (b1)
+   slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
+   slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
+   slot_down[kSlotL1] = l1_down;
+-  slot_down[kSlotR1] = r1_down;
++  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
+   slot_down[kSlotL3] = l3_down && !back_down && !l3_combo_used;
+@@ -2673,6 +2756,119 @@ void PumpHostEvents() {
+   WatchdogHeartbeat();
+ }
+ 
++void BeginMovieInput() {
++  g_movie_active = true;
++  g_movie_test_skip = false;
++  g_movie_start_prev = false;
++  g_movie_start_pending = false;
++  g_movie_osd_prev = false;
++  if (g_sdl_up && OnMainThread()) {
++    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
++    if (!g_movie_gp) {
++      int count = 0;
++      SDL_JoystickID* ids = SDL_GetGamepads(&count);
++      if (ids && count > 0) g_movie_gp = SDL_OpenGamepad(ids[0]);
++      SDL_free(ids);
++    }
++    if (g_movie_gp) {
++      g_movie_start_prev = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_START);
++      g_movie_osd_prev = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_BACK) &&
++                         SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++    }
++  }
++}
++
++MovieInputAction PollMovieInput() {
++  if (!g_sdl_up || !OnMainThread()) return MovieInputAction::None;
++  MovieInputAction action = MovieInputAction::None;
++  SDL_Event e;
++  while (SDL_PollEvent(&e)) {
++    if (e.type == SDL_EVENT_QUIT) {
++      HandleSdlEvent(e);
++      return MovieInputAction::Quit;
++    }
++    if (e.type == SDL_EVENT_GAMEPAD_ADDED && !g_movie_gp) {
++      g_movie_gp = SDL_OpenGamepad(e.gdevice.which);
++    } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED && g_movie_gp &&
++               SDL_GetGamepadID(g_movie_gp) == e.gdevice.which) {
++      SDL_CloseGamepad(g_movie_gp);
++      g_movie_gp = nullptr;
++    } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++      if (e.key.scancode == SDL_SCANCODE_F11) {
++        int cap = gfx::CycleFpsCap();
++        if (cap > 0) {
++          std::fprintf(stderr, "fps-cap: %d (F11)\n", cap);
++        } else {
++          std::fprintf(stderr, "fps-cap: unlimited (F11)\n");
++        }
++        std::fflush(stderr);
++      } else if (e.key.scancode == SDL_SCANCODE_F12) {
++        bool on = gfx::ToggleFpsOsd();
++        std::fprintf(stderr, "fps-osd: %s (F12)\n", on ? "on" : "off");
++        std::fflush(stderr);
++      } else if (!Background() &&
++                 (e.key.scancode == SDL_SCANCODE_ESCAPE ||
++                  e.key.scancode == SDL_SCANCODE_RETURN ||
++                  e.key.scancode == SDL_SCANCODE_SPACE)) {
++        action = MovieInputAction::Skip;
++      }
++    }
++  }
++
++  if (g_movie_gp) {
++    bool back_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_BACK);
++    bool start_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_START);
++    bool r3_down = SDL_GetGamepadButton(g_movie_gp, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
++
++    if (back_down && start_down) {
++      g_movie_start_pending = false;
++      g_movie_start_prev = start_down;
++      std::fprintf(stderr, "gamepad: Select+Start pressed during cinematic, exiting cleanly\n");
++      std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++      recomp_flush_pgo_profiles();
++#endif
++      SDL_Event q{};
++      q.type = SDL_EVENT_QUIT;
++      HandleSdlEvent(q);
++      return MovieInputAction::Quit;
++    }
++
++    bool osd_combo = back_down && r3_down;
++    if (osd_combo && !g_movie_osd_prev) {
++      bool on = gfx::ToggleFpsOsd();
++      std::fprintf(stderr, "fps-osd: %s (Select+R3)\n", on ? "on" : "off");
++      std::fflush(stderr);
++    }
++    g_movie_osd_prev = osd_combo;
++
++    // Standalone Start ONLY (release-triggered so Select+Start never skips and A/B/Vol+ never skip).
++    if (start_down && !g_movie_start_prev) {
++      g_movie_start_pending = !back_down;
++    } else if (start_down && back_down) {
++      g_movie_start_pending = false;
++    } else if (!start_down && g_movie_start_prev && g_movie_start_pending) {
++      g_movie_start_pending = false;
++      action = MovieInputAction::Skip;
++    }
++    g_movie_start_prev = start_down;
++  }
++
++  InjectTestInput();
++  if (g_movie_test_skip) {
++    g_movie_test_skip = false;
++    action = MovieInputAction::Skip;
++  }
++  WatchdogHeartbeat();
++  return action;
++}
++
++void EndMovieInput() {
++  g_movie_active = false;
++  g_movie_test_skip = false;
++  g_movie_suppress_start = true;
++}
++
+ uint32_t DcForWindow(uint32_t hwnd) { return hwnd ? 0x40000000u | hwnd : 0x00D00001u; }
+ 
+ uint32_t WindowForDc(uint32_t hdc) { return hdc & 0x40000000u ? hdc & ~0x40000000u : 0; }
+@@ -2874,7 +3070,10 @@ HLE("user32.dll", CreateWindowExA, 12) {
+   win.h = h;
+   win.title = title_va ? GStr(title_va) : "";
+   win.tid = CurrentThread()->tid;
+-  if (!(style & WS_CHILD)) {
++  // Skip creating a second SDL KMSDRM window for WC3's DirectShow movie backdrop
++  // ("BlockingWindow"); our native GLES cinematic player renders directly on the
++  // main window, and a second KMSDRM window steals the DRM CRTC (pageflip: -22).
++  if (!(style & WS_CHILD) && cls != "blockingwindow") {
+     EnsureSdlVideo();
+     int cw, ch;
+     ClientSize(win, &cw, &ch);
+@@ -4238,7 +4437,10 @@ bool GdiFillWindow(uint32_t hwnd, int32_t l, int32_t t, int32_t r, int32_t b, ui
+   Window* w = Win(hwnd);
+   if (!w || w->destroyed) return false;
+   if (w->gfx) FatalF("%s: GDI drawing on window %08X, which a graphics device presents on: not implemented", who, hwnd);
+-  if (!w->sdl) FatalF("%s: GDI drawing on child window %08X is not implemented", who, hwnd);
++  if (!w->sdl) {
++    if (w->cls == "blockingwindow") return true;
++    FatalF("%s: GDI drawing on child window %08X is not implemented", who, hwnd);
++  }
+   std::vector<uint32_t>& px = GdiSurface(*w);
+   l = std::max(l, 0);
+   t = std::max(t, 0);
