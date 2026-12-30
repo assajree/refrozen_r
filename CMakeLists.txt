@@ -77,7 +77,7 @@ else()
       target_compile_options(war3_lifted PRIVATE
         "-fprofile-use=${REFROZEN_PGO_PROFILE}"
         -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
-        -fsplit-machine-functions -mllvm -enable-ext-tsp-block-placement)
+        -mllvm -enable-ext-tsp-block-placement)
       set(_r36h_hot_extra ";-flto=thin")
     endif()
     set_source_files_properties(src/replaced.cpp TARGET_DIRECTORY war3_lifted
