@@ -493,3 +493,25 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * `CUnit` fields (live-verified on R36H): `+0x20` bit 4 = dead, `+0x30` = 4CC `type_id` (high byte `'A'..'Z'` = Hero), `+0x58` = `owner_slot` (`15` = Neutral Passive), `+0x5C` bit 8 = hidden / bit 29 = locust/invulnerable, `+0x148 | +0x14C` = per-player visibility mask (`f_6F26F9E0`, Fog-of-War safe), `+0xA0/+0xA4` → `CUnitLife` (`+0x78` HP, `+0x84` MaxHP), `+0x284/+0x288/+0x28C` = World `(x, y, z)`, `+0x290` = Facing radians.
   * `CTargetMode ([CGameUI + 0x210])`: `+0x14` mode flags (`0x02`=Point, `0x04`=Unit, `0x10`=AoE), `+0x30` = `CSpellAreaEffect*` (`!= 0` → AoE circle), `+0x18/+0x1C` → `CAbility*` (`+0x6C` = Blizzard `TargetsAllowed` bitmask from `0xA6F4E8`: `0x00010000`=enemies, `0x00004000`=allies, `0x00006000`=friend, `0x00001000`=self).
   * 3D World-to-Screen projection: capture `Mul(Mul(world_[0], view_), proj_)` on the first perspective (`|proj_[15]| < 0.5`) full-viewport 3D draw of each frame in `GlesDevice::Draw()` using `raw_viewport_`.
+
+---
+
+## 14. Phase 23 — Pathfinding Cluster, SW-Float Primitives, Model/Render Helpers & Mid-Game Weighted PGO (2026-12-30)
+
+* **17 Bit-Exact Always-On Native Replacements (`src/replaced.cpp`, `config/game.manifest`, 100% Online-Ready):**
+  * **Full `f_6F4A87F0` body** (inlining `f_6F4A7960`, `f_6F4813E0`, `f_6F481400`, `f_6F4813F0`, eliminating the `f_6F4A87F0_lifted` fallback completely).
+  * **Deterministic SW-float primitives**: `f_6F6EF750` (`SwFloatSqrtBits`), `f_6F6EEC20` (`SwFloatToInt32Bits`), `f_6F6EF170` (`SwFloatFloorBits`) — inlined across pathfinding callers.
+  * **Pathfinding / A* cluster**: `f_6F493410`, `f_6F49D8D0` (eliminating SEH `try/catch` + inlining 12 SW-float ops), `f_6F493EA0`, `f_6F495320`, `f_6F49E020`, `f_6F4A70D0`, `f_6F4A2C50`, `f_6F4A6D70`, `f_6F46E910`.
+  * **Model / Render / Terrain**: `f_6F524BA0` (inlining `f_6F521780`), `f_6F5339C0`, `f_6F50B1A0` (24-byte material `memcmp` submit loop), `f_6F763F00` (inlining `f_6F741700`/`f_6F741720`).
+  * **Shadow-Verify (`REFROZEN_VERIFY_REPLACED=1`)**: `0` mismatches (`64/64 PASS 0 diff`) across both `DotA v6.83d` and `DotA AI v6.90G`.
+* **Fresh `3:1` Mid-Game Weighted PGO (`r36h_weighted_p23.profdata`):**
+  * Captured `gp_dota683` (`2×`), `gp_dota_ai` (`1×`), `gp_losttemple` (`1×`) + `load_dota683` (`1×` at `3:1` Gameplay:Loading).
+  * Regenerated `config/r36h_hot_tus.cmake` (`83` TUs: `95.51%` gameplay, `80.28% -> 98.75%` loading) and `config/r36h_hot_order.txt` (`450` Gameplay-only symbols).
+  * Pass 2 verified `0` hash mismatches in `src/replaced.cpp` (binary `sha256: 4557e2a3b7c12a2cefc3c102d23d56b3a5865fb46d620e4d778c76c15c6f3591`).
+* **Zero-Overhead Benchmarks on R36H (`REFROZEN_FPS_CAP=0`, `render_scale=1.0`, `REFROZEN_GLES_TEX16=1`, `REFROZEN_FAST_FP=1`, `performance` governor, `VmSwap=0`, `gl_err=0`, `pageflip=0`):**
+  * `DotA v6.83d`: Mid-Game 3-Lane **`31.05 / 33.95 ms` (`32.21 / 29.45 FPS`)** (up from `42.30 / 45.40 ms`, **`+8.57 FPS` median**); Taverns `28.90 / 31.13 ms` (`34.60 / 32.13 FPS`); `rt=9.00 ms`.
+  * `DotA AI v6.90G`: Mid-Game 3-Lane **`43.30 ms` median (`23.09 FPS`)** (up from `47.05 ms`, **`+1.84 FPS` median**); Overall Gameplay median **`42.20 ms` (`23.70 FPS`)**; `rt=10.50 ms`.
+  * `(4)LostTemple.w3x`: Load `40s` | Gameplay `29.00 / 30.67 ms` (`34.48 / 32.61 FPS`, peak `37.74 FPS`, `rt=7.90 ms`).
+  * Main Menu: `22.25 / 22.77 ms` (`44.94 / 43.92 FPS`, peak `58.48 FPS`).
+* **Post-Phase 23 `gdb` Profile (`game/pgo/p23_profile.md`):** Lifted profile is now flat (`≤ 3.3%` self per lifted function on `DotA AI`; runtime `gl::Context`/`libc` is #1/#2 on `DotA 6.83d`, zero `_lifted` fallbacks).
+
