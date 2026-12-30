@@ -1,0 +1,212 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 19b6437..e2d53ac 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1370,7 +1370,8 @@ enum class ActKind : uint8_t {
+   ItemSlot,
+   QuickItemSlot,
+   CenterCursor,
+-  BaseOverlay
++  BaseOverlay,
++  HeroPortrait
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+@@ -1413,7 +1414,7 @@ struct CtrlProfile {
+   CtrlAction act_y{ActKind::Key, SDL_SCANCODE_S};
+   CtrlAction act_l1{};
+   CtrlAction act_r1{};
+-  CtrlAction act_l2{ActKind::Key, SDL_SCANCODE_F1};
++  CtrlAction act_l2{ActKind::HeroPortrait, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_r2{ActKind::BoxSelectAll, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_l3{ActKind::CenterCursor, SDL_SCANCODE_UNKNOWN};
+   CtrlAction act_r3{ActKind::BaseOverlay, SDL_SCANCODE_UNKNOWN};
+@@ -1542,6 +1543,9 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "base_overlay" || lv == "show_base_overlay" || lv == "keymap_overlay") {
+     return {ActKind::BaseOverlay, SDL_SCANCODE_UNKNOWN};
+   }
++  if (lv == "hero_portrait" || lv == "select_hero" || lv == "hero_self") {
++    return {ActKind::HeroPortrait, SDL_SCANCODE_UNKNOWN};
++  }
+   auto parse_skill_alias = [](const std::string& arg, bool quick) -> CtrlAction {
+     if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
+     uint8_t n = static_cast<uint8_t>(arg[0] - '0');
+@@ -1632,6 +1636,7 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::BoxSelectAll: return "SelAll";
+     case ActKind::CenterCursor: return "CtrCur";
+     case ActKind::BaseOverlay: return "KeyMap";
++    case ActKind::HeroPortrait: return "Hero";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+       return std::string("C") + char('0' + act.param0) + char('0' + act.param1);
+@@ -2043,7 +2048,7 @@ void PumpGamepadBridge() {
+   static Uint64 last_cast_ns = 0;
+ 
+   // Smart Auto-Aim, D-Pad Left/Right Target Cycling & Real-time Reticle/Raycast state.
+-  enum class TargetClass : uint8_t { EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointOnly };
++  enum class TargetClass : uint8_t { EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointSkillshot, PointUtility };
+   struct AimCandidate {
+     uint32_t unit_va = 0;     // CUnit* for live tracking (0 = static point / portrait)
+     float sx = 0.0f, sy = 0.0f;
+@@ -2327,16 +2332,48 @@ void PumpGamepadBridge() {
+     if (is_aoe) return TargetClass::AoE;
+     const bool allow_point = (mode_flags & 0x02u) != 0;
+     const bool allow_unit = (mode_flags & 0x04u) != 0;
+-    if (allow_point && !allow_unit) return TargetClass::PointOnly;
+-    uint32_t h0 = 0, h1 = 0, ab_targs = 0;
++    uint32_t h0 = 0, h1 = 0, ab = 0, ab_targs = 0;
+     if (safe_rd32(tgt + 0x18u, h0) && safe_rd32(tgt + 0x1Cu, h1)) {
+       uint32_t ag = resolve_wc3_handle(h0, h1);
+-      uint32_t sig = 0, ab = 0;
++      uint32_t sig = 0;
+       if (ag && safe_rd32(ag + 0x0Cu, sig) && sig == 0x2B61676Cu &&
+           safe_rd32(ag + 0x54u, ab) && ab != 0) {
+         safe_rd32(ab + 0x6Cu, ab_targs);
+       }
+     }
++    if (allow_point && !allow_unit) {
++      // Distinguish Blink / Utility point spells (no enemy auto-aim) from offensive skillshots
++      // (Fissure, Meat Hook, Sacred Arrow, Shockwave, Impale) via CAbility::GetBaseOrderId()
++      // at vtable+0x308 (verified in WC3 1.26a game.dll: CAbilityBlink vt=0x6F8F0A44 -> 0xD0212).
++      uint32_t ab_vt = 0, fn_va = 0, w0 = 0, w1 = 0;
++      if (ab != 0 && safe_rd32(ab, ab_vt)) {
++        if (ab_vt == 0x6F8F0A44u) return TargetClass::PointUtility;
++        if (ab_vt >= 0x6F800000u && ab_vt < 0x6FA00000u &&
++            safe_rd32(ab_vt + 0x308u, fn_va) &&
++            fn_va >= 0x6F001000u && fn_va < 0x6F880000u &&
++            safe_rd32(fn_va, w0) && safe_rd32(fn_va + 4u, w1) &&
++            (w0 & 0xFFu) == 0xB8u && ((w1 >> 8) & 0xFFu) == 0xC3u) {
++          const uint32_t order_id = (w0 >> 8) | ((w1 & 0xFFu) << 24);
++          switch (order_id) {
++            case 0xD0212u:  // blink (Warden / Anti-Mage / QoP / Blink Dagger)
++            case 0xD00B0u:  // ward / evileye (Observer / Sentry Ward)
++            case 0xD0132u:  // stasistrap
++            case 0xD0154u:  // evileye
++            case 0xD0156u:  // healingward
++            case 0xD0209u:  // massteleport
++            case 0xD00F6u:  // townportal
++            case 0xD000Cu:  // setrally
++            case 0xD000Fu:  // move
++            case 0xD0016u:  // patrol
++            case 0xD0227u:  // build
++              return TargetClass::PointUtility;
++            default:
++              break;
++          }
++        }
++      }
++      return TargetClass::PointSkillshot;
++    }
+     const bool en = (ab_targs & 0x00010000u) != 0;   // enemies
+     const bool al = (ab_targs & 0x00006000u) != 0;   // allies | player (friend)
+     const bool sf = (ab_targs & 0x00001000u) != 0;   // self
+@@ -2434,16 +2471,17 @@ void PumpGamepadBridge() {
+     const float port_y = std::round(0.89167f * float(guest_h));
+ 
+     if (tcls == TargetClass::BothUnit) {
+-      // Force Staff / Eul's: Default index 0 = Self (Portrait), D-Pad L/R cycles nearest Heroes then units.
+-      out.push_back({0, port_x, port_y, -1000.0f, 2, true, true});
++      // Force Staff / Eul's / Purges: Default to nearest Hero first (then nearest units);
++      // Self (Portrait) is appended at the end since player has dedicated hero_portrait Self-Cast.
+       for (const auto& ru : vis_units) {
+         if (ru.is_self) continue;
+         float sc = (ru.is_hero ? 0.0f : 10000.0f) + dist_hero(ru);
+         out.push_back({ru.va, ru.sx, ru.sy, sc, uint8_t(ru.is_ally ? 1 : 0), false, ru.is_hero});
+       }
+-      std::sort(out.begin() + 1, out.end(), [](const AimCandidate& a, const AimCandidate& b) {
++      std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
+         return a.score < b.score;
+       });
++      out.push_back({0, port_x, port_y, 99999.0f, 2, true, true});
+     } else if (tcls == TargetClass::AllyUnit) {
+       for (const auto& ru : vis_units) {
+         if (!ru.is_ally || ru.is_self) continue;
+@@ -2491,11 +2529,12 @@ void PumpGamepadBridge() {
+                   [](const AimCandidate& a, const AimCandidate& b) { return a.score < b.score; });
+       }
+     } else {
+-      // EnemyUnit or PointOnly (for D-Pad cycling on Hook/Arrow/Shockwave): Hero first, then nearest/lowest HP
++      // EnemyUnit or PointSkillshot / PointUtility: Hero first, then nearest/lowest HP
++      const bool is_pt = (tcls == TargetClass::PointSkillshot || tcls == TargetClass::PointUtility);
+       for (const auto& ru : vis_units) {
+         if (ru.is_ally) continue;
+         float sc = (ru.is_hero ? 0.0f : 10000.0f) + dist_hero(ru) * 0.5f + ru.hp_ratio * 250.0f;
+-        out.push_back({ru.va, ru.sx, ru.sy, sc, uint8_t(tcls == TargetClass::PointOnly ? 3 : 0), false, ru.is_hero});
++        out.push_back({ru.va, ru.sx, ru.sy, sc, uint8_t(is_pt ? 3 : 0), false, ru.is_hero});
+       }
+       std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
+         return a.score < b.score;
+@@ -2564,6 +2603,17 @@ void PumpGamepadBridge() {
+       cur_y = float(cy);
+       g_pointer_inside = true;
+       Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(cx, cy));
++    } else if (a.kind == ActKind::HeroPortrait && down) {
++      // Click Top-Left Hero Portrait Slot 1 (4:3 HUD: u=0.03078, v=0.10500) and restore cursor.
++      // Outside Target Mode: selects Hero (double-tap centers camera). In Target Mode: Self-Cast!
++      uint32_t game_ui = 0;
++      if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return;
++      static constexpr float kHeroIconU = 0.03078f;
++      static constexpr float kHeroIconV = 0.10500f;
++      const int hx = int(std::lround(kHeroIconU * float(guest_w)));
++      const int hy = int(std::lround(kHeroIconV * float(guest_h)));
++      pending_aim_active = false;
++      click_hud_and_restore(hx, hy, false);
+     } else if (a.kind == ActKind::BoxSelectAll && down) {
+       // Multi-frame left-drag box select across the playable viewport (avoiding top bar & bottom HUD)
+       // so WC3 builds a real marquee selection even at 20 FPS.
+@@ -2617,7 +2667,7 @@ void PumpGamepadBridge() {
+                              ((now - last_cast_ns) <= uint64_t(self_cast_window_ms) * 1000000ULL);
+       if (same_act && in_window && is_target_cursor_mode()) {
+         const TargetClass tc = read_target_class();
+-        if (tc == TargetClass::PointOnly) {
++        if (tc == TargetClass::PointUtility || tc == TargetClass::PointSkillshot) {
+           // Smart Forward Blink / Point-Only Double-Tap: click ahead along Left Stick or Hero facing.
+           int fx = int(std::lround(float(guest_w) * 0.5f));
+           int fy = int(std::lround(float(guest_h) * 0.35f));
+@@ -3365,7 +3415,7 @@ void PumpGamepadBridge() {
+       pending_aim_active = false;
+       aim_class = read_target_class();
+       build_aim_candidates(aim_class, aim_candidates);
+-      if (aim_class != TargetClass::PointOnly && !aim_candidates.empty()) {
++      if (aim_class != TargetClass::PointUtility && !aim_candidates.empty()) {
+         aim_idx = 0;
+         const auto& c0 = aim_candidates[0];
+         locked_unit_va = c0.unit_va;
+@@ -3386,6 +3436,10 @@ void PumpGamepadBridge() {
+           warp_cursor_to(float(pending_aim_saved_x), float(pending_aim_saved_y));
+           post_btn(SDL_BUTTON_LEFT, true);
+           post_btn(SDL_BUTTON_LEFT, false);
++        } else {
++          // No enemy target visible (or Blink/Utility point spell): warp cursor to playfield center
++          // (50% X, 40% Y) instead of leaving it stuck on the bottom-right HUD button.
++          warp_cursor_to(float(guest_w) * 0.50f, float(guest_h) * 0.40f);
+         }
+       }
+     } else if (hud_click.phase == HudClickState::Idle && ++pending_aim_ticks >= 8) {
+@@ -3419,25 +3473,12 @@ void PumpGamepadBridge() {
+       }
+     }
+ 
+-    // Publish real-time 2D Aim Overlay (Reticle tracking moving target + Hero->Cursor Raycast).
++    // Publish real-time 2D Aim Overlay (Reticle tracking moving target; raycast line disabled).
+     gfx::AimOverlayState aov{};
+     aov.active = true;
+     aov.guest_w = guest_w;
+     aov.guest_h = guest_h;
+     const TargetClass cur_tc = read_target_class();
+-    if (cur_tc == TargetClass::PointOnly) {
+-      uint32_t lslot = 0, amask = 1u, su = 0;
+-      float hsx = float(guest_w) * 0.5f, hsy = float(guest_h) * 0.45f;
+-      if (get_local_game_info(lslot, amask, su) && su != 0) {
+-        get_unit_screen_pos(su, hsx, hsy);
+-      }
+-      aov.show_ray = true;
+-      aov.ray_x0 = hsx;
+-      aov.ray_y0 = hsy;
+-      aov.ray_x1 = float(g_mouse_x - win_ox);
+-      aov.ray_y1 = float(g_mouse_y - win_oy);
+-      aov.reticle_color = 3;  // Yellow
+-    }
+     if (locked_unit_va != 0) {
+       float ux = 0.0f, uy = 0.0f;
+       if (get_unit_screen_pos(locked_unit_va, ux, uy)) {

@@ -1,0 +1,82 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index e2d53ac..5d47078 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2356,10 +2356,6 @@ void PumpGamepadBridge() {
+           const uint32_t order_id = (w0 >> 8) | ((w1 & 0xFFu) << 24);
+           switch (order_id) {
+             case 0xD0212u:  // blink (Warden / Anti-Mage / QoP / Blink Dagger)
+-            case 0xD00B0u:  // ward / evileye (Observer / Sentry Ward)
+-            case 0xD0132u:  // stasistrap
+-            case 0xD0154u:  // evileye
+-            case 0xD0156u:  // healingward
+             case 0xD0209u:  // massteleport
+             case 0xD00F6u:  // townportal
+             case 0xD000Cu:  // setrally
+@@ -2877,20 +2873,49 @@ void PumpGamepadBridge() {
+   bool lt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 12000;
+   bool rt_down = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 12000;
+ 
+-  if (back_down && start_down) {
++  static bool prev_exit_combo = false;
++  static uint64_t exit_first_ns = 0;
++  static uint64_t exit_hold_start_ns = 0;
++  const bool exit_combo = (back_down && start_down);
++  if (exit_combo) {
+     start_pending = false;
+     select_pending = false;
+     start_prev = start_down;
+-    std::fprintf(stderr, "gamepad: Select+Start pressed, exiting cleanly\n");
+-    std::fflush(stderr);
++    if (!prev_exit_combo) {
++      exit_hold_start_ns = now;
++      // Second press within 5s of first Select+Start forces immediate exit (unblocks hung DotA teardown).
++      if (exit_first_ns != 0 && now >= exit_first_ns &&
++          (now - exit_first_ns) <= 5000000000ULL) {
++        std::fprintf(stderr, "gamepad: Select+Start pressed twice, force exiting\n");
++        std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++        recomp_flush_pgo_profiles();
++#endif
++        std::_Exit(0);
++      }
++      exit_first_ns = now;
++      std::fprintf(stderr, "gamepad: Select+Start pressed, requesting clean exit (press again or hold 1.2s to force)\n");
++      std::fflush(stderr);
++#ifdef REFROZEN_PGO_GENERATE
++      recomp_flush_pgo_profiles();
++#endif
++      SDL_Event q{};
++      q.type = SDL_EVENT_QUIT;
++      HandleSdlEvent(q);
++    } else if (exit_hold_start_ns != 0 && now >= exit_hold_start_ns &&
++               (now - exit_hold_start_ns) >= 1200000000ULL) {
++      std::fprintf(stderr, "gamepad: Select+Start held 1.2s, force exiting\n");
++      std::fflush(stderr);
+ #ifdef REFROZEN_PGO_GENERATE
+-    recomp_flush_pgo_profiles();
++      recomp_flush_pgo_profiles();
+ #endif
+-    SDL_Event q{};
+-    q.type = SDL_EVENT_QUIT;
+-    HandleSdlEvent(q);
++      std::_Exit(0);
++    }
++    prev_exit_combo = true;
+     return;
+   }
++  prev_exit_combo = false;
++  exit_hold_start_ns = 0;
+ 
+   bool osd_combo = back_down && r3_down;
+   if (osd_combo && !prev_osd_combo) {
+@@ -3415,6 +3440,9 @@ void PumpGamepadBridge() {
+       pending_aim_active = false;
+       aim_class = read_target_class();
+       build_aim_candidates(aim_class, aim_candidates);
++      std::fprintf(stderr, "auto-aim: class=%u cands=%zu quick=%d\n",
++                   unsigned(aim_class), aim_candidates.size(), int(pending_aim_quick));
++      std::fflush(stderr);
+       if (aim_class != TargetClass::PointUtility && !aim_candidates.empty()) {
+         aim_idx = 0;
+         const auto& c0 = aim_candidates[0];

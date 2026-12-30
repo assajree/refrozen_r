@@ -435,7 +435,7 @@ bind_x=key:A
 bind_y=key:S
 bind_l1=none
 bind_r1=none
-bind_l2=key:F1
+bind_l2=hero_portrait
 bind_r2=box_select_all
 bind_l3=center_cursor
 bind_r3=base_overlay
@@ -489,9 +489,9 @@ bind_x=skill:1
 bind_y=skill:2
 bind_l1=none
 bind_r1=none
-bind_l2=key:A
+bind_l2=hero_portrait
 bind_r2=key:S
-bind_l3=key:F1
+bind_l3=key:A
 bind_r3=key:H
 bind_select=none
 bind_start=key:F10
@@ -678,6 +678,7 @@ pick_action_for_key() {
                     "box_select_all" "Select All Visible Units" \
                     "center_cursor" "Center Cursor (Playfield)" \
                     "base_overlay" "Show Base Key Mapping Overlay" \
+                    "hero_portrait" "Click Hero Portrait (Select/Self-Cast)" \
                     "lclick" "Mouse Left Click" \
                     "rclick" "Mouse Right Click" \
                     "key:A" "Key A (Attack-Move)" \

@@ -1,0 +1,214 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 5d47078..1b3717b 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2043,11 +2043,8 @@ void PumpGamepadBridge() {
+   static float cursor_dz = 0.18f;
+   static float cursor_smoothing = 0.35f;
+   static int cursor_poll_hz = 60;
+-  static uint32_t self_cast_window_ms = 400;
+-  static CtrlAction last_cast_act{};
+-  static Uint64 last_cast_ns = 0;
+ 
+-  // Smart Auto-Aim, D-Pad Left/Right Target Cycling & Real-time Reticle/Raycast state.
++  // Smart Auto-Aim, D-Pad Left/Right Target Cycling & Real-time Reticle state.
+   enum class TargetClass : uint8_t { EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointSkillshot, PointUtility };
+   struct AimCandidate {
+     uint32_t unit_va = 0;     // CUnit* for live tracking (0 = static point / portrait)
+@@ -2069,7 +2066,8 @@ void PumpGamepadBridge() {
+   static float locked_static_x = 0.0f, locked_static_y = 0.0f;
+   static uint8_t locked_color = 0;
+   static bool aim_overlay_was_active = false;
+-  static bool prev_aim_lr[2] = {};       // [0]=L1 (prev), [1]=R1 (next)
++  static bool was_in_target_now = false;
++  static bool prev_aim_dpad[2] = {};     // [0]=D-Pad Left (prev), [1]=D-Pad Right (next)
+   struct HudClickState {
+     enum Phase : uint8_t { Idle = 0, DragMove, HoldDown, WaitRestore, QuickHoldDown };
+     Phase phase = Idle;
+@@ -2115,11 +2113,6 @@ void PumpGamepadBridge() {
+       long v = std::strtol(hz, &end, 10);
+       if (end != hz) cursor_poll_hz = static_cast<int>(std::clamp<long>(v, 30, 240));
+     }
+-    if (const char* scw = Env("SELF_CAST_WINDOW_MS"); scw && scw[0]) {
+-      char* end = nullptr;
+-      long v = std::strtol(scw, &end, 10);
+-      if (end != scw) self_cast_window_ms = static_cast<uint32_t>(std::clamp<long>(v, 0, 1000));
+-    }
+     if (const char* tg = Env("CTRL_TOGGLE"); tg && LowerAscii(tg) == "none") {
+       toggle_select_l3 = false;
+     }
+@@ -2654,54 +2647,7 @@ void PumpGamepadBridge() {
+       static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
+       static constexpr float kItemColU[2] = {0.66250f, 0.71250f};
+       static constexpr float kItemRowV[3] = {0.86250f, 0.91250f, 0.96250f};
+-      static constexpr float kPortraitU = 0.31563f;  // Bottom-center 3D portrait (selected unit/hero)
+-      static constexpr float kPortraitV = 0.89167f;
+-
+-      const bool same_act = (a == last_cast_act);
+-      const bool in_window = (self_cast_window_ms > 0) &&
+-                             (now >= last_cast_ns) &&
+-                             ((now - last_cast_ns) <= uint64_t(self_cast_window_ms) * 1000000ULL);
+-      if (same_act && in_window && is_target_cursor_mode()) {
+-        const TargetClass tc = read_target_class();
+-        if (tc == TargetClass::PointUtility || tc == TargetClass::PointSkillshot) {
+-          // Smart Forward Blink / Point-Only Double-Tap: click ahead along Left Stick or Hero facing.
+-          int fx = int(std::lround(float(guest_w) * 0.5f));
+-          int fy = int(std::lround(float(guest_h) * 0.35f));
+-          float vx = float(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX)) / 32767.0f;
+-          float vy = float(SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY)) / 32767.0f;
+-          float mag = std::hypot(vx, vy);
+-          if (mag > cursor_dz) {
+-            const float cx = float(guest_w) * 0.5f;
+-            const float cy = float(guest_h) * 0.45f;
+-            fx = int(std::lround(std::clamp(cx + (vx / mag) * profile.move_radius, 16.0f, float(guest_w - 16))));
+-            fy = int(std::lround(std::clamp(cy + (vy / mag) * profile.move_radius, 36.0f, float(guest_h) * 0.72f)));
+-          } else {
+-            uint32_t lslot = 0, amask = 1u, su = 0;
+-            float wx = 0.0f, wy = 0.0f, wz = 0.0f, fac = 0.0f, psx = 0.0f, psy = 0.0f;
+-            if (get_local_game_info(lslot, amask, su) && su != 0 &&
+-                safe_rdf32_early(su + 0x284u, wx) && safe_rdf32_early(su + 0x288u, wy) &&
+-                safe_rdf32_early(su + 0x28Cu, wz) && safe_rdf32_early(su + 0x290u, fac) &&
+-                gfx::ProjectWorldToScreen(wx + std::cos(fac) * 450.0f, wy + std::sin(fac) * 450.0f,
+-                                          wz, guest_w, guest_h, psx, psy)) {
+-              fx = int(std::lround(std::clamp(psx, 16.0f, float(guest_w - 16))));
+-              fy = int(std::lround(std::clamp(psy, 36.0f, float(guest_h) * 0.72f)));
+-            }
+-          }
+-          click_hud_and_restore(fx, fy, false);
+-        } else {
+-          // Smart Double-Tap Self-Cast: skip re-clicking the slot, click Portrait, restore cursor.
+-          const int px = int(std::lround(kPortraitU * float(guest_w)));
+-          const int py = int(std::lround(kPortraitV * float(guest_h)));
+-          click_hud_and_restore(px, py, false);
+-        }
+-        last_cast_act = {};
+-        last_cast_ns = 0;
+-        pending_aim_active = false;
+-        return;
+-      }
+ 
+-      last_cast_act = a;
+-      last_cast_ns = now;
+       float u = 0.0f, v = 0.0f;
+       if (a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot) {
+         u = kCmdColU[std::min<uint8_t>(a.param0, 3)];
+@@ -3384,9 +3330,9 @@ void PumpGamepadBridge() {
+   slot_down[kSlotX] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);          // SDL "x" -> b2 (physical X / top)
+   slot_down[kSlotY] = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);         // SDL "y" -> b3 (physical Y / left)
+   const bool aim_target_active = (!in_menu && profile.auto_aim && is_target_cursor_mode());
+-  const bool aim_lr_cycle_active = (aim_target_active && !back_down);
+-  slot_down[kSlotL1] = l1_down && !aim_lr_cycle_active;
+-  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used && !aim_lr_cycle_active;
++  const bool aim_dpad_cycle_active = (aim_target_active && !back_down && !dpad_chord_active);
++  slot_down[kSlotL1] = l1_down;
++  slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
+   slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
+@@ -3395,8 +3341,8 @@ void PumpGamepadBridge() {
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+     slot_down[kSlotDpadUp] = dpad_down[0];
+     slot_down[kSlotDpadDown] = dpad_down[1];
+-    slot_down[kSlotDpadLeft] = dpad_down[2];
+-    slot_down[kSlotDpadRight] = dpad_down[3];
++    slot_down[kSlotDpadLeft] = dpad_down[2] && !aim_dpad_cycle_active;
++    slot_down[kSlotDpadRight] = dpad_down[3] && !aim_dpad_cycle_active;
+   }
+   if (lstick_chord_active) {
+     slot_down[kSlotLStickUp] = lstick_dir[0];
+@@ -3476,19 +3422,51 @@ void PumpGamepadBridge() {
+   }
+ 
+   if (in_target_now) {
+-    // Context-Aware L1/R1 Target Cycling (D-Pad stays free for skills/items & double-tap self-cast).
+-    const bool cl = aim_lr_cycle_active && l1_down;
+-    const bool cr = aim_lr_cycle_active && r1_down && !r1_combo_used;
+-    const int step_dir = (cr && !prev_aim_lr[1]) ? 1 : ((cl && !prev_aim_lr[0]) ? -1 : 0);
+-    prev_aim_lr[0] = cl;
+-    prev_aim_lr[1] = cr;
++    // Context-Aware D-Pad Left/Right Target Cycling (Screen-X order, fresh scan each press;
++    // L1/R1 stay free for modifier layers and D-Pad Up/Down stay free for skills/items).
++    const bool cl = aim_dpad_cycle_active && dpad_down[2];
++    const bool cr = aim_dpad_cycle_active && dpad_down[3];
++    int step_dir = 0;
++    if (!was_in_target_now) {
++      // Entry-edge latch: ignore D-Pad Left/Right still held from activating the skill.
++      prev_aim_dpad[0] = cl;
++      prev_aim_dpad[1] = cr;
++      was_in_target_now = true;
++    } else {
++      step_dir = (cr && !prev_aim_dpad[1]) ? 1 : ((cl && !prev_aim_dpad[0]) ? -1 : 0);
++      prev_aim_dpad[0] = cl;
++      prev_aim_dpad[1] = cr;
++    }
+     if (step_dir != 0) {
+       aim_class = read_target_class();
+-      if (aim_candidates.empty()) build_aim_candidates(aim_class, aim_candidates);
++      build_aim_candidates(aim_class, aim_candidates);
+       if (!aim_candidates.empty()) {
++        std::sort(aim_candidates.begin(), aim_candidates.end(),
++                  [](const AimCandidate& a, const AimCandidate& b) {
++                    if (std::fabs(a.sx - b.sx) > 0.5f) return a.sx < b.sx;
++                    if (std::fabs(a.sy - b.sy) > 0.5f) return a.sy < b.sy;
++                    return a.unit_va < b.unit_va;
++                  });
+         const int n = int(aim_candidates.size());
+-        if (aim_idx < 0) aim_idx = (step_dir > 0) ? 0 : (n - 1);
+-        else aim_idx = (aim_idx + step_dir + n) % n;
++        int cur_i = -1;
++        if (locked_unit_va != 0) {
++          for (int i = 0; i < n; i++) {
++            if (aim_candidates[size_t(i)].unit_va == locked_unit_va) { cur_i = i; break; }
++          }
++        } else if (locked_is_portrait) {
++          for (int i = 0; i < n; i++) {
++            if (aim_candidates[size_t(i)].is_portrait) { cur_i = i; break; }
++          }
++        }
++        if (cur_i < 0) {
++          const float cur_mx = float(g_mouse_x - win_ox);
++          float best_dx = 1e9f;
++          for (int i = 0; i < n; i++) {
++            float dx = std::fabs(aim_candidates[size_t(i)].sx - cur_mx);
++            if (dx < best_dx) { best_dx = dx; cur_i = i; }
++          }
++        }
++        aim_idx = (cur_i + step_dir + n) % n;
+         const auto& csel = aim_candidates[size_t(aim_idx)];
+         locked_unit_va = csel.unit_va;
+         locked_is_portrait = csel.is_portrait;
+@@ -3524,8 +3502,9 @@ void PumpGamepadBridge() {
+     gfx::SetAimOverlayState(aov);
+     aim_overlay_was_active = true;
+   } else {
+-    prev_aim_lr[0] = false;
+-    prev_aim_lr[1] = false;
++    was_in_target_now = false;
++    prev_aim_dpad[0] = false;
++    prev_aim_dpad[1] = false;
+     if (!aim_candidates.empty()) aim_candidates.clear();
+     aim_idx = -1;
+     locked_unit_va = 0;
+@@ -3855,9 +3834,10 @@ void PumpGamepadBridge() {
+       }
+     } else if (profile.dpad_mode == DpadMode::Pan) {
+       for (int i = 0; i < 4; i++) {
+-        if (dpad_down[i] != prev_dpad_key[i]) {
+-          prev_dpad_key[i] = dpad_down[i];
+-          post_key(dpad_sc[i], dpad_down[i]);
++        const bool want = dpad_down[i] && !(aim_dpad_cycle_active && (i == 2 || i == 3));
++        if (want != prev_dpad_key[i]) {
++          prev_dpad_key[i] = want;
++          post_key(dpad_sc[i], want);
+         }
+       }
+     } else if (profile.dpad_mode == DpadMode::Cursor) {
+@@ -3867,7 +3847,7 @@ void PumpGamepadBridge() {
+           post_key(dpad_sc[i], false);
+         }
+       }
+-      float sx = (dpad_down[3] ? 1.0f : 0.0f) - (dpad_down[2] ? 1.0f : 0.0f);
++      float sx = aim_dpad_cycle_active ? 0.0f : ((dpad_down[3] ? 1.0f : 0.0f) - (dpad_down[2] ? 1.0f : 0.0f));
+       float sy = (dpad_down[1] ? 1.0f : 0.0f) - (dpad_down[0] ? 1.0f : 0.0f);
+       if (sx != 0.0f || sy != 0.0f) {
+         const float step = std::max(2.0f, cursor_speed * 0.016f * 0.65f);
