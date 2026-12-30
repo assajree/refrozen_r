@@ -1,0 +1,698 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 11176e4..689785f 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -55,6 +55,7 @@ void InitFpsCapFromEnv() {
+ std::atomic<bool> g_ctrl_overlay_enabled{false};
+ std::atomic<int> g_ctrl_overlay_delay_ms{300};
+ std::atomic<uint8_t> g_ctrl_overlay_mode{0};
++std::atomic<bool> g_ctrl_overlay_in_game{false};
+ std::atomic<uint8_t> g_ctrl_overlay_force{0};  // 0 = none, 1..5 = forced CtrlOverlayMode
+ std::once_flag g_ctrl_overlay_once;
+ std::mutex g_ctrl_overlay_mu;
+@@ -176,6 +177,14 @@ void SetCtrlOverlayMode(CtrlOverlayMode mode) {
+   g_ctrl_overlay_mode.store(uint8_t(mode), std::memory_order_relaxed);
+ }
+ 
++void SetCtrlOverlayInGame(bool in_game) {
++  g_ctrl_overlay_in_game.store(in_game, std::memory_order_relaxed);
++}
++
++bool IsCtrlOverlayInGame() {
++  return g_ctrl_overlay_in_game.load(std::memory_order_relaxed);
++}
++
+ CtrlOverlayMode GetCtrlOverlayMode() {
+   InitCtrlOverlayFromEnv();
+   uint8_t forced = g_ctrl_overlay_force.load(std::memory_order_relaxed);
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 117b37a..de2f91f 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -330,6 +330,37 @@ enum class CtrlOverlayMode : uint8_t {
+   Base = 6,
+ };
+ 
++enum class CtrlHudSlotKind : uint8_t {
++  None = 0,
++  Cmd = 1,       // param0 = col (0..3), param1 = row (0..2)
++  Item = 2,      // param0 = slot (0..5)
++  HeroPortrait = 3,
++};
++
++enum class CtrlBtnGlyph : uint8_t {
++  Text = 0,
++  ArrowUp = 1,
++  ArrowDown = 2,
++  ArrowLeft = 3,
++  ArrowRight = 4,
++};
++
++struct CtrlHudBadge {
++  CtrlHudSlotKind slot = CtrlHudSlotKind::None;
++  uint8_t param0 = 0;
++  uint8_t param1 = 0;
++  CtrlBtnGlyph glyph = CtrlBtnGlyph::Text;
++  std::string label;
++};
++
++struct CtrlHudGroupFrame {
++  uint8_t layer_idx = 0;  // 0=Select, 1=L1, 2=R1, 3=L2, 4=R2 (accent color)
++  uint8_t col_min = 0, col_max = 0;
++  uint8_t row_min = 0, row_max = 0;
++  CtrlHudSlotKind kind = CtrlHudSlotKind::None;  // Cmd or Item
++  std::string label;
++};
++
+ struct CtrlOverlayLayer {
+   bool has_bindings = false;
+   std::string b, a, x, y;
+@@ -338,6 +369,8 @@ struct CtrlOverlayLayer {
+   std::string lstick_up, lstick_down, lstick_left, lstick_right;
+   std::string rstick_up, rstick_down, rstick_left, rstick_right;
+   std::string select_btn, start_btn;
++  std::vector<CtrlHudBadge> hud_badges;
++  std::vector<CtrlHudGroupFrame> hud_frames;
+ };
+ 
+ struct CtrlOverlayData {
+@@ -356,6 +389,8 @@ int GetCtrlOverlayDelayMs();
+ void SetCtrlOverlayData(const CtrlOverlayData& data);
+ void SetCtrlOverlayMode(CtrlOverlayMode mode);
+ CtrlOverlayMode GetCtrlOverlayMode();
++void SetCtrlOverlayInGame(bool in_game);
++bool IsCtrlOverlayInGame();
+ // Returns true if out was updated because rev differed from *in_out_rev (or mode is visible).
+ bool GetCtrlOverlaySnapshot(CtrlOverlayMode& out_mode, uint64_t& out_rev, CtrlOverlayData& out);
+ 
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 086b310..b2e4607 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6422,12 +6422,17 @@ void main() { o_col = u_color; }
+       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+     }
+ 
+-    if (mode != ctrl_overlay_mode_ || snap_rev != ctrl_overlay_rev_ || ctrl_overlay_w_ <= 0) {
++    const bool in_game = IsCtrlOverlayInGame();
++    if (mode != ctrl_overlay_mode_ || snap_rev != ctrl_overlay_rev_ ||
++        in_game != ctrl_overlay_in_game_ || ctrl_overlay_w_ <= 0) {
+       ctrl_overlay_mode_ = mode;
+       ctrl_overlay_rev_ = snap_rev;
++      ctrl_overlay_in_game_ = in_game;
+ 
+-      constexpr int W = 580;
+-      constexpr int H = 384;
++      // Full-frame 640x480 transparent RGBA texture (1 draw call on TBDR):
++      // compact center panel avoids Top Bar, Top-Left Hero Portrait, and Bottom HUD.
++      constexpr int W = 640;
++      constexpr int H = 480;
+       ctrl_overlay_w_ = W;
+       ctrl_overlay_h_ = H;
+       std::vector<uint32_t> px(size_t(W) * size_t(H), 0u);
+@@ -6519,25 +6524,39 @@ void main() { o_col = u_color; }
+       const int layer_idx = std::clamp(int(mode) - 1, 0, 5);
+       const CtrlOverlayLayer& L = ctrl_overlay_data_.layers[layer_idx];
+ 
++      // Layer accent colors (reused by both center panel and Base-mode HUD group frames)
++      auto layer_accent = [&](CtrlOverlayMode m, uint32_t& out_ac, uint32_t& out_bg) {
++        switch (m) {
++          case CtrlOverlayMode::LayerSelect:
++            out_ac = rgba(240, 200, 80);  out_bg = rgba(72, 56, 18, 238); break;
++          case CtrlOverlayMode::LayerL1:
++            out_ac = rgba(75, 205, 255);  out_bg = rgba(16, 52, 74, 238); break;
++          case CtrlOverlayMode::LayerR1:
++            out_ac = rgba(255, 155, 65);  out_bg = rgba(72, 38, 12, 238); break;
++          case CtrlOverlayMode::LayerL2:
++            out_ac = rgba(165, 130, 255); out_bg = rgba(48, 34, 86, 238); break;
++          case CtrlOverlayMode::LayerR2:
++            out_ac = rgba(255, 105, 135); out_bg = rgba(84, 24, 40, 238); break;
++          case CtrlOverlayMode::Base:
++            out_ac = rgba(95, 225, 165);  out_bg = rgba(16, 58, 40, 238); break;
++          default:
++            out_ac = rgba(235, 195, 75);  out_bg = rgba(70, 56, 18, 238); break;
++        }
++      };
++
+       // Accent colors per modifier layer
+       const char* layer_tag = "HOLD SELECT";
+-      uint32_t accent = rgba(235, 195, 75);
+-      uint32_t accent_bg = rgba(70, 56, 18, 245);
+       switch (mode) {
+-        case CtrlOverlayMode::LayerSelect:
+-          layer_tag = "HOLD SELECT"; accent = rgba(240, 200, 80); accent_bg = rgba(72, 56, 18, 245); break;
+-        case CtrlOverlayMode::LayerL1:
+-          layer_tag = "HOLD L1";     accent = rgba(75, 205, 255); accent_bg = rgba(18, 60, 82, 245); break;
+-        case CtrlOverlayMode::LayerR1:
+-          layer_tag = "HOLD R1";     accent = rgba(255, 155, 65); accent_bg = rgba(82, 46, 14, 245); break;
+-        case CtrlOverlayMode::LayerL2:
+-          layer_tag = "HOLD L2";     accent = rgba(165, 130, 255); accent_bg = rgba(48, 34, 86, 245); break;
+-        case CtrlOverlayMode::LayerR2:
+-          layer_tag = "HOLD R2";     accent = rgba(255, 105, 135); accent_bg = rgba(84, 24, 40, 245); break;
+-        case CtrlOverlayMode::Base:
+-          layer_tag = "BASE MAP";    accent = rgba(95, 225, 165); accent_bg = rgba(18, 68, 48, 245); break;
++        case CtrlOverlayMode::LayerSelect: layer_tag = "HOLD SELECT"; break;
++        case CtrlOverlayMode::LayerL1:     layer_tag = "HOLD L1";     break;
++        case CtrlOverlayMode::LayerR1:     layer_tag = "HOLD R1";     break;
++        case CtrlOverlayMode::LayerL2:     layer_tag = "HOLD L2";     break;
++        case CtrlOverlayMode::LayerR2:     layer_tag = "HOLD R2";     break;
++        case CtrlOverlayMode::Base:        layer_tag = "BASE MAP";    break;
+         default: break;
+       }
++      uint32_t accent = 0, accent_bg = 0;
++      layer_accent(mode, accent, accent_bg);
+ 
+       const uint32_t col_bg      = rgba(10, 14, 22, 228);
+       const uint32_t col_hdr     = rgba(20, 26, 38, 242);
+@@ -6552,154 +6571,260 @@ void main() { o_col = u_color; }
+       const uint32_t col_dim     = rgba(115, 128, 148, 255);
+       const uint32_t col_muted   = rgba(165, 178, 198, 255);
+ 
+-      // Outer panel + header
+-      fill_rrect(0, 0, W, H, 12, col_bg);
+-      fill_rrect(1, 1, W - 2, 34, 10, col_hdr);
+-      fill_rect(1, 24, W - 2, 11, col_hdr);
+-      fill_rect(2, 35, W - 4, 1, col_gold);
+-      stroke_rrect(0, 0, W, H, 12, col_gold);
++      // Compact center panel: x=60..580 (520px), y=56..346 (290px).
++      constexpr int PX = 60, PY = 56, PW = 520, PH = 290;
++      constexpr int PCX = PX + PW / 2;
++
++      fill_rrect(PX, PY, PW, PH, 10, col_bg);
++      fill_rrect(PX + 1, PY + 1, PW - 2, 26, 9, col_hdr);
++      fill_rect(PX + 1, PY + 18, PW - 2, 9, col_hdr);
++      fill_rect(PX + 2, PY + 27, PW - 4, 1, col_gold);
++      stroke_rrect(PX, PY, PW, PH, 10, col_gold);
+ 
+       std::string pname = ctrl_overlay_data_.profile_name.empty() ? "CONTROLLER" : ctrl_overlay_data_.profile_name;
+-      if (pname.size() > 26) pname.resize(26);
+-      draw_text(14, 11, pname, 2, col_white);
++      if (pname.size() > 30) pname.resize(30);
++      draw_text(PX + 12, PY + 10, pname, 1, col_white);
+ 
+       const std::string tag_str(layer_tag);
+-      const int tag_w = text_w(tag_str, 1) + 18;
+-      fill_rrect(W - 14 - tag_w, 8, tag_w, 20, 6, accent_bg);
+-      stroke_rrect(W - 14 - tag_w, 8, tag_w, 20, 6, accent);
+-      draw_text_c(W - 14 - tag_w / 2, 15, tag_str, 1, accent);
++      const int tag_w = text_w(tag_str, 1) + 14;
++      fill_rrect(PX + PW - 10 - tag_w, PY + 5, tag_w, 17, 5, accent_bg);
++      stroke_rrect(PX + PW - 10 - tag_w, PY + 5, tag_w, 17, 5, accent);
++      draw_text_c(PX + PW - 10 - tag_w / 2, PY + 10, tag_str, 1, accent);
+ 
+-      // Helper to render a shoulder/trigger pill (L2, L1, R1, R2)
+       auto draw_shoulder = [&](int x, int y, int w, const char* key, const std::string& act, bool is_held) {
+         uint32_t bg = is_held ? accent_bg : col_pill;
+         uint32_t bd = is_held ? accent : (act.empty() ? col_shell_b : col_gold);
+-        fill_rrect(x, y, w, 26, 7, bg);
+-        stroke_rrect(x, y, w, 26, 7, bd);
++        fill_rrect(x, y, w, 20, 5, bg);
++        stroke_rrect(x, y, w, 20, 5, bd);
+         if (is_held) {
+-          draw_text_c(x + w / 2, y + 9, std::string("[") + key + " HELD]", 1, accent);
++          draw_text_c(x + w / 2, y + 6, std::string("[") + key + " HELD]", 1, accent);
+         } else {
+           std::string lbl = std::string(key) + ": " + (act.empty() ? "-" : act);
+-          draw_text_c(x + w / 2, y + 9, lbl, 1, act.empty() ? col_dim : col_bright);
++          draw_text_c(x + w / 2, y + 6, lbl, 1, act.empty() ? col_dim : col_bright);
+         }
+       };
+ 
+-      // Physical R36H top-edge order (left to right): outer L1, inner L2, inner R2, outer R1.
+-      draw_shoulder(26,  44, 118, "L1", L.l1, mode == CtrlOverlayMode::LayerL1);
+-      draw_shoulder(152, 44, 118, "L2", L.l2, mode == CtrlOverlayMode::LayerL2);
+-      draw_shoulder(310, 44, 118, "R2", L.r2, mode == CtrlOverlayMode::LayerR2);
+-      draw_shoulder(436, 44, 118, "R1", L.r1, mode == CtrlOverlayMode::LayerR1);
++      // Physical R36H top-edge order: [L1] [L2]   [R2] [R1]
++      draw_shoulder(PX + 18,  PY + 32, 112, "L1", L.l1, mode == CtrlOverlayMode::LayerL1);
++      draw_shoulder(PX + 138, PY + 32, 112, "L2", L.l2, mode == CtrlOverlayMode::LayerL2);
++      draw_shoulder(PX + 270, PY + 32, 112, "R2", L.r2, mode == CtrlOverlayMode::LayerR2);
++      draw_shoulder(PX + 390, PY + 32, 112, "R1", L.r1, mode == CtrlOverlayMode::LayerR1);
+ 
+       // R36H Horizontal Shell Silhouette
+-      fill_rrect(14, 78, 552, 268, 22, col_shell);
+-      stroke_rrect(14, 78, 552, 268, 22, col_shell_b);
++      fill_rrect(PX + 10, PY + 56, PW - 20, 210, 18, col_shell);
++      stroke_rrect(PX + 10, PY + 56, PW - 20, 210, 18, col_shell_b);
+ 
+       // Center Screen Bezel
+-      fill_rrect(198, 94, 184, 174, 8, col_bezel);
+-      stroke_rrect(198, 94, 184, 174, 8, col_shell_b);
+-      draw_text_c(290, 108, tag_str, 2, accent);
++      constexpr int BX = PX + 184, BY = PY + 66, BW = 152, BH = 140;
++      fill_rrect(BX, BY, BW, BH, 7, col_bezel);
++      stroke_rrect(BX, BY, BW, BH, 7, col_shell_b);
++      draw_text_c(PCX, BY + 12, tag_str, 1, accent);
+       std::string pfile = ctrl_overlay_data_.profile_file.empty() ? "built-in" : ctrl_overlay_data_.profile_file;
+-      if (pfile.size() > 22) pfile.resize(22);
+-      draw_text_c(290, 132, pfile, 1, col_muted);
+-      fill_rect(214, 146, 152, 1, col_shell_b);
++      if (pfile.size() > 20) pfile.resize(20);
++      draw_text_c(PCX, BY + 26, pfile, 1, col_muted);
++      fill_rect(BX + 12, BY + 38, BW - 24, 1, col_shell_b);
+       if (mode == CtrlOverlayMode::LayerSelect) {
+-        draw_text_c(290, 158, "SYSTEM SHORTCUTS", 1, col_gold);
+-        draw_text(214, 176, "SEL+L3 : PROFILE", 1, L.l3.empty() ? col_dim : col_white);
+-        draw_text(214, 192, "SEL+R1 : FPS CAP", 1, col_white);
+-        draw_text(214, 208, "SEL+R3 : FPS OSD", 1, col_white);
+-        draw_text(214, 224, "SEL+ST : EXIT",    1, col_white);
+-        draw_text_c(290, 248, "L3 SWITCHES LIVE", 1, col_muted);
++        draw_text_c(PCX, BY + 48, "SYSTEM SHORTCUTS", 1, col_gold);
++        draw_text(BX + 12, BY + 64, "SEL+L3 : PROFILE", 1, L.l3.empty() ? col_dim : col_white);
++        draw_text(BX + 12, BY + 78, "SEL+R1 : FPS CAP", 1, col_white);
++        draw_text(BX + 12, BY + 92, "SEL+R3 : FPS OSD", 1, col_white);
++        draw_text(BX + 12, BY + 106, "SEL+ST : EXIT",   1, col_white);
++        draw_text_c(PCX, BY + 124, "L3 SWITCHES LIVE", 1, col_muted);
+       } else if (mode == CtrlOverlayMode::Base) {
+-        draw_text_c(290, 158, "BASE CONTROLS", 1, col_gold);
+-        draw_text(214, 176, "L-STK : " + ctrl_overlay_data_.lstick_mode, 1, col_white);
+-        draw_text(214, 192, "R-STK : " + ctrl_overlay_data_.rstick_mode, 1, col_white);
+-        draw_text(214, 208, "D-PAD : " + ctrl_overlay_data_.dpad_mode,   1, col_white);
+-        draw_text_c(290, 232, "HOLD L1/R1/SEL", 1, col_bright);
+-        draw_text_c(290, 248, "FOR CHORD LAYERS", 1, col_muted);
++        draw_text_c(PCX, BY + 48, "BASE CONTROLS", 1, col_gold);
++        draw_text(BX + 12, BY + 64, "L-STK: " + ctrl_overlay_data_.lstick_mode, 1, col_white);
++        draw_text(BX + 12, BY + 78, "R-STK: " + ctrl_overlay_data_.rstick_mode, 1, col_white);
++        draw_text(BX + 12, BY + 92, "D-PAD: " + ctrl_overlay_data_.dpad_mode,   1, col_white);
++        draw_text_c(PCX, BY + 110, "HOLD L1/R1/SEL", 1, col_bright);
++        draw_text_c(PCX, BY + 124, "FOR CHORD LAYERS", 1, col_muted);
+       } else {
+-        draw_text_c(290, 164, "CHORD LAYER", 1, col_gold);
+-        draw_text_c(290, 184, "HOLD MODIFIER +", 1, col_white);
+-        draw_text_c(290, 198, "ANY BOUND BUTTON", 1, col_white);
+-        draw_text_c(290, 212, "OR STICK DIR", 1, col_white);
+-        draw_text_c(290, 244, "RELEASE TO HIDE", 1, col_muted);
++        draw_text_c(PCX, BY + 52, "CHORD LAYER", 1, col_gold);
++        draw_text_c(PCX, BY + 70, "HOLD MODIFIER +", 1, col_white);
++        draw_text_c(PCX, BY + 84, "ANY BOUND BUTTON", 1, col_white);
++        draw_text_c(PCX, BY + 98, "OR STICK DIR", 1, col_white);
++        draw_text_c(PCX, BY + 122, "RELEASE TO HIDE", 1, col_muted);
+       }
+ 
+       // Center-bottom Select & Start pills
+       auto draw_center_btn = [&](int x, int y, int w, const char* name, const std::string& act, bool is_held) {
+-        fill_rrect(x, y, w, 22, 6, is_held ? accent_bg : col_pill);
+-        stroke_rrect(x, y, w, 22, 6, is_held ? accent : (act.empty() ? col_pill_b : col_gold));
+-        draw_text_c(x + w / 2, y + 7, name, 1, is_held ? accent : col_white);
++        fill_rrect(x, y, w, 18, 5, is_held ? accent_bg : col_pill);
++        stroke_rrect(x, y, w, 18, 5, is_held ? accent : (act.empty() ? col_pill_b : col_gold));
++        draw_text_c(x + w / 2, y + 6, name, 1, is_held ? accent : col_white);
+         std::string sub = is_held ? "HELD" : (act.empty() ? "-" : act);
+-        draw_text_c(x + w / 2, y + 27, sub, 1, is_held ? accent : (act.empty() ? col_dim : col_bright));
++        draw_text_c(x + w / 2, y + 22, sub, 1, is_held ? accent : (act.empty() ? col_dim : col_bright));
+       };
+-      draw_center_btn(204, 282, 80, "SELECT", L.select_btn, mode == CtrlOverlayMode::LayerSelect);
+-      draw_center_btn(296, 282, 80, "START",  L.start_btn,  false);
++      draw_center_btn(PCX - 74, PY + 218, 68, "SELECT", L.select_btn, mode == CtrlOverlayMode::LayerSelect);
++      draw_center_btn(PCX + 6,  PY + 218, 68, "START",  L.start_btn,  false);
+ 
+       // Left Controls: D-Pad (top-left)
+-      constexpr int dcx = 106, dcy = 148;
+-      fill_rrect(dcx - 9,  dcy - 23, 18, 46, 4, col_pill);
+-      fill_rrect(dcx - 23, dcy - 9,  46, 18, 4, col_pill);
+-      stroke_rrect(dcx - 9,  dcy - 23, 18, 46, 4, col_pill_b);
+-      stroke_rrect(dcx - 23, dcy - 9,  46, 18, 4, col_pill_b);
+-      fill_rect(dcx - 7, dcy - 7, 14, 14, col_pill);
++      constexpr int dcx = PX + 96, dcy = PY + 114;
++      fill_rrect(dcx - 8,  dcy - 20, 16, 40, 3, col_pill);
++      fill_rrect(dcx - 20, dcy - 8,  40, 16, 3, col_pill);
++      stroke_rrect(dcx - 8,  dcy - 20, 16, 40, 3, col_pill_b);
++      stroke_rrect(dcx - 20, dcy - 8,  40, 16, 3, col_pill_b);
++      fill_rect(dcx - 6, dcy - 6, 12, 12, col_pill);
+       draw_text_c(dcx, dcy - 3, "DP", 1, col_dim);
+ 
+       auto act_col = [&](const std::string& s) { return s.empty() ? col_dim : col_bright; };
+       auto act_str = [&](const std::string& s) -> std::string { return s.empty() ? "-" : s; };
+ 
+-      draw_text_c(dcx, dcy - 38, act_str(L.dpad_up),    1, act_col(L.dpad_up));
+-      draw_text_c(dcx, dcy + 30, act_str(L.dpad_down),  1, act_col(L.dpad_down));
+-      draw_text_r(dcx - 29, dcy - 3, act_str(L.dpad_left),  1, act_col(L.dpad_left));
+-      draw_text  (dcx + 29, dcy - 3, act_str(L.dpad_right), 1, act_col(L.dpad_right));
++      draw_text_c(dcx, dcy - 32, act_str(L.dpad_up),    1, act_col(L.dpad_up));
++      draw_text_c(dcx, dcy + 26, act_str(L.dpad_down),  1, act_col(L.dpad_down));
++      draw_text_r(dcx - 24, dcy - 3, act_str(L.dpad_left),  1, act_col(L.dpad_left));
++      draw_text  (dcx + 24, dcy - 3, act_str(L.dpad_right), 1, act_col(L.dpad_right));
+ 
+-      // Right Controls: ABXY Nintendo Diamond (top-right: X=North, Y=West, A=East, B=South)
+-      constexpr int acx = 474, acy = 148;
++      // Right Controls: ABXY Nintendo Diamond (X=North, Y=West, A=East, B=South)
++      constexpr int acx = PX + PW - 96, acy = PY + 114;
+       auto draw_abxy = [&](int bx, int by, const char* letter, uint32_t c_ring, uint32_t c_fill) {
+-        fill_circle(bx, by, 12, c_fill);
+-        stroke_circle(bx, by, 12, 2, c_ring);
++        fill_circle(bx, by, 10, c_fill);
++        stroke_circle(bx, by, 10, 2, c_ring);
+         draw_text_c(bx, by - 3, letter, 1, c_ring);
+       };
+-      draw_abxy(acx,      acy - 24, "X", rgba(85, 195, 255), rgba(18, 46, 68));
+-      draw_abxy(acx - 26, acy,      "Y", rgba(95, 220, 130), rgba(18, 56, 30));
+-      draw_abxy(acx + 26, acy,      "A", rgba(255, 95, 95),  rgba(68, 20, 22));
+-      draw_abxy(acx,      acy + 24, "B", rgba(255, 215, 75), rgba(68, 54, 16));
++      draw_abxy(acx,      acy - 20, "X", rgba(85, 195, 255), rgba(18, 46, 68));
++      draw_abxy(acx - 22, acy,      "Y", rgba(95, 220, 130), rgba(18, 56, 30));
++      draw_abxy(acx + 22, acy,      "A", rgba(255, 95, 95),  rgba(68, 20, 22));
++      draw_abxy(acx,      acy + 20, "B", rgba(255, 215, 75), rgba(68, 54, 16));
+ 
+-      draw_text_c(acx,      acy - 48, act_str(L.x), 1, act_col(L.x));
+-      draw_text_c(acx,      acy + 42, act_str(L.b), 1, act_col(L.b));
+-      draw_text_r(acx - 44, acy - 3,  act_str(L.y), 1, act_col(L.y));
+-      draw_text  (acx + 44, acy - 3,  act_str(L.a), 1, act_col(L.a));
++      draw_text_c(acx,      acy - 40, act_str(L.x), 1, act_col(L.x));
++      draw_text_c(acx,      acy + 34, act_str(L.b), 1, act_col(L.b));
++      draw_text_r(acx - 36, acy - 3,  act_str(L.y), 1, act_col(L.y));
++      draw_text  (acx + 36, acy - 3,  act_str(L.a), 1, act_col(L.a));
+ 
+       // Analog Sticks (L-Stick bottom-left, R-Stick bottom-right) + 4-dir + L3/R3 pills
+       auto draw_stick = [&](int sx, int sy, const char* tag, const std::string& press_act,
+                             const std::string& u, const std::string& d,
+                             const std::string& l, const std::string& r) {
+-        fill_circle(sx, sy, 21, col_bezel);
+-        stroke_circle(sx, sy, 21, 2, col_pill_b);
+-        fill_circle(sx, sy, 13, col_pill);
+-        stroke_circle(sx, sy, 13, 1, col_shell_b);
++        fill_circle(sx, sy, 18, col_bezel);
++        stroke_circle(sx, sy, 18, 2, col_pill_b);
++        fill_circle(sx, sy, 11, col_pill);
++        stroke_circle(sx, sy, 11, 1, col_shell_b);
+         draw_text_c(sx, sy - 3, tag, 1, col_muted);
+ 
+-        draw_text_c(sx,      sy - 34, act_str(u), 1, act_col(u));
+-        draw_text_c(sx,      sy + 26, act_str(d), 1, act_col(d));
+-        draw_text_r(sx - 27, sy - 3,  act_str(l), 1, act_col(l));
+-        draw_text  (sx + 27, sy - 3,  act_str(r), 1, act_col(r));
++        draw_text_c(sx,      sy - 29, act_str(u), 1, act_col(u));
++        draw_text_c(sx,      sy + 21, act_str(d), 1, act_col(d));
++        draw_text_r(sx - 23, sy - 3,  act_str(l), 1, act_col(l));
++        draw_text  (sx + 23, sy - 3,  act_str(r), 1, act_col(r));
+ 
+-        // L3 / R3 pill below stick
+-        const int pw = 96;
+-        fill_rrect(sx - pw / 2, sy + 40, pw, 20, 5, col_pill);
+-        stroke_rrect(sx - pw / 2, sy + 40, pw, 20, 5, press_act.empty() ? col_shell_b : col_gold);
+-        draw_text_c(sx, sy + 47, std::string(tag) + ": " + act_str(press_act), 1, act_col(press_act));
++        const int pw = 92;
++        fill_rrect(sx - pw / 2, sy + 32, pw, 17, 4, col_pill);
++        stroke_rrect(sx - pw / 2, sy + 32, pw, 17, 4, press_act.empty() ? col_shell_b : col_gold);
++        draw_text_c(sx, sy + 37, std::string(tag) + ": " + act_str(press_act), 1, act_col(press_act));
+       };
+ 
+-      draw_stick(106, 272, "L3", L.l3, L.lstick_up, L.lstick_down, L.lstick_left, L.lstick_right);
+-      draw_stick(474, 272, "R3", L.r3, L.rstick_up, L.rstick_down, L.rstick_left, L.rstick_right);
++      draw_stick(PX + 96,      PY + 206, "L3", L.l3, L.lstick_up, L.lstick_down, L.lstick_left, L.lstick_right);
++      draw_stick(PX + PW - 96, PY + 206, "R3", L.r3, L.rstick_up, L.rstick_down, L.rstick_left, L.rstick_right);
+ 
+       // Footer hint
+-      draw_text_c(W / 2, H - 22,
++      draw_text_c(PCX, PY + PH - 16,
+                   (mode == CtrlOverlayMode::Base)
+                       ? "RELEASE TO HIDE  |  HOLD SELECT / L1 / R1 FOR LAYERS"
+                       : "HOLD SELECT / L1 / R1 / L2 / R2 TO VIEW LAYER",
+                   1, col_muted);
+ 
++      // Draw HUD Key-Mapping Badges & Base-mode Group Frames (in-game only).
++      if (in_game) {
++        static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
++        static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++        static constexpr float kItemColU[2] = {0.66250f, 0.71250f};
++        static constexpr float kItemRowV[3] = {0.86250f, 0.91250f, 0.96250f};
++        static constexpr float kHeroIconU = 0.03078f;
++        static constexpr float kHeroIconV = 0.10500f;
++
++        auto slot_rect = [&](CtrlHudSlotKind sk, uint8_t p0, uint8_t p1,
++                             int& out_x, int& out_y, int& out_w, int& out_h) -> bool {
++          if (sk == CtrlHudSlotKind::Cmd) {
++            int cx = int(std::lround(kCmdColU[std::min<uint8_t>(p0, 3)] * float(W)));
++            int cy = int(std::lround(kCmdRowV[std::min<uint8_t>(p1, 2)] * float(H)));
++            out_w = 34; out_h = 33; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
++            return true;
++          }
++          if (sk == CtrlHudSlotKind::Item) {
++            uint8_t s = std::min<uint8_t>(p0, 5);
++            int cx = int(std::lround(kItemColU[s & 1u] * float(W)));
++            int cy = int(std::lround(kItemRowV[s >> 1u] * float(H)));
++            out_w = 26; out_h = 24; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
++            return true;
++          }
++          if (sk == CtrlHudSlotKind::HeroPortrait) {
++            int cx = int(std::lround(kHeroIconU * float(W)));
++            int cy = int(std::lround(kHeroIconV * float(H)));
++            out_w = 36; out_h = 36; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
++            return true;
++          }
++          return false;
++        };
++
++        auto draw_arrow_7x7 = [&](int x, int y, CtrlBtnGlyph g, uint32_t col) {
++          static const char* kUp[7] = {
++              "...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###.."};
++          static const char* kDown[7] = {
++              "..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#..."};
++          static const char* kLeft[7] = {
++              "...#...", "..##...", ".######", "#######", ".######", "..##...", "...#..."};
++          static const char* kRight[7] = {
++              "...#...", "...##..", "######.", "#######", "######.", "...##..", "...#..."};
++          const char* const* rows = nullptr;
++          if (g == CtrlBtnGlyph::ArrowUp) rows = kUp;
++          else if (g == CtrlBtnGlyph::ArrowDown) rows = kDown;
++          else if (g == CtrlBtnGlyph::ArrowLeft) rows = kLeft;
++          else if (g == CtrlBtnGlyph::ArrowRight) rows = kRight;
++          if (!rows) return;
++          for (int ry = 0; ry < 7; ++ry)
++            for (int rx = 0; rx < 7; ++rx)
++              if (rows[ry][rx] == '#') put_px(x + rx, y + ry, col);
++        };
++
++        // 1) Base-mode group frames (e.g. L1 around Inventory 2x3, R1 around Cmd Row 1-2)
++        for (const auto& f : L.hud_frames) {
++          int x0 = 0, y0 = 0, w0 = 0, h0 = 0, x1 = 0, y1 = 0, w1 = 0, h1 = 0;
++          if (f.kind == CtrlHudSlotKind::Item) {
++            uint8_t s0 = uint8_t(f.row_min * 2 + f.col_min);
++            uint8_t s1 = uint8_t(f.row_max * 2 + f.col_max);
++            if (!slot_rect(f.kind, s0, 0, x0, y0, w0, h0) ||
++                !slot_rect(f.kind, s1, 0, x1, y1, w1, h1)) continue;
++          } else if (f.kind == CtrlHudSlotKind::Cmd) {
++            if (!slot_rect(f.kind, f.col_min, f.row_min, x0, y0, w0, h0) ||
++                !slot_rect(f.kind, f.col_max, f.row_max, x1, y1, w1, h1)) continue;
++          } else {
++            continue;
++          }
++          CtrlOverlayMode fm = static_cast<CtrlOverlayMode>(std::clamp<int>(int(f.layer_idx) + 1, 1, 5));
++          uint32_t f_ac = 0, f_bg = 0;
++          layer_accent(fm, f_ac, f_bg);
++          int fx = std::max(0, x0 - 2);
++          int fy = std::max(0, y0 - 2);
++          int fw = std::min(W - fx, (x1 + w1) - x0 + 4);
++          int fh = std::min(H - fy, (y1 + h1) - y0 + 4);
++          stroke_rrect(fx, fy, fw, fh, 3, f_ac);
++          // Compact label tag pinned at top-right of the group frame border
++          int lw = text_w(f.label, 1) + 6;
++          int lh = 11;
++          int lx = fx + fw - lw - 2;
++          int ly = std::max(0, fy - lh + 4);
++          fill_rrect(lx, ly, lw, lh, 2, f_bg);
++          stroke_rrect(lx, ly, lw, lh, 2, f_ac);
++          draw_text(lx + 3, ly + 2, f.label, 1, f_ac);
++        }
++
++        // 2) Active layer per-slot corner tabs (top-left of each bound HUD icon)
++        for (const auto& b : L.hud_badges) {
++          int sx = 0, sy = 0, sw = 0, sh = 0;
++          if (!slot_rect(b.slot, b.param0, b.param1, sx, sy, sw, sh)) continue;
++          const bool is_arrow = (b.glyph != CtrlBtnGlyph::Text);
++          const int tw = is_arrow ? 11 : (text_w(b.label, 1) + 5);
++          const int th = 11;
++          const int tx = sx + 1;
++          const int ty = sy + 1;
++          fill_rrect(tx, ty, tw, th, 2, accent_bg);
++          stroke_rrect(tx, ty, tw, th, 2, accent);
++          if (is_arrow) {
++            draw_arrow_7x7(tx + 2, ty + 2, b.glyph, accent);
++          } else {
++            draw_text(tx + 2, ty + 2, b.label, 1, accent);
++          }
++        }
++      }
++
+       glActiveTexture(GL_TEXTURE0);
+       glBindTexture(GL_TEXTURE_2D, ctrl_overlay_tex_);
+       glBindSampler(0, 0);
+@@ -6710,21 +6835,10 @@ void main() { o_col = u_color; }
+ 
+     const int rw = dst_rect.right - dst_rect.left;
+     const int rh = dst_rect.bottom - dst_rect.top;
+-    // Keep crisp 1:1 on 640x480; scale proportionally if host window is larger.
+-    int ow = ctrl_overlay_w_;
+-    int oh = ctrl_overlay_h_;
+-    if (rw < ow + 16 || rh < oh + 16) {
+-      float s = std::min(float(rw - 16) / float(ow), float(rh - 16) / float(oh));
+-      if (s > 0.25f) {
+-        ow = int(std::lround(float(ow) * s));
+-        oh = int(std::lround(float(oh) * s));
+-      }
+-    } else if (rw >= ow * 2 && rh >= oh * 2) {
+-      ow *= 2;
+-      oh *= 2;
+-    }
+-    const int ox = dst_rect.left + (rw - ow) / 2;
+-    const int oy = win_h - dst_rect.top - (rh + oh) / 2;
++    const int ox = dst_rect.left;
++    const int oy = win_h - dst_rect.bottom;
++    const int ow = rw;
++    const int oh = rh;
+ 
+     glEnable(GL_BLEND);
+     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+@@ -7922,6 +8036,7 @@ void main() { o_col = u_color; }
+   GLuint ctrl_overlay_tex_ = 0;
+   int ctrl_overlay_w_ = 0, ctrl_overlay_h_ = 0;
+   CtrlOverlayMode ctrl_overlay_mode_ = CtrlOverlayMode::Hidden;
++  bool ctrl_overlay_in_game_ = false;
+   uint64_t ctrl_overlay_rev_ = 0;
+   CtrlOverlayData ctrl_overlay_data_{};
+   bool frame_world_vp_captured_ = false;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index f8e1641..5297e33 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1639,14 +1639,14 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::HeroPortrait: return "Hero";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+-      return std::string("C") + char('0' + act.param0) + char('0' + act.param1);
++      return std::string("Cmd ") + char('1' + act.param0) + ',' + char('1' + act.param1);
+     case ActKind::QuickCmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("qSk") + char('0' + act.alias);
+-      return std::string("qC") + char('0' + act.param0) + char('0' + act.param1);
++      return std::string("QCmd ") + char('1' + act.param0) + ',' + char('1' + act.param1);
+     case ActKind::ItemSlot:
+-      return std::string("It") + char('1' + act.param0);
++      return std::string("Item ") + char('1' + act.param0);
+     case ActKind::QuickItemSlot:
+-      return std::string("qIt") + char('1' + act.param0);
++      return std::string("QItem ") + char('1' + act.param0);
+     case ActKind::Key: {
+       const char* n = SDL_GetScancodeName(act.sc);
+       if (!n || !*n) return {};
+@@ -1689,7 +1689,35 @@ void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3, bool
+     case DpadMode::Items:  d.dpad_mode = "SKILLS"; break;
+   }
+ 
+-  auto fill_layer = [](const CtrlProfile::ModifierLayer& src, gfx::CtrlOverlayLayer& dst) {
++  auto push_hud_badge = [](std::vector<gfx::CtrlHudBadge>& out, const CtrlAction& act,
++                           const char* label, gfx::CtrlBtnGlyph glyph = gfx::CtrlBtnGlyph::Text) {
++    gfx::CtrlHudSlotKind sk = gfx::CtrlHudSlotKind::None;
++    uint8_t p0 = 0, p1 = 0;
++    if (act.kind == ActKind::CmdSlot || act.kind == ActKind::QuickCmdSlot) {
++      sk = gfx::CtrlHudSlotKind::Cmd;
++      p0 = act.param0;
++      p1 = act.param1;
++    } else if (act.kind == ActKind::ItemSlot || act.kind == ActKind::QuickItemSlot) {
++      sk = gfx::CtrlHudSlotKind::Item;
++      p0 = act.param0;
++    } else if (act.kind == ActKind::HeroPortrait) {
++      sk = gfx::CtrlHudSlotKind::HeroPortrait;
++    } else {
++      return;
++    }
++    for (const auto& ex : out) {
++      if (ex.slot == sk && ex.param0 == p0 && ex.param1 == p1) return;
++    }
++    gfx::CtrlHudBadge b;
++    b.slot = sk;
++    b.param0 = p0;
++    b.param1 = p1;
++    b.glyph = glyph;
++    b.label = label ? label : "";
++    out.push_back(std::move(b));
++  };
++
++  auto fill_layer = [&](const CtrlProfile::ModifierLayer& src, gfx::CtrlOverlayLayer& dst) {
+     dst.has_bindings = src.HasAny();
+     dst.b = FormatCtrlActionShort(src.b);
+     dst.a = FormatCtrlActionShort(src.a);
+@@ -1713,6 +1741,20 @@ void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3, bool
+     dst.rstick_down = FormatCtrlActionShort(src.rstick_down);
+     dst.rstick_left = FormatCtrlActionShort(src.rstick_left);
+     dst.rstick_right = FormatCtrlActionShort(src.rstick_right);
++    push_hud_badge(dst.hud_badges, src.y, "Y");
++    push_hud_badge(dst.hud_badges, src.x, "X");
++    push_hud_badge(dst.hud_badges, src.b, "B");
++    push_hud_badge(dst.hud_badges, src.a, "A");
++    push_hud_badge(dst.hud_badges, src.dpad_left,  "", gfx::CtrlBtnGlyph::ArrowLeft);
++    push_hud_badge(dst.hud_badges, src.dpad_up,    "", gfx::CtrlBtnGlyph::ArrowUp);
++    push_hud_badge(dst.hud_badges, src.dpad_down,  "", gfx::CtrlBtnGlyph::ArrowDown);
++    push_hud_badge(dst.hud_badges, src.dpad_right, "", gfx::CtrlBtnGlyph::ArrowRight);
++    push_hud_badge(dst.hud_badges, src.l1, "L1");
++    push_hud_badge(dst.hud_badges, src.r1, "R1");
++    push_hud_badge(dst.hud_badges, src.l2, "L2");
++    push_hud_badge(dst.hud_badges, src.r2, "R2");
++    push_hud_badge(dst.hud_badges, src.l3, "L3");
++    push_hud_badge(dst.hud_badges, src.r3, "R3");
+   };
+ 
+   // 0 = Select (always enabled because of reserved System chords)
+@@ -1758,10 +1800,54 @@ void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3, bool
+     base.dpad_down  = FormatCtrlActionShort(p.dpad_down);
+     base.dpad_left  = FormatCtrlActionShort(p.dpad_left);
+     base.dpad_right = FormatCtrlActionShort(p.dpad_right);
++    push_hud_badge(base.hud_badges, p.dpad_left,  "", gfx::CtrlBtnGlyph::ArrowLeft);
++    push_hud_badge(base.hud_badges, p.dpad_up,    "", gfx::CtrlBtnGlyph::ArrowUp);
++    push_hud_badge(base.hud_badges, p.dpad_down,  "", gfx::CtrlBtnGlyph::ArrowDown);
++    push_hud_badge(base.hud_badges, p.dpad_right, "", gfx::CtrlBtnGlyph::ArrowRight);
+   } else {
+     const char* m = (p.dpad_mode == DpadMode::Pan) ? "Pan" : "Cur";
+     base.dpad_up = m; base.dpad_down = m; base.dpad_left = m; base.dpad_right = m;
+   }
++  push_hud_badge(base.hud_badges, p.act_y, "Y");
++  push_hud_badge(base.hud_badges, p.act_x, "X");
++  push_hud_badge(base.hud_badges, p.act_b, "B");
++  push_hud_badge(base.hud_badges, p.act_a, "A");
++  push_hud_badge(base.hud_badges, p.act_l1, "L1");
++  push_hud_badge(base.hud_badges, p.act_r1, "R1");
++  push_hud_badge(base.hud_badges, p.act_l2, "L2");
++  push_hud_badge(base.hud_badges, p.act_r2, "R2");
++  push_hud_badge(base.hud_badges, p.act_l3, "L3");
++  push_hud_badge(base.hud_badges, p.act_r3, "R3");
++
++  // Dynamic Base-mode group frames for modifier layers (e.g. L1 -> Inventory 2x3, R1 -> Cmd Row 1-2).
++  static const char* kModNames[5] = {"SEL", "L1", "R1", "L2", "R2"};
++  bool has_inv_frame = false;
++  bool has_cmd_frame = false;
++  for (uint8_t li = 1; li <= 4; ++li) {
++    const auto& badges = d.layers[li].hud_badges;
++    bool any_item = false;
++    bool any_cmd = false;
++    uint8_t cmin = 3, cmax = 0, rmin = 2, rmax = 0;
++    for (const auto& b : badges) {
++      if (b.slot == gfx::CtrlHudSlotKind::Item) {
++        any_item = true;
++      } else if (b.slot == gfx::CtrlHudSlotKind::Cmd) {
++        any_cmd = true;
++        cmin = std::min(cmin, b.param0);
++        cmax = std::max(cmax, b.param0);
++        rmin = std::min(rmin, b.param1);
++        rmax = std::max(rmax, b.param1);
++      }
++    }
++    if (any_item && !has_inv_frame) {
++      has_inv_frame = true;
++      base.hud_frames.push_back({li, 0, 1, 0, 2, gfx::CtrlHudSlotKind::Item, kModNames[li]});
++    }
++    if (any_cmd && !has_cmd_frame) {
++      has_cmd_frame = true;
++      base.hud_frames.push_back({li, cmin, cmax, rmin, rmax, gfx::CtrlHudSlotKind::Cmd, kModNames[li]});
++    }
++  }
+ 
+   gfx::SetCtrlOverlayData(d);
+ }
+@@ -3418,6 +3504,9 @@ void PumpGamepadBridge() {
+   if (want_ov == gfx::CtrlOverlayMode::Hidden && base_overlay_held) {
+     want_ov = gfx::CtrlOverlayMode::Base;
+   }
++  uint32_t ov_game_ui = 0;
++  const bool ov_in_game = safe_rd32(0x6FAB4F80u, ov_game_ui) && ov_game_ui != 0;
++  gfx::SetCtrlOverlayInGame(ov_in_game);
+   gfx::SetCtrlOverlayMode(want_ov);
+ 
+   // Smart Auto-Aim resolution (1-frame deferred sync after HUD slot click),
