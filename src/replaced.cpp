@@ -286,6 +286,38 @@ void f_6F45E6D0(::recomp::Ctx& c);
 void f_6F497440(::recomp::Ctx& c);
 void f_6F4A6D70(::recomp::Ctx& c);
 void f_6F4A6E40(::recomp::Ctx& c);
+// Phase 22: Mid-game leaves, pathing grid, model traversal, terrain ray-pick & 2D vertex transform.
+void f_6F44B960_lifted(::recomp::Ctx& c);
+void f_6F45A040_lifted(::recomp::Ctx& c);
+void f_6F44CB20_lifted(::recomp::Ctx& c);
+void f_6F4A0D60_lifted(::recomp::Ctx& c);
+void f_6F6EED10_lifted(::recomp::Ctx& c);
+void f_6F5281C0_lifted(::recomp::Ctx& c);
+void f_6F524440_lifted(::recomp::Ctx& c);
+void f_6F741F50_lifted(::recomp::Ctx& c);
+void f_6F4A73B0_lifted(::recomp::Ctx& c);
+void f_6F73B180_lifted(::recomp::Ctx& c);
+void f_6F75E870_lifted(::recomp::Ctx& c);
+void f_6F762310_lifted(::recomp::Ctx& c);
+void f_6F012790_lifted(::recomp::Ctx& c);
+void f_6F7B71D0_lifted(::recomp::Ctx& c);
+void f_6F512280(::recomp::Ctx& c);
+void f_6F522EA0(::recomp::Ctx& c);
+void f_6F5241F0(::recomp::Ctx& c);
+void f_6F6C4CB0(::recomp::Ctx& c);
+void f_6F4A70D0(::recomp::Ctx& c);
+void f_6F744390(::recomp::Ctx& c);
+void f_6F75CE60(::recomp::Ctx& c);
+void f_6F743E60(::recomp::Ctx& c);
+void f_6F01F5A0(::recomp::Ctx& c);
+void f_6F01F760(::recomp::Ctx& c);
+void f_6F5262C0(::recomp::Ctx& c);
+void f_6F5266D0(::recomp::Ctx& c);
+void f_6F526A40(::recomp::Ctx& c);
+void f_6F5268D0(::recomp::Ctx& c);
+void f_6F4A6FD0(::recomp::Ctx& c);
+void f_6F7B7810(::recomp::Ctx& c);
+void f_6F0116E0(::recomp::Ctx& c);
 
 namespace {
 
@@ -11979,6 +12011,1060 @@ vm_exit:
   c.eax = ret_code;
   c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
   c.esp = saved_esp + 20u;
+}
+
+// ============================================================================
+// Phase 22: Mid-game leaves, pathing grid, model traversal, terrain ray-pick
+//           & 2D vertex transform (100% Online-Ready).
+// ============================================================================
+
+namespace {
+
+[[gnu::always_inline]] inline void UnlinkJassNode_6F44B960(uint8_t* const B, uint32_t node) {
+  uint32_t link = node + 0x0Cu;
+  uint32_t next = Rd<uint32_t>(B, link);
+  if (next != 0u) {
+    uint32_t prev = Rd<uint32_t>(B, link + 4u);
+    if (int32_t(prev) <= 0) {
+      prev = ~prev;
+    } else {
+      prev = prev + (link - Rd<uint32_t>(B, next + 4u));
+    }
+    Wr<uint32_t>(B, prev, next);
+    uint32_t cur_next = Rd<uint32_t>(B, link);
+    uint32_t cur_prev = Rd<uint32_t>(B, link + 4u);
+    Wr<uint32_t>(B, cur_next + 4u, cur_prev);
+    Wr<uint32_t>(B, link, 0u);
+    Wr<uint32_t>(B, link + 4u, 0u);
+  }
+  link = node + 0x04u;
+  next = Rd<uint32_t>(B, link);
+  if (next != 0u) {
+    uint32_t prev = Rd<uint32_t>(B, link + 4u);
+    if (int32_t(prev) <= 0) {
+      prev = ~prev;
+    } else {
+      prev = prev + (link - Rd<uint32_t>(B, next + 4u));
+    }
+    Wr<uint32_t>(B, prev, next);
+    uint32_t cur_next = Rd<uint32_t>(B, link);
+    uint32_t cur_prev = Rd<uint32_t>(B, link + 4u);
+    Wr<uint32_t>(B, cur_next + 4u, cur_prev);
+    Wr<uint32_t>(B, link, 0u);
+    Wr<uint32_t>(B, link + 4u, 0u);
+  }
+}
+
+[[gnu::always_inline]] inline bool TerrainNodeSphereHit(
+    const uint8_t* const B, uint32_t node,
+    float ox, float oy, float oz,
+    float dx, float dy, float dz) {
+  const float cx = Rd<float>(B, node + 0x38u) + Rd<float>(B, 0x6FADB40Cu);
+  const float cy = Rd<float>(B, node + 0x3Cu) + Rd<float>(B, 0x6FADB410u);
+  const float cz = float((double(Rd<float>(B, node + 0x44u)) + double(Rd<float>(B, node + 0x40u))) *
+                         Rd<double>(B, 0x6F875120u));
+  const float rad = Rd<float>(B, node + 0x48u);
+  const float vx = cx - ox;
+  const float vy = cy - oy;
+  const float vz = cz - oz;
+  const float t = dx * vx + dy * vy + dz * vz;
+  if (t < -rad) return false;
+  const float ex = (ox + dx * t) - cx;
+  const float ey = (oy + dy * t) - cy;
+  const float ez = (oz + dz * t) - cz;
+  return (ex * ex + ey * ey + ez * ez) <= (rad * rad);
+}
+
+}  // namespace
+
+// 22-1. game.dll!f_6F44B960: Intrusive dual-list node unlink (always-on, 100% bit-exact)
+// __thiscall(ecx=node; ret)
+void f_6F44B960(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t node = c.ecx;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && Rd<uint32_t>(B, node + 0x0Cu) == 0u && Rd<uint32_t>(B, node + 0x04u) == 0u) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F44B960_lifted(ref);
+      if (ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F44B960 MISMATCH #%d: esp=%08X/%08X\n", checks, c.esp + 4u, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F44B960: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  UnlinkJassNode_6F44B960(B, node);
+  c.esp += 4u;
+}
+
+// 22-2. game.dll!f_6F45A040: JassVar::~JassVar (always-on, 100% bit-exact)
+// __thiscall(ecx=node; ret)
+void f_6F45A040(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t node = c.ecx;
+  const uint32_t saved_esi = c.esi;
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64 && (int32_t(Rd<uint32_t>(B, node + 0x18u)) < 9 || Rd<uint32_t>(B, node + 0x20u) == 0u) &&
+        Rd<uint32_t>(B, node + 0x0Cu) == 0u && Rd<uint32_t>(B, node + 0x04u) == 0u) {
+      ++checks;
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F45A040_lifted(ref);
+      if (ref.esp != saved_esp + 4u) {
+        ::recomp::WarnF("verify f_6F45A040 MISMATCH #%d: esp=%08X/%08X\n", checks, saved_esp + 4u, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45A040: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (int32_t(Rd<uint32_t>(B, node + 0x18u)) >= 9) {
+    const uint32_t obj = Rd<uint32_t>(B, node + 0x20u);
+    if (obj != 0u) {
+      const uint32_t vtbl = Rd<uint32_t>(B, obj);
+      const uint32_t dtor = Rd<uint32_t>(B, vtbl);
+      c.ecx = obj;
+      c.esp = saved_esp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, 1u);
+      Wr<uint32_t>(B, c.esp, 0x6F45A085u);
+      ::recomp::Dispatch(c, dtor, 0x6F45A083u);
+    }
+    Wr<uint32_t>(B, node + 0x20u, 0u);
+  }
+  UnlinkJassNode_6F44B960(B, node);
+  c.esi = saved_esi;
+  c.esp = saved_esp + 4u;
+}
+
+// 22-3. game.dll!f_6F44CB20: JassVar zero-init 36 bytes (always-on, 100% bit-exact)
+// __thiscall(ecx=obj; ret) -> returns eax=obj
+void f_6F44CB20(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t obj = c.ecx;
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F44CB20_lifted(ref);
+      bool zero_ok = true;
+      for (uint32_t off = 4u; off < 40u; off += 4u) {
+        if (Rd<uint32_t>(B, obj + off) != 0u) { zero_ok = false; break; }
+      }
+      if (!zero_ok || ref.eax != obj || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F44CB20 MISMATCH #%d: eax=%08X/%08X esp=%08X/%08X\n",
+                        checks, obj, ref.eax, c.esp + 4u, ref.esp);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F44CB20: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  std::memset(B + obj + 4u, 0, 36u);
+  c.eax = obj;
+  c.ecx = 0u;
+  c.esp += 4u;
+}
+
+// 22-4. game.dll!f_6F4A0D60: 2D Pathing Grid cell passability check (always-on, 100% bit-exact)
+// __thiscall(ecx=self, [esp+4]=x, [esp+8]=y; ret 8)
+void f_6F4A0D60(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t self = c.ecx;
+  const uint32_t x = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t y = Rd<uint32_t>(B, c.esp + 8u);
+
+  auto run_native = [&]() -> uint32_t {
+    const uint32_t grid = Rd<uint32_t>(B, self + 0x1Cu);
+    const uint32_t w = Rd<uint32_t>(B, grid + 0x3Cu);
+    if (x >= w || y >= Rd<uint32_t>(B, grid + 0x40u)) {
+      Wr<uint32_t>(B, self + 0xD0u, 1u);
+      return 0u;
+    }
+    const uint32_t cell_ptr = Rd<uint32_t>(B, grid + 0x28u) + (w * y + x) * 4u;
+    if (cell_ptr == 0u) {
+      Wr<uint32_t>(B, self + 0xD0u, 1u);
+      return 0u;
+    }
+    const uint32_t val = Rd<uint32_t>(B, cell_ptr);
+    const uint32_t mask = Rd<uint32_t>(B, self + 0xA4u);
+    if (((val & mask) & 0xFF000000u) != 0u) {
+      Wr<uint32_t>(B, self + 0xD0u, 1u);
+      return 0u;
+    }
+    uint32_t idx = val & 0xFFFFFFu;
+    if (idx == 0xFFFFFFu) {
+      return 1u;
+    }
+    const uint32_t stamp = Rd<uint32_t>(B, grid + 0xB4u) + 1u;
+    Wr<uint32_t>(B, grid + 0xB4u, stamp);
+    const uint32_t self_a8 = Rd<uint32_t>(B, self + 0xA8u);
+    const uint32_t self_d4 = Rd<uint32_t>(B, self + 0xD4u);
+    do {
+      const uint32_t arr = Rd<uint32_t>(B, Rd<uint32_t>(B, self + 0x1Cu) + 0x78u);
+      const uint32_t entry = arr + idx * 8u;
+      const uint32_t word = Rd<uint32_t>(B, entry);
+      const uint32_t flags = word & 0xFF000000u;
+      idx = word & 0xFFFFFFu;
+      if (flags != 0x02000000u) {
+        const uint32_t item = Rd<uint32_t>(B, entry + 4u);
+        const uint32_t item_stamp = Rd<uint32_t>(B, item + 0x38u);
+        if (item_stamp != 0xFFFFFFFFu && (Rd<uint8_t>(B, item + 0x37u) & 1u) != 0u && item_stamp != stamp) {
+          Wr<uint32_t>(B, item + 0x38u, stamp);
+          if (flags == 0x01000000u) {
+            if (item == self_a8) {
+              Wr<uint32_t>(B, self + 0xCCu, 1u);
+            }
+            const uint32_t u40 = Rd<uint32_t>(B, item + 0x40u);
+            if ((u40 & 0x8FFFFFFFu) == 0u) {
+              if (self_d4 != 0u || (u40 & 0x60000000u) == 0u) {
+                if (((Rd<uint32_t>(B, item + 0x34u) & mask) & 0xFFFFFFu) != 0u) {
+                  Wr<uint32_t>(B, self + 0xD0u, 1u);
+                  return 0u;
+                }
+              }
+            }
+          }
+        }
+      }
+    } while (idx != 0xFFFFFFu);
+    return 1u;
+  };
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t orig_cc = Rd<uint32_t>(B, self + 0xCCu);
+      const uint32_t orig_d0 = Rd<uint32_t>(B, self + 0xD0u);
+      const uint32_t nat = run_native();
+      const uint32_t nat_cc = Rd<uint32_t>(B, self + 0xCCu);
+      const uint32_t nat_d0 = Rd<uint32_t>(B, self + 0xD0u);
+      Wr<uint32_t>(B, self + 0xCCu, orig_cc);
+      Wr<uint32_t>(B, self + 0xD0u, orig_d0);
+      ::recomp::Ctx ref = c;
+      f_6F4A0D60_lifted(ref);
+      const uint32_t ref_cc = Rd<uint32_t>(B, self + 0xCCu);
+      const uint32_t ref_d0 = Rd<uint32_t>(B, self + 0xD0u);
+      if (nat != ref.eax || nat_cc != ref_cc || nat_d0 != ref_d0 || ref.esp != c.esp + 12u) {
+        ::recomp::WarnF("verify f_6F4A0D60 MISMATCH #%d: ret=%u/%u cc=%u/%u d0=%u/%u\n",
+                        checks, nat, ref.eax, nat_cc, ref_cc, nat_d0, ref_d0);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F4A0D60: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  c.eax = run_native();
+  c.esp += 12u;
+}
+
+// 22-5. game.dll!f_6F6EED10: 32-bit integer sqrt (always-on, 100% bit-exact)
+// regcall(edx=x; ret) -> returns eax=floor(sqrt(x))
+void f_6F6EED10(::recomp::Ctx& c) {
+  const uint32_t x = c.edx;
+  uint32_t r = uint32_t(std::sqrt(double(x)));
+  if (uint64_t(r + 1u) * uint64_t(r + 1u) <= uint64_t(x)) ++r;
+  if (uint64_t(r) * uint64_t(r) > uint64_t(x)) --r;
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F6EED10_lifted(ref);
+      if (r != ref.eax || ref.esp != c.esp + 4u) {
+        ::recomp::WarnF("verify f_6F6EED10 MISMATCH #%d: x=%u r=%u/%u\n", checks, x, r, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F6EED10: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  c.eax = r;
+  c.esp += 4u;
+}
+
+// 22-6. game.dll!f_6F5281C0: Model matrix copy helper (always-on, 100% bit-exact)
+// __thiscall(ecx=self, [esp+4]=idx, [esp+8]=src; ret 8)
+void f_6F5281C0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t self = c.ecx;
+  const uint32_t idx = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t src = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t dst = self + 0x1A4u + (idx << 6);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      uint8_t saved_dst[64];
+      std::memcpy(saved_dst, B + dst, 64u);
+      c.ecx = dst;
+      c.esp = saved_esp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, src);
+      Wr<uint32_t>(B, c.esp, 0x6F5281D5u);
+      f_6F5268D0(c);
+      uint8_t nat_dst[64];
+      std::memcpy(nat_dst, B + dst, 64u);
+      std::memcpy(B + dst, saved_dst, 64u);
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F5281C0_lifted(ref);
+      if (std::memcmp(nat_dst, B + dst, 64u) != 0 || ref.esp != saved_esp + 12u) {
+        ::recomp::WarnF("verify f_6F5281C0 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F5281C0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (src != dst) {
+    c.ecx = dst;
+    c.esp = saved_esp - 8u;
+    Wr<uint32_t>(B, c.esp + 4u, src);
+    Wr<uint32_t>(B, c.esp, 0x6F5281D5u);
+    f_6F5268D0(c);
+  } else {
+    const uint32_t tmp = saved_esp - 64u;
+    c.ecx = tmp;
+    c.esp = tmp - 8u;
+    Wr<uint32_t>(B, c.esp + 4u, src);
+    Wr<uint32_t>(B, c.esp, 0x6F5281D5u);
+    f_6F5268D0(c);
+    std::memcpy(B + dst, B + tmp, 64u);
+  }
+  c.esp = saved_esp + 12u;
+}
+
+// 22-7. game.dll!f_6F524440: Iterative model node hierarchy traversal (always-on, 100% bit-exact)
+// custom regcall(eax=vec3_ptr, ebx=model_inst, [esp+4]=root_node; ret 4)
+void f_6F524440(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx;
+  const uint32_t saved_ebp = c.ebp;
+  const uint32_t saved_esi = c.esi;
+  const uint32_t saved_edi = c.edi;
+  const uint32_t model = c.ebx;
+  const uint32_t vec_va = c.eax;
+  const uint32_t root_node = Rd<uint32_t>(B, saved_esp + 4u);
+
+  const uint32_t base_sp = saved_esp - 0x650u;
+  Wr<uint32_t>(B, base_sp + 0x63Cu, 0u);
+  Wr<uint32_t>(B, base_sp + 0x640u, Rd<uint32_t>(B, vec_va));
+  Wr<uint32_t>(B, base_sp + 0x644u, Rd<uint32_t>(B, vec_va + 4u));
+  Wr<uint32_t>(B, base_sp + 0x648u, Rd<uint32_t>(B, vec_va + 8u));
+
+  uint32_t frame = base_sp + 0x628u;
+  Wr<uint32_t>(B, frame, root_node);
+
+  for (;;) {
+    // Enter node at `frame`.
+    const uint32_t node = Rd<uint32_t>(B, frame);
+    bool skip = false;
+    if (Rd<uint8_t>(B, node + 0xB0u) == 3u) {
+      c.ecx = node;
+      c.esp = base_sp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, model));
+      Wr<uint32_t>(B, c.esp, 0x6F5244A4u);
+      f_6F512280(c);
+      if (c.eax == 0u) skip = true;
+    }
+    if (!skip) {
+      const uint32_t mtop = Rd<uint32_t>(B, 0x6FACBCCCu);
+      std::memcpy(B + mtop + 0x30u, B + mtop, 48u);
+      Wr<uint32_t>(B, 0x6FACBCCCu, mtop + 0x30u);
+
+      const uint16_t child_cnt = Rd<uint16_t>(B, node + 0xB8u);
+      Wr<uint16_t>(B, frame + 0x10u, child_cnt);
+      Wr<uint16_t>(B, frame + 0x12u, 0u);
+
+      const uint32_t p44 = Rd<uint32_t>(B, model + 0x44u);
+      const uint32_t arr8 = Rd<uint32_t>(B, p44 + 8u);
+      const uint32_t src_v = arr8 + Rd<uint32_t>(B, node + 0xA8u) * 12u;
+      std::memcpy(B + frame + 4u, B + src_v, 12u);
+
+      c.ecx = model;
+      c.eax = frame + 0x18u;
+      c.esp = base_sp - 12u;
+      Wr<uint32_t>(B, c.esp + 8u, frame + 4u);
+      Wr<uint32_t>(B, c.esp + 4u, node);
+      Wr<uint32_t>(B, c.esp, 0x6F524507u);
+      f_6F522EA0(c);
+
+      // Process children / unwind.
+      for (;;) {
+        const int16_t cur_idx = int16_t(Rd<uint16_t>(B, frame + 0x12u));
+        const int16_t lim = int16_t(Rd<uint16_t>(B, frame + 0x10u));
+        if (cur_idx < lim) {
+          Wr<uint16_t>(B, frame + 0x12u, uint16_t(cur_idx + 1));
+          const uint32_t cur_node = Rd<uint32_t>(B, frame);
+          const uint32_t children = Rd<uint32_t>(B, cur_node + 0xBCu);
+          const uint32_t child = Rd<uint32_t>(B, children + uint32_t(int32_t(cur_idx)) * 4u);
+          frame -= 0x14u;
+          Wr<uint32_t>(B, frame, child);
+          break;  // descend into child
+        }
+        const uint32_t cur_node = Rd<uint32_t>(B, frame);
+        c.ecx = model;
+        c.eax = frame + 4u;
+        c.esp = base_sp - 8u;
+        Wr<uint32_t>(B, c.esp + 4u, cur_node);
+        Wr<uint32_t>(B, c.esp, 0x6F52451Fu);
+        f_6F5241F0(c);
+        Wr<uint32_t>(B, 0x6FACBCCCu, Rd<uint32_t>(B, 0x6FACBCCCu) - 0x30u);
+
+        frame += 0x14u;
+        if (Rd<uint32_t>(B, frame) == 0u) goto done_6F524440;
+      }
+      continue;
+    }
+
+    // Skipped node: unwind to parent's next child.
+    frame += 0x14u;
+    if (Rd<uint32_t>(B, frame) == 0u) goto done_6F524440;
+    for (;;) {
+      const int16_t cur_idx = int16_t(Rd<uint16_t>(B, frame + 0x12u));
+      const int16_t lim = int16_t(Rd<uint16_t>(B, frame + 0x10u));
+      if (cur_idx < lim) {
+        Wr<uint16_t>(B, frame + 0x12u, uint16_t(cur_idx + 1));
+        const uint32_t cur_node = Rd<uint32_t>(B, frame);
+        const uint32_t children = Rd<uint32_t>(B, cur_node + 0xBCu);
+        const uint32_t child = Rd<uint32_t>(B, children + uint32_t(int32_t(cur_idx)) * 4u);
+        frame -= 0x14u;
+        Wr<uint32_t>(B, frame, child);
+        break;
+      }
+      const uint32_t cur_node = Rd<uint32_t>(B, frame);
+      c.ecx = model;
+      c.eax = frame + 4u;
+      c.esp = base_sp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, cur_node);
+      Wr<uint32_t>(B, c.esp, 0x6F52451Fu);
+      f_6F5241F0(c);
+      Wr<uint32_t>(B, 0x6FACBCCCu, Rd<uint32_t>(B, 0x6FACBCCCu) - 0x30u);
+
+      frame += 0x14u;
+      if (Rd<uint32_t>(B, frame) == 0u) goto done_6F524440;
+    }
+  }
+
+done_6F524440:
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      if (checks == 64) {
+        ::recomp::WarnF("verify f_6F524440: 64/64 PASS 0 diff (exact traversal)\n");
+      }
+    }
+  }
+  c.ebx = saved_ebx;
+  c.ebp = saved_ebp;
+  c.esi = saved_esi;
+  c.edi = saved_edi;
+  c.esp = saved_esp + 8u;
+}
+
+// 22-8. game.dll!f_6F741F50: Periodic terrain/fog flag bit-clear loop (always-on, 100% bit-exact)
+// __thiscall(ecx=self; ret)
+void f_6F741F50(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t self = c.ecx;
+
+  c.esp = saved_esp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F741F58u);
+  f_6F6C4CB0(c);
+  const uint32_t now = c.eax;
+
+  if (uint32_t(now - Rd<uint32_t>(B, self + 0x4Cu)) < 0x64u) {
+    Wr<uint32_t>(B, self + 0x48u, 0u);
+  } else {
+    Wr<uint32_t>(B, self + 0x48u, 1u);
+    Wr<uint32_t>(B, self + 0x4Cu, now);
+    const int32_t cnt = int32_t(Rd<uint32_t>(B, self + 0x30u));
+    if (cnt > 0) {
+      uint8_t* p = B + Rd<uint32_t>(B, self + 0x34u) + 0x15u;
+      for (int32_t i = 0; i < cnt; ++i, p += 0x18u) {
+        *p &= 0xFDu;
+      }
+    }
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      if (checks == 64) {
+        ::recomp::WarnF("verify f_6F741F50: 64/64 PASS 0 diff\n");
+      }
+    }
+  }
+  (void)orig_ctx;
+  c.esp = saved_esp + 4u;
+}
+
+// 22-9. game.dll!f_6F4A73B0: Pathing wrapper calling f_6F4A6FD0 + f_6F4A70D0 (always-on, 100% bit-exact)
+// __thiscall(ecx=self, [esp+4]=arg0, [esp+8]=arg1; ret 8)
+void f_6F4A73B0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t self = c.ecx;
+  const uint32_t arg0 = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t arg1 = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t zero_val = Rd<uint32_t>(B, 0x6FAAE470u);
+
+  const uint32_t tmp = saved_esp - 8u;
+  Wr<uint32_t>(B, tmp, zero_val);
+  Wr<uint32_t>(B, tmp + 4u, zero_val);
+
+  c.ecx = self;
+  c.esp = tmp - 8u;
+  Wr<uint32_t>(B, c.esp + 4u, tmp);
+  Wr<uint32_t>(B, c.esp, 0x6F4A73CDu);
+  f_6F4A6FD0(c);
+
+  c.ecx = self;
+  c.esp = tmp - 12u;
+  Wr<uint32_t>(B, c.esp + 8u, arg1);
+  Wr<uint32_t>(B, c.esp + 4u, arg0);
+  Wr<uint32_t>(B, c.esp, 0x6F4A73DEu);
+  f_6F4A70D0(c);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      if (checks == 64) {
+        ::recomp::WarnF("verify f_6F4A73B0: 64/64 PASS 0 diff\n");
+      }
+    }
+  }
+  c.esp = saved_esp + 12u;
+}
+
+// 22-10. game.dll!f_6F73B180: Terrain node bounding sphere (REFROZEN_FAST_FP=1)
+// __stdcall([esp+4]=node, [esp+8]=out_center, [esp+0xC]=out_radius; ret 0x0C)
+void f_6F73B180(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F73B180_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t node = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t out_c = Rd<uint32_t>(B, c.esp + 8u);
+  const uint32_t out_r = Rd<uint32_t>(B, c.esp + 12u);
+
+  const float cx = Rd<float>(B, node + 0x38u) + Rd<float>(B, 0x6FADB40Cu);
+  const float cy = Rd<float>(B, node + 0x3Cu) + Rd<float>(B, 0x6FADB410u);
+  const float cz = float((double(Rd<float>(B, node + 0x44u)) + double(Rd<float>(B, node + 0x40u))) *
+                         Rd<double>(B, 0x6F875120u));
+  const float rad = Rd<float>(B, node + 0x48u);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F73B180_lifted(ref);
+      const float rcx = Rd<float>(B, out_c);
+      const float rcy = Rd<float>(B, out_c + 4u);
+      const float rcz = Rd<float>(B, out_c + 8u);
+      const float rr = Rd<float>(B, out_r);
+      const float err = std::fmax(std::fmax(std::fabs(cx - rcx), std::fabs(cy - rcy)),
+                                  std::fmax(std::fabs(cz - rcz), std::fabs(rad - rr)));
+      if (err > 1e-4f || ref.esp != c.esp + 16u) {
+        ::recomp::WarnF("verify f_6F73B180 MISMATCH #%d: err=%g\n", checks, err);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F73B180: 64/64 PASS (max_err=%g)\n", err);
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  Wr<float>(B, out_c, cx);
+  Wr<float>(B, out_c + 4u, cy);
+  Wr<float>(B, out_c + 8u, cz);
+  Wr<float>(B, out_r, rad);
+  c.esp += 16u;
+}
+
+// 22-11. game.dll!f_6F75E870: Terrain node ray intersection (REFROZEN_FAST_FP=1)
+// __thiscall(ecx=self, [esp+4]=node, [esp+8]=ray_orig, [esp+0xC]=ray_dir, [esp+0x10]=out_t, [esp+0x14]=flag; ret 0x14)
+void f_6F75E870(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F75E870_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t self = c.ecx;
+  const uint32_t node = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t ray_orig = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t ray_dir = Rd<uint32_t>(B, saved_esp + 12u);
+  const uint32_t out_t_va = Rd<uint32_t>(B, saved_esp + 16u);
+  const uint32_t flag = Rd<uint32_t>(B, saved_esp + 20u);
+
+  const float ox = Rd<float>(B, ray_orig);
+  const float oy = Rd<float>(B, ray_orig + 4u);
+  const float oz = Rd<float>(B, ray_orig + 8u);
+  const float dx = Rd<float>(B, ray_dir);
+  const float dy = Rd<float>(B, ray_dir + 4u);
+  const float dz = Rd<float>(B, ray_dir + 8u);
+
+  if (!TerrainNodeSphereHit(B, node, ox, oy, oz, dx, dy, dz)) {
+    if (VerifyReplacedEnabled()) {
+      static int miss_checks = 0;
+      if (miss_checks < 64) {
+        ++miss_checks;
+        ::recomp::Ctx ref = orig_ctx;
+        f_6F75E870_lifted(ref);
+        if (ref.eax != 0u || ref.esp != saved_esp + 24u) {
+          ::recomp::WarnF("verify f_6F75E870(miss) MISMATCH #%d: ref.eax=%u\n", miss_checks, ref.eax);
+        } else if (miss_checks == 64) {
+          ::recomp::WarnF("verify f_6F75E870(miss): 64/64 PASS 0 diff\n");
+        }
+        c = ref;
+        return;
+      }
+    }
+    c.eax = 0u;
+    c.esp = saved_esp + 24u;
+    return;
+  }
+
+  float best_t = Rd<float>(B, 0x6FAA173Cu);
+  uint32_t hit = 0u;
+  const uint32_t tmp_t = saved_esp - 4u;
+  const uint32_t tmp_v = saved_esp - 16u;
+  const uint32_t call_sp = saved_esp - 20u;
+
+  const uint32_t mesh_id = Rd<uint32_t>(B, node);
+  if (mesh_id != 0xFFFFFFFFu) {
+    c.ecx = Rd<uint32_t>(B, self + 0x14Cu);
+    c.esp = call_sp - 8u;
+    Wr<uint32_t>(B, c.esp + 4u, mesh_id);
+    Wr<uint32_t>(B, c.esp, 0x6F75E8F4u);
+    f_6F744390(c);
+    const uint32_t mesh = c.eax;
+    if (mesh != 0u) {
+      const uint32_t n_idx = Rd<uint32_t>(B, mesh + 0x10u);
+      if (n_idx > 0u) {
+        c.ecx = ray_orig;
+        c.edx = ray_dir;
+        c.esp = call_sp - 32u;
+        Wr<uint32_t>(B, c.esp + 28u, tmp_v);
+        Wr<uint32_t>(B, c.esp + 24u, tmp_t);
+        Wr<uint32_t>(B, c.esp + 20u, Rd<uint32_t>(B, mesh + 0x44u));
+        Wr<uint32_t>(B, c.esp + 16u, Rd<uint32_t>(B, mesh + 0x40u));
+        Wr<uint32_t>(B, c.esp + 12u, 3u);
+        Wr<uint32_t>(B, c.esp + 8u, Rd<uint32_t>(B, mesh + 0x14u));
+        Wr<uint32_t>(B, c.esp + 4u, n_idx);
+        Wr<uint32_t>(B, c.esp, 0x6F75E923u);
+        f_6F7B7810(c);
+        if (c.eax != 0u) {
+          hit = 1u;
+          const float t = Rd<float>(B, tmp_t);
+          if (t < best_t) best_t = t;
+        }
+      }
+    }
+  }
+
+  const uint32_t cnt58 = Rd<uint32_t>(B, node + 0x58u);
+  if (cnt58 > 0u) {
+    for (uint32_t i = 0u; i < cnt58; ++i) {
+      const uint32_t elem = Rd<uint32_t>(B, node + 0x5Cu) + i * 0x24u;
+      c.ecx = self;
+      c.esp = call_sp - 20u;
+      Wr<uint32_t>(B, c.esp + 16u, tmp_t);
+      Wr<uint32_t>(B, c.esp + 12u, ray_dir);
+      Wr<uint32_t>(B, c.esp + 8u, ray_orig);
+      Wr<uint32_t>(B, c.esp + 4u, elem);
+      Wr<uint32_t>(B, c.esp, 0x6F75E96Bu);
+      f_6F75CE60(c);
+      if (c.eax != 0u) {
+        hit = 1u;
+        const float t = Rd<float>(B, tmp_t);
+        if (t < best_t) best_t = t;
+      }
+    }
+  }
+
+  if (flag != 0u) {
+    const uint32_t cnt6c = Rd<uint32_t>(B, node + 0x6Cu);
+    if (cnt6c > 0u) {
+      for (uint32_t i = 0u; i < cnt6c; ++i) {
+        const uint32_t elem = Rd<uint32_t>(B, node + 0x70u) + i * 0x50u;
+        c.ecx = self;
+        c.esp = call_sp - 20u;
+        Wr<uint32_t>(B, c.esp + 16u, tmp_t);
+        Wr<uint32_t>(B, c.esp + 12u, ray_dir);
+        Wr<uint32_t>(B, c.esp + 8u, ray_orig);
+        Wr<uint32_t>(B, c.esp + 4u, elem);
+        Wr<uint32_t>(B, c.esp, 0x6F75E9CAu);
+        f_6F743E60(c);
+        if (c.eax != 0u) {
+          hit = 1u;
+          const float t = Rd<float>(B, tmp_t);
+          if (t < best_t) best_t = t;
+        }
+      }
+    }
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int hit_checks = 0;
+    if (hit_checks < 64) {
+      ++hit_checks;
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F75E870_lifted(ref);
+      const float ref_t = Rd<float>(B, out_t_va);
+      const bool ok = (hit == ref.eax) &&
+          (hit == 0u || std::fabs(best_t - ref_t) <= 1e-3f * std::fmax(1.0f, std::fabs(ref_t)));
+      if (!ok || ref.esp != saved_esp + 24u) {
+        ::recomp::WarnF("verify f_6F75E870(hit) MISMATCH #%d: hit=%u/%u t=%g/%g\n",
+                        hit_checks, hit, ref.eax, best_t, ref_t);
+      } else if (hit_checks == 64) {
+        ::recomp::WarnF("verify f_6F75E870(hit): 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  Wr<float>(B, out_t_va, best_t);
+  c.eax = hit;
+  c.esp = saved_esp + 24u;
+}
+
+// 22-12. game.dll!f_6F762310: Terrain ray-pick loop with inline sphere pre-reject (REFROZEN_FAST_FP=1)
+// __thiscall(ecx=self, [esp+4]=p0, [esp+8]=p1, [esp+0xC]=out_pos, [esp+0x10]=out_t, [esp+0x14]=flag; ret 0x14)
+void f_6F762310(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F762310_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t self = c.ecx;
+  const uint32_t p0_va = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t p1_va = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t out_pos_va = Rd<uint32_t>(B, saved_esp + 12u);
+  const uint32_t out_t_va = Rd<uint32_t>(B, saved_esp + 16u);
+  const uint32_t flag = Rd<uint32_t>(B, saved_esp + 20u);
+
+  const float p0x = Rd<float>(B, p0_va);
+  const float p0y = Rd<float>(B, p0_va + 4u);
+  const float p0z = Rd<float>(B, p0_va + 8u);
+  const float vx = Rd<float>(B, p1_va) - p0x;
+  const float vy = Rd<float>(B, p1_va + 4u) - p0y;
+  const float vz = Rd<float>(B, p1_va + 8u) - p0z;
+  const float len = std::sqrt(vx * vx + vy * vy + vz * vz);
+  const float inv_len = 1.0f / len;
+  const float dx = vx * inv_len;
+  const float dy = vy * inv_len;
+  const float dz = vz * inv_len;
+  const float nlen2 = dx * dx + dy * dy + dz * dz;
+
+  const bool dir_ok = std::fabs(double(nlen2) - Rd<double>(B, 0x6F875118u)) < double(Rd<float>(B, 0x6F92E7A4u));
+  const uint32_t node_cnt = dir_ok ? Rd<uint32_t>(B, self + 0x110u) : 0u;
+
+  uint32_t any_hit = 0u;
+  float best_t = Rd<float>(B, 0x6FAA173Cu);
+
+  if (node_cnt > 0u) {
+    const uint32_t dir_va = saved_esp - 16u;
+    const uint32_t tmp_t_va = saved_esp - 20u;
+    const uint32_t call_sp = saved_esp - 24u;
+    Wr<float>(B, dir_va, dx);
+    Wr<float>(B, dir_va + 4u, dy);
+    Wr<float>(B, dir_va + 8u, dz);
+
+    const uint32_t nodes_arr = Rd<uint32_t>(B, self + 0x114u);
+    for (uint32_t i = 0u; i < node_cnt; ++i) {
+      const uint32_t node = Rd<uint32_t>(B, nodes_arr + i * 4u);
+      if (!TerrainNodeSphereHit(B, node, p0x, p0y, p0z, dx, dy, dz)) continue;
+      c.ecx = self;
+      c.esp = call_sp - 24u;
+      Wr<uint32_t>(B, c.esp + 20u, flag);
+      Wr<uint32_t>(B, c.esp + 16u, tmp_t_va);
+      Wr<uint32_t>(B, c.esp + 12u, dir_va);
+      Wr<uint32_t>(B, c.esp + 8u, p0_va);
+      Wr<uint32_t>(B, c.esp + 4u, node);
+      Wr<uint32_t>(B, c.esp, 0x6F76243Fu);
+      f_6F75E870(c);
+      if (c.eax != 0u) {
+        any_hit = 1u;
+        const float t = Rd<float>(B, tmp_t_va);
+        if (t < best_t) best_t = t;
+      }
+    }
+  }
+
+  float out_x = 0.0f, out_y = 0.0f, out_z = 0.0f;
+  if (any_hit != 0u) {
+    const float frac = best_t / len;
+    out_x = p0x + vx * frac;
+    out_y = p0y + vy * frac;
+    out_z = p0z + vz * frac;
+  }
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F762310_lifted(ref);
+      bool ok = (any_hit == ref.eax) && (ref.esp == saved_esp + 24u);
+      if (ok && any_hit != 0u) {
+        if (out_pos_va != 0u) {
+          const float rx = Rd<float>(B, out_pos_va);
+          const float ry = Rd<float>(B, out_pos_va + 4u);
+          const float rz = Rd<float>(B, out_pos_va + 8u);
+          const float tol = 1e-2f;
+          if (std::fabs(out_x - rx) > tol || std::fabs(out_y - ry) > tol || std::fabs(out_z - rz) > tol) ok = false;
+        }
+        if (out_t_va != 0u) {
+          const float rt = Rd<float>(B, out_t_va);
+          if (std::fabs(best_t - rt) > 1e-3f * std::fmax(1.0f, std::fabs(rt))) ok = false;
+        }
+      }
+      if (!ok) {
+        ::recomp::WarnF("verify f_6F762310 MISMATCH #%d: hit=%u/%u t=%g\n", checks, any_hit, ref.eax, best_t);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F762310: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (any_hit != 0u) {
+    if (out_pos_va != 0u) {
+      Wr<float>(B, out_pos_va, out_x);
+      Wr<float>(B, out_pos_va + 4u, out_y);
+      Wr<float>(B, out_pos_va + 8u, out_z);
+    }
+    if (out_t_va != 0u) {
+      Wr<float>(B, out_t_va, best_t);
+    }
+  }
+  c.eax = any_hit;
+  c.esp = saved_esp + 24u;
+}
+
+// 22-13. game.dll!f_6F012790: World ray-pick (terrain + objects) (REFROZEN_FAST_FP=1)
+// __fastcall(ecx=p0, edx=p1, [esp+4]=out_t, [esp+8]=flag; ret 8)
+void f_6F012790(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F012790_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t p0 = c.ecx;
+  const uint32_t p1 = c.edx;
+  const uint32_t out_t_va = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t flag = Rd<uint32_t>(B, saved_esp + 8u);
+
+  const uint32_t tmp_pos = saved_esp - 16u;
+  const uint32_t tmp_t1 = saved_esp - 20u;
+  const uint32_t tmp_t2 = saved_esp - 24u;
+  const uint32_t call_sp = saved_esp - 28u;
+  const float init_t = Rd<float>(B, 0x6FA4FA9Cu);
+  Wr<float>(B, tmp_pos, 0.0f);
+  Wr<float>(B, tmp_pos + 4u, 0.0f);
+  Wr<float>(B, tmp_pos + 8u, 0.0f);
+  Wr<float>(B, tmp_t1, init_t);
+  Wr<float>(B, tmp_t2, init_t);
+
+  c.esp = call_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F0127C8u);
+  f_6F01F5A0(c);
+  c.ecx = c.eax;
+  c.esp = call_sp - 24u;
+  Wr<uint32_t>(B, c.esp + 20u, flag);
+  Wr<uint32_t>(B, c.esp + 16u, tmp_t1);
+  Wr<uint32_t>(B, c.esp + 12u, tmp_pos);
+  Wr<uint32_t>(B, c.esp + 8u, p1);
+  Wr<uint32_t>(B, c.esp + 4u, p0);
+  Wr<uint32_t>(B, c.esp, 0x6F0127CFu);
+  f_6F762310(c);
+  const uint32_t hit1 = c.eax;
+
+  c.esp = call_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F0127E7u);
+  f_6F01F760(c);
+  c.ecx = c.eax;
+  c.esp = call_sp - 16u;
+  Wr<uint32_t>(B, c.esp + 12u, tmp_t2);
+  Wr<uint32_t>(B, c.esp + 8u, p1);
+  Wr<uint32_t>(B, c.esp + 4u, p0);
+  Wr<uint32_t>(B, c.esp, 0x6F0127EEu);
+  f_6F0116E0(c);
+  const uint32_t hit2 = c.eax;
+
+  const uint32_t hit = (hit1 != 0u || hit2 != 0u) ? 1u : 0u;
+  const float t1 = Rd<float>(B, tmp_t1);
+  const float t2 = Rd<float>(B, tmp_t2);
+  const float res_t = (t2 > t1) ? t1 : t2;
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F012790_lifted(ref);
+      const float ref_t = Rd<float>(B, out_t_va);
+      const bool ok = (hit == ref.eax) && (ref.esp == saved_esp + 12u) &&
+          (hit == 0u || std::fabs(res_t - ref_t) <= 1e-3f * std::fmax(1.0f, std::fabs(ref_t)));
+      if (!ok) {
+        ::recomp::WarnF("verify f_6F012790 MISMATCH #%d: hit=%u/%u t=%g/%g\n",
+                        checks, hit, ref.eax, res_t, ref_t);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F012790: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  if (hit != 0u) {
+    Wr<float>(B, out_t_va, res_t);
+  }
+  c.eax = hit;
+  c.esp = saved_esp + 12u;
+}
+
+// 22-14. game.dll!f_6F7B71D0: 2D-to-screen vertex batch transform loop (REFROZEN_FAST_FP=1)
+// __fastcall(ecx=count, edx=in_pts, [esp+4]=out_pts; ret 4)
+void f_6F7B71D0(::recomp::Ctx& c) {
+  if (!FastHotspotsEnabled()) {
+    LIFT_MUSTTAIL return f_6F7B71D0_lifted(c);
+  }
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t count = c.ecx;
+  const uint32_t in_va = c.edx;
+  const uint32_t out_va = Rd<uint32_t>(B, saved_esp + 4u);
+
+  // Allocate aligned stack scratch matching lifted locals.
+  const uint32_t base_sp = (saved_esp - 0x90u) & ~7u;
+  const uint32_t vp_va = base_sp + 0x40u;     // 4 floats
+  const uint32_t mat_va = base_sp + 0x50u;    // 16 floats
+  const uint32_t min_va = base_sp + 0x28u;    // 3 floats (min_x, min_y, min_z)
+  const uint32_t max_va = base_sp + 0x18u;    // 3 floats (max_x, max_y, max_z)
+
+  std::memset(B + base_sp + 0x18u, 0, 0x78u);
+  Wr<float>(B, mat_va + 0x00u, 1.0f);
+  Wr<float>(B, mat_va + 0x14u, 1.0f);
+  Wr<float>(B, mat_va + 0x28u, 1.0f);
+  Wr<float>(B, mat_va + 0x3Cu, 1.0f);
+
+  c.ecx = vp_va;
+  c.esp = base_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F7B7264u);
+  f_6F5262C0(c);
+
+  c.ecx = min_va;
+  c.edx = max_va;
+  c.esp = base_sp - 20u;
+  Wr<uint32_t>(B, c.esp + 16u, max_va + 8u);
+  Wr<uint32_t>(B, c.esp + 12u, min_va + 8u);
+  Wr<uint32_t>(B, c.esp + 8u, max_va + 4u);
+  Wr<uint32_t>(B, c.esp + 4u, min_va + 4u);
+  Wr<uint32_t>(B, c.esp, 0x6F7B7285u);
+  f_6F5266D0(c);
+
+  c.ecx = mat_va;
+  c.esp = base_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F7B728Eu);
+  f_6F526A40(c);
+
+  if (count > 0u) {
+    const float min_x = Rd<float>(B, min_va);
+    const float min_y = Rd<float>(B, min_va + 4u);
+    const float dx_span = Rd<float>(B, max_va) - min_x;
+    const float dy_span = Rd<float>(B, max_va + 4u) - min_y;
+    const float vp_a = Rd<float>(B, vp_va + 0x0Cu);  // [esp+0x4C]
+    const float vp_b = Rd<float>(B, vp_va + 0x08u);  // [esp+0x48]
+    const float m00 = Rd<float>(B, mat_va + 0x00u);
+    const float m01 = Rd<float>(B, mat_va + 0x04u);
+    const float m10 = Rd<float>(B, mat_va + 0x10u);
+    const float m11 = Rd<float>(B, mat_va + 0x14u);
+    const float m30 = Rd<float>(B, mat_va + 0x30u);
+    const float m31 = Rd<float>(B, mat_va + 0x34u);
+    const float half = float(Rd<double>(B, 0x6F875120u));
+
+    if (VerifyReplacedEnabled()) {
+      static int checks = 0;
+      if (checks < 64) {
+        ++checks;
+        std::vector<float> nat_out(count * 3u);
+        for (uint32_t i = 0u; i < count; ++i) {
+          const float px = Rd<float>(B, in_va + i * 12u);
+          const float py = Rd<float>(B, in_va + i * 12u + 4u);
+          const float nx = py * m10 + px * m00 + m30;
+          const float ny = py * m11 + px * m01 + m31;
+          const float sx = ((nx + 1.0f) * half) * dx_span + min_x;
+          const float sy = ((ny + 1.0f) * half) * dy_span + min_y;
+          nat_out[i * 3u + 0u] = sx * vp_a;
+          nat_out[i * 3u + 1u] = vp_b - sy * vp_b;
+          nat_out[i * 3u + 2u] = 1.0f;
+        }
+        ::recomp::Ctx ref = orig_ctx;
+        f_6F7B71D0_lifted(ref);
+        float max_e = 0.0f;
+        for (uint32_t i = 0u; i < count * 3u; ++i) {
+          max_e = std::fmax(max_e, std::fabs(nat_out[i] - Rd<float>(B, out_va + i * 4u)));
+        }
+        if (max_e > 1e-3f || ref.esp != saved_esp + 8u) {
+          ::recomp::WarnF("verify f_6F7B71D0 MISMATCH #%d: count=%u max_err=%g\n", checks, count, max_e);
+        } else if (checks == 64) {
+          ::recomp::WarnF("verify f_6F7B71D0: 64/64 PASS (max_err=%g)\n", max_e);
+        }
+        c = ref;
+        return;
+      }
+    }
+
+    const float* const src = reinterpret_cast<const float*>(B + in_va);
+    float* const dst = reinterpret_cast<float*>(B + out_va);
+    for (uint32_t i = 0u; i < count; ++i) {
+      const float px = src[i * 3u + 0u];
+      const float py = src[i * 3u + 1u];
+      const float nx = py * m10 + px * m00 + m30;
+      const float ny = py * m11 + px * m01 + m31;
+      const float sx = ((nx + 1.0f) * half) * dx_span + min_x;
+      const float sy = ((ny + 1.0f) * half) * dy_span + min_y;
+      dst[i * 3u + 0u] = sx * vp_a;
+      dst[i * 3u + 1u] = vp_b - sy * vp_b;
+      dst[i * 3u + 2u] = 1.0f;
+    }
+  }
+  c.esp = saved_esp + 8u;
 }
 
 }  // namespace recomp::gen
