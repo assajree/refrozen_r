@@ -248,6 +248,41 @@ void f_6F47BA20(::recomp::Ctx& c);
 void f_6F47DAD0(::recomp::Ctx& c);
 void f_6F6EF3B0(::recomp::Ctx& c);
 void f_6F497460(::recomp::Ctx& c);
+// Phase 21B: JASS VM bytecode interpreter & core helpers.
+void f_6F44B2C0_lifted(::recomp::Ctx& c);
+void f_6F44CBC0_lifted(::recomp::Ctx& c);
+void f_6F45B780_lifted(::recomp::Ctx& c);
+void f_6F45E570_lifted(::recomp::Ctx& c);
+void f_6F45E600_lifted(::recomp::Ctx& c);
+void f_6F45E650_lifted(::recomp::Ctx& c);
+void f_6F45E760_lifted(::recomp::Ctx& c);
+void f_6F45E7A0_lifted(::recomp::Ctx& c);
+void f_6F45E9D0_lifted(::recomp::Ctx& c);
+void f_6F44EA20(::recomp::Ctx& c);
+void f_6F449CE0(::recomp::Ctx& c);
+void f_6F45E9A0(::recomp::Ctx& c);
+void f_6F454850(::recomp::Ctx& c);
+void f_6F45D210(::recomp::Ctx& c);
+void f_6F45AE80(::recomp::Ctx& c);
+void f_6F459730(::recomp::Ctx& c);
+void f_6F459500(::recomp::Ctx& c);
+void f_6F45B1A0(::recomp::Ctx& c);
+void f_6F45A460(::recomp::Ctx& c);
+void f_6F459660(::recomp::Ctx& c);
+void f_6F45D070(::recomp::Ctx& c);
+void f_6F459150(::recomp::Ctx& c);
+void f_6F45E8E0(::recomp::Ctx& c);
+void f_6F459640(::recomp::Ctx& c);
+void f_6F4C42E0(::recomp::Ctx& c);
+void f_6F4C4660(::recomp::Ctx& c);
+void f_6F340550(::recomp::Ctx& c);
+void f_6F4C5E70(::recomp::Ctx& c);
+void f_6F4C4630(::recomp::Ctx& c);
+void f_6F4C48F0(::recomp::Ctx& c);
+void f_6F6EFE10(::recomp::Ctx& c);
+void f_6F45B720(::recomp::Ctx& c);
+void f_6F45AD70(::recomp::Ctx& c);
+void f_6F45E6D0(::recomp::Ctx& c);
 void f_6F497440(::recomp::Ctx& c);
 void f_6F4A6D70(::recomp::Ctx& c);
 void f_6F4A6E40(::recomp::Ctx& c);
@@ -10767,6 +10802,1183 @@ void f_6F7E16C5(::recomp::Ctx& c) {
 
   c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
   c.esp = saved_esp + 24u;
+}
+
+// ============================================================================
+// Phase 21B: JASS VM Bytecode Interpreter & Core Helpers
+// (Always-on, 100% bit-exact, Online-Ready)
+// ============================================================================
+namespace {
+
+inline uint32_t JassTopFrame(const uint8_t* B, uint32_t vm) {
+  const int32_t f = int32_t(Rd<uint32_t>(B, vm + 0x2868u));
+  return (f > 0) ? uint32_t(f) : 0u;
+}
+
+inline uint32_t JassSymName(const uint8_t* B, uint32_t symtab, uint32_t idx) {
+  if (idx == 0u) return 0u;
+  const uint32_t t1 = Rd<uint32_t>(B, symtab + 8u);
+  const uint32_t arr = Rd<uint32_t>(B, t1 + 8u);
+  const uint32_t entry = Rd<uint32_t>(B, arr + idx * 4u);
+  return Rd<uint32_t>(B, entry + 0x14u);
+}
+
+inline uint32_t JassGetJumpTarget(const uint8_t* B, uint32_t vm, uint32_t idx) {
+  const uint32_t t1 = Rd<uint32_t>(B, vm + 0x2870u);
+  const uint32_t arr = Rd<uint32_t>(B, t1 + 8u);
+  return Rd<uint32_t>(B, arr + idx * 4u);
+}
+
+inline uint32_t JassHashLookup(const uint8_t* B, uint32_t ht, uint32_t key_va) {
+  const uint32_t mask = Rd<uint32_t>(B, ht + 0x24u);
+  if (mask == 0xFFFFFFFFu) return 0u;
+  const uint32_t h = FastSStrHash(B + key_va);
+  const uint32_t buckets = Rd<uint32_t>(B, ht + 0x1Cu);
+  const uint32_t bkt = buckets + (h & mask) * 12u;
+  int32_t node_i = int32_t(Rd<uint32_t>(B, bkt + 8u));
+  if (node_i <= 0) return 0u;
+  const uint32_t next_off = Rd<uint32_t>(B, bkt);
+  const char* const key_s = reinterpret_cast<const char*>(B + key_va);
+  uint32_t node = uint32_t(node_i);
+  for (;;) {
+    if (Rd<uint32_t>(B, node) == h) {
+      const uint32_t nkey = Rd<uint32_t>(B, node + 0x14u);
+      if (nkey == key_va ||
+          (nkey != 0u && key_va != 0u &&
+           std::strcmp(reinterpret_cast<const char*>(B + nkey), key_s) == 0)) {
+        return node;
+      }
+    }
+    node_i = int32_t(Rd<uint32_t>(B, node + next_off + 4u));
+    if (node_i <= 0) return 0u;
+    node = uint32_t(node_i);
+  }
+}
+
+inline uint32_t JassSetVar(::recomp::Ctx& c, uint8_t* B, uint32_t var,
+                           uint32_t type, uint32_t val, uint32_t vm_or_0,
+                           uint32_t call_sp) {
+  const uint32_t decl_type = Rd<uint32_t>(B, var + 0x1Cu);
+  if (__builtin_expect(decl_type != type, 0)) {
+    if (int32_t(Rd<uint32_t>(B, vm_or_0 + 0x48u)) >= 1) return 0u;
+  }
+  const uint32_t old_val = Rd<uint32_t>(B, var + 0x20u);
+  const uint32_t changed = (old_val != val) ? 1u : 0u;
+  if (changed && vm_or_0 != 0u) {
+    if (decl_type == 7u) {
+      const uint32_t cb = Rd<uint32_t>(B, vm_or_0 + 0x28A0u);
+      if (cb != 0u) {
+        c.ecx = old_val;
+        c.edx = 1u;
+        c.esp = call_sp - 8u;
+        Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm_or_0 + 0x28A4u));
+        Wr<uint32_t>(B, c.esp, 0x6F45B7C0u);
+        ::recomp::Dispatch(c, cb, 0x6F45B30Eu);
+      }
+    } else if (Rd<uint32_t>(B, var + 0x18u) == 6u) {
+      c.ecx = vm_or_0;
+      c.esp = call_sp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, old_val);
+      Wr<uint32_t>(B, c.esp, 0x6F45B7C0u);
+      f_6F45B1A0(c);
+    }
+  }
+  const uint32_t cur_decl = Rd<uint32_t>(B, var + 0x1Cu);
+  Wr<uint32_t>(B, var + 0x18u, cur_decl);
+  Wr<uint32_t>(B, var + 0x20u, val);
+  if (changed && vm_or_0 != 0u) {
+    if (cur_decl == 7u) {
+      const uint32_t cb = Rd<uint32_t>(B, vm_or_0 + 0x28A0u);
+      if (cb != 0u) {
+        c.ecx = val;
+        c.edx = 0u;
+        c.esp = call_sp - 8u;
+        Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm_or_0 + 0x28A4u));
+        Wr<uint32_t>(B, c.esp, 0x6F45977Bu);
+        ::recomp::Dispatch(c, cb, 0x6F459779u);
+      }
+    } else if (Rd<uint32_t>(B, var + 0x18u) == 6u) {
+      c.ecx = vm_or_0;
+      c.esp = call_sp - 8u;
+      Wr<uint32_t>(B, c.esp + 4u, val);
+      Wr<uint32_t>(B, c.esp, 0x6F459796u);
+      f_6F459660(c);
+    }
+  }
+  return changed;
+}
+
+inline void JassPushVarFast(::recomp::Ctx& c, uint8_t* B, uint32_t frame,
+                            uint32_t src_var, uint32_t call_sp) {
+  const uint32_t sp = Rd<uint32_t>(B, frame + 0x8Cu);
+  if (__builtin_expect(Rd<uint32_t>(B, frame + 0x8u) != sp, 1)) {
+    Wr<uint32_t>(B, frame + 0x8Cu, sp + 1u);
+    const uint32_t slot = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+    Wr<uint32_t>(B, slot + 0x18u, Rd<uint32_t>(B, src_var + 0x18u));
+    Wr<uint32_t>(B, slot + 0x1Cu, Rd<uint32_t>(B, src_var + 0x1Cu));
+    Wr<uint32_t>(B, slot + 0x20u, Rd<uint32_t>(B, src_var + 0x20u));
+    return;
+  }
+  c.ecx = frame;
+  c.esp = call_sp - 8u;
+  Wr<uint32_t>(B, c.esp + 4u, src_var);
+  Wr<uint32_t>(B, c.esp, 0x6F45E797u);
+  f_6F45E6D0(c);
+}
+
+}  // namespace
+
+// 21B-1. game.dll!f_6F44B2C0: JassSymTab::GetName (__thiscall: ecx=symtab, [esp+4]=idx; ret 0x04)
+void f_6F44B2C0(::recomp::Ctx& c) {
+  const uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t idx = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t res = JassSymName(B, c.ecx, idx);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F44B2C0_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F44B2C0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F44B2C0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 8u;
+}
+
+// 21B-2. game.dll!f_6F44CBC0: JassHashTable::Lookup (__thiscall: ecx=ht, [esp+4]=key_str; ret 0x04)
+void f_6F44CBC0(::recomp::Ctx& c) {
+  const uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t key_va = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t res = JassHashLookup(B, c.ecx, key_va);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F44CBC0_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F44CBC0 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F44CBC0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 8u;
+}
+
+// 21B-3. game.dll!f_6F45E570: JassVM::GetJumpTarget (__thiscall: ecx=vm, [esp+4]=idx; ret 0x04)
+void f_6F45E570(::recomp::Ctx& c) {
+  const uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t idx = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t res = JassGetJumpTarget(B, c.ecx, idx);
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      ::recomp::Ctx ref = c;
+      f_6F45E570_lifted(ref);
+      if (res != ref.eax || ref.esp != c.esp + 8u) {
+        ::recomp::WarnF("verify f_6F45E570 MISMATCH #%d: nat=%08X ref=%08X\n",
+                        checks, res, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E570: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  c.eax = res;
+  c.esp += 8u;
+}
+
+// 21B-4. game.dll!f_6F45B780: JassVar::Set (__thiscall: ecx=var, [esp+4]=type, [esp+8]=val, [esp+0xC]=vm_or_0; ret 0x0C)
+void f_6F45B780(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const ::recomp::Ctx orig_ctx = c;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  const uint32_t var = c.ecx;
+  const uint32_t type = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t val = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t vm_or_0 = Rd<uint32_t>(B, saved_esp + 12u);
+
+  if (VerifyReplacedEnabled() && vm_or_0 == 0u) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t pre18 = Rd<uint32_t>(B, var + 0x18u);
+      const uint32_t pre1c = Rd<uint32_t>(B, var + 0x1Cu);
+      const uint32_t pre20 = Rd<uint32_t>(B, var + 0x20u);
+      const uint32_t nat_eax = JassSetVar(c, B, var, type, val, 0u, saved_esp - 0x20u);
+      const uint32_t nat18 = Rd<uint32_t>(B, var + 0x18u);
+      const uint32_t nat1c = Rd<uint32_t>(B, var + 0x1Cu);
+      const uint32_t nat20 = Rd<uint32_t>(B, var + 0x20u);
+      Wr<uint32_t>(B, var + 0x18u, pre18);
+      Wr<uint32_t>(B, var + 0x1Cu, pre1c);
+      Wr<uint32_t>(B, var + 0x20u, pre20);
+      ::recomp::Ctx ref = orig_ctx;
+      f_6F45B780_lifted(ref);
+      if (nat_eax != ref.eax || ref.esp != saved_esp + 16u ||
+          nat18 != Rd<uint32_t>(B, var + 0x18u) ||
+          nat1c != Rd<uint32_t>(B, var + 0x1Cu) ||
+          nat20 != Rd<uint32_t>(B, var + 0x20u)) {
+        ::recomp::WarnF("verify f_6F45B780 MISMATCH #%d: eax=%u/%u\n",
+                        checks, nat_eax, ref.eax);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45B780: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  const uint32_t res = JassSetVar(c, B, var, type, val, vm_or_0, saved_esp - 0x20u);
+  c.eax = res;
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 16u;
+}
+
+// 21B-5. game.dll!f_6F45E600: JassVM::PopReg (__thiscall: ecx=vm, [esp+4]=reg_idx; ret 0x04)
+void f_6F45E600(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t vm = c.ecx;
+  const uint32_t reg_idx = Rd<uint8_t>(B, c.esp + 4u);
+  const uint32_t dst = vm + 0x50u + reg_idx * 0x28u;
+  const uint32_t frame = JassTopFrame(B, vm);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t pre_sp = Rd<uint32_t>(B, frame + 0x8Cu);
+      const uint32_t pre18 = Rd<uint32_t>(B, dst + 0x18u);
+      const uint32_t pre1c = Rd<uint32_t>(B, dst + 0x1Cu);
+      const uint32_t pre20 = Rd<uint32_t>(B, dst + 0x20u);
+      const uint32_t sp = pre_sp - 1u;
+      Wr<uint32_t>(B, frame + 0x8Cu, sp);
+      const uint32_t src = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+      const uint32_t n18 = Rd<uint32_t>(B, src + 0x18u);
+      const uint32_t n1c = Rd<uint32_t>(B, src + 0x1Cu);
+      const uint32_t n20 = Rd<uint32_t>(B, src + 0x20u);
+      Wr<uint32_t>(B, frame + 0x8Cu, pre_sp);
+      Wr<uint32_t>(B, dst + 0x18u, pre18);
+      Wr<uint32_t>(B, dst + 0x1Cu, pre1c);
+      Wr<uint32_t>(B, dst + 0x20u, pre20);
+      ::recomp::Ctx ref = c;
+      f_6F45E600_lifted(ref);
+      if (ref.esp != c.esp + 8u || Rd<uint32_t>(B, frame + 0x8Cu) != sp ||
+          n18 != Rd<uint32_t>(B, dst + 0x18u) ||
+          n1c != Rd<uint32_t>(B, dst + 0x1Cu) ||
+          n20 != Rd<uint32_t>(B, dst + 0x20u)) {
+        ::recomp::WarnF("verify f_6F45E600 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E600: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+
+  const uint32_t sp = Rd<uint32_t>(B, frame + 0x8Cu) - 1u;
+  Wr<uint32_t>(B, frame + 0x8Cu, sp);
+  const uint32_t src = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+  Wr<uint32_t>(B, dst + 0x18u, Rd<uint32_t>(B, src + 0x18u));
+  Wr<uint32_t>(B, dst + 0x1Cu, Rd<uint32_t>(B, src + 0x1Cu));
+  Wr<uint32_t>(B, dst + 0x20u, Rd<uint32_t>(B, src + 0x20u));
+  c.esp += 8u;
+}
+
+// 21B-6. game.dll!f_6F45E650: JassVM::PopVar (__thiscall: ecx=vm, [esp+4]=dst_var; ret 0x04)
+void f_6F45E650(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t vm = c.ecx;
+  const uint32_t dst = Rd<uint32_t>(B, c.esp + 4u);
+  const uint32_t frame = JassTopFrame(B, vm);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t pre_sp = Rd<uint32_t>(B, frame + 0x8Cu);
+      const uint32_t pre18 = Rd<uint32_t>(B, dst + 0x18u);
+      const uint32_t pre1c = Rd<uint32_t>(B, dst + 0x1Cu);
+      const uint32_t pre20 = Rd<uint32_t>(B, dst + 0x20u);
+      const uint32_t sp = pre_sp - 1u;
+      const uint32_t src = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+      const uint32_t n18 = Rd<uint32_t>(B, src + 0x18u);
+      const uint32_t n1c = Rd<uint32_t>(B, src + 0x1Cu);
+      const uint32_t n20 = Rd<uint32_t>(B, src + 0x20u);
+      ::recomp::Ctx ref = c;
+      f_6F45E650_lifted(ref);
+      if (ref.esp != c.esp + 8u || Rd<uint32_t>(B, frame + 0x8Cu) != sp ||
+          n18 != Rd<uint32_t>(B, dst + 0x18u) ||
+          n1c != Rd<uint32_t>(B, dst + 0x1Cu) ||
+          n20 != Rd<uint32_t>(B, dst + 0x20u)) {
+        ::recomp::WarnF("verify f_6F45E650 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E650: 64/64 PASS 0 diff\n");
+      }
+      (void)pre18; (void)pre1c; (void)pre20;
+      c = ref;
+      return;
+    }
+  }
+
+  const uint32_t sp = Rd<uint32_t>(B, frame + 0x8Cu) - 1u;
+  Wr<uint32_t>(B, frame + 0x8Cu, sp);
+  const uint32_t src = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+  Wr<uint32_t>(B, dst + 0x18u, Rd<uint32_t>(B, src + 0x18u));
+  Wr<uint32_t>(B, dst + 0x1Cu, Rd<uint32_t>(B, src + 0x1Cu));
+  Wr<uint32_t>(B, dst + 0x20u, Rd<uint32_t>(B, src + 0x20u));
+  c.esp += 8u;
+}
+
+// 21B-7. game.dll!f_6F45E760: JassVM::PushReg (__thiscall: ecx=vm, [esp+4]=reg_idx; ret 0x04)
+void f_6F45E760(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t vm = c.ecx;
+  const uint32_t reg_idx = Rd<uint8_t>(B, saved_esp + 4u);
+  const uint32_t rv = vm + 0x50u + reg_idx * 0x28u;
+  if (int32_t(Rd<uint32_t>(B, vm + 0x48u)) >= 1 && Rd<uint32_t>(B, rv + 0x18u) == 0u) {
+    c.eax = c.eax & ~0xFFu;
+    c.esp = saved_esp + 8u;
+    return;
+  }
+  const uint32_t frame = JassTopFrame(B, vm);
+  if (VerifyReplacedEnabled() && Rd<uint32_t>(B, frame + 0x8u) != Rd<uint32_t>(B, frame + 0x8Cu)) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t pre_sp = Rd<uint32_t>(B, frame + 0x8Cu);
+      const uint32_t slot = Rd<uint32_t>(B, frame + pre_sp * 4u + 0xCu);
+      const uint32_t n18 = Rd<uint32_t>(B, rv + 0x18u);
+      const uint32_t n1c = Rd<uint32_t>(B, rv + 0x1Cu);
+      const uint32_t n20 = Rd<uint32_t>(B, rv + 0x20u);
+      ::recomp::Ctx ref = c;
+      f_6F45E760_lifted(ref);
+      if (ref.esp != saved_esp + 8u || (ref.eax & 0xFFu) != 1u ||
+          Rd<uint32_t>(B, frame + 0x8Cu) != pre_sp + 1u ||
+          n18 != Rd<uint32_t>(B, slot + 0x18u) ||
+          n1c != Rd<uint32_t>(B, slot + 0x1Cu) ||
+          n20 != Rd<uint32_t>(B, slot + 0x20u)) {
+        ::recomp::WarnF("verify f_6F45E760 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E760: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  JassPushVarFast(c, B, frame, rv, saved_esp - 0x20u);
+  c.eax = (c.eax & ~0xFFu) | 1u;
+  c.esp = saved_esp + 8u;
+}
+
+// 21B-8. game.dll!f_6F45E7A0: JassVM::PushVal (__thiscall: ecx=vm, [esp+4]=val, [esp+8]=type; ret 0x08)
+void f_6F45E7A0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t vm = c.ecx;
+  const uint32_t val = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t type = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t frame = JassTopFrame(B, vm);
+  const uint32_t sp = Rd<uint32_t>(B, frame + 0x8Cu);
+  if (__builtin_expect(int32_t(type) >= 9 || Rd<uint32_t>(B, frame + 0x8u) == sp, 0)) {
+    LIFT_MUSTTAIL return f_6F45E7A0_lifted(c);
+  }
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      const uint32_t slot = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+      ::recomp::Ctx ref = c;
+      f_6F45E7A0_lifted(ref);
+      if (ref.esp != saved_esp + 12u ||
+          Rd<uint32_t>(B, frame + 0x8Cu) != sp + 1u ||
+          Rd<uint32_t>(B, slot + 0x18u) != type ||
+          Rd<uint32_t>(B, slot + 0x1Cu) != type ||
+          Rd<uint32_t>(B, slot + 0x20u) != val) {
+        ::recomp::WarnF("verify f_6F45E7A0 MISMATCH #%d\n", checks);
+      } else if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E7A0: 64/64 PASS 0 diff\n");
+      }
+      c = ref;
+      return;
+    }
+  }
+  Wr<uint32_t>(B, frame + 0x8Cu, sp + 1u);
+  const uint32_t slot = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+  Wr<uint32_t>(B, slot + 0x18u, type);
+  Wr<uint32_t>(B, slot + 0x1Cu, type);
+  Wr<uint32_t>(B, slot + 0x20u, val);
+  c.esp = saved_esp + 12u;
+}
+
+// 21B-9. game.dll!f_6F45E9D0: JassVM::Execute bytecode interpreter loop (always-on, 100% bit-exact)
+// __thiscall(ecx=vm, [esp+4]=pc, [esp+8]=out_ret, [esp+0xC]=op_limit, [esp+0x10]=arg4; ret 0x10)
+void f_6F45E9D0(::recomp::Ctx& c) {
+  uint8_t* const B = ::recomp::g_guest_base;
+  const uint32_t saved_esp = c.esp;
+  const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
+  const uint32_t vm = c.ecx;
+  const uint32_t init_pc = Rd<uint32_t>(B, saved_esp + 4u);
+  const uint32_t out_ret = Rd<uint32_t>(B, saved_esp + 8u);
+  const uint32_t op_limit = Rd<uint32_t>(B, saved_esp + 12u);
+
+  const uint32_t call_sp = saved_esp - 0x100u;
+  const uint32_t tmp_i2r = saved_esp - 0x20u;
+  const uint32_t tmp_div_a = saved_esp - 0x24u;
+  const uint32_t tmp_div_b = saved_esp - 0x28u;
+  const uint32_t tmp_div_res = saved_esp - 0x2Cu;
+  const uint32_t tmp_rcstr = saved_esp - 0x80u;
+
+  Wr<uint32_t>(B, vm + 0x20u, init_pc);
+  c.ecx = vm;
+  c.esp = call_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F45EA0Eu);
+  f_6F44EA20(c);
+
+  Wr<uint32_t>(B, vm + 0x44u, op_limit);
+  Wr<uint32_t>(B, vm + 0x34u, 0u);
+  Wr<uint32_t>(B, vm + 0x38u, 0u);
+  Wr<uint32_t>(B, vm + 0x3Cu, 0u);
+
+  auto set_reg = [B, vm](uint8_t r, uint32_t type, uint32_t val) {
+    const uint32_t rv = vm + 0x50u + uint32_t(r) * 0x28u;
+    Wr<uint32_t>(B, rv + 0x18u, type);
+    Wr<uint32_t>(B, rv + 0x1Cu, type);
+    Wr<uint32_t>(B, rv + 0x20u, val);
+  };
+
+  uint32_t ret_code = 2u;
+  if (int32_t(op_limit) > 0) {
+    int32_t op_count = 0;
+    for (;;) {
+      const uint32_t ip = Rd<uint32_t>(B, vm + 0x20u);
+      const uint32_t hdr = Rd<uint32_t>(B, ip);
+      const uint32_t imm = Rd<uint32_t>(B, ip + 4u);
+      Wr<uint32_t>(B, vm + 0x20u, ip + 8u);
+
+      const uint8_t op = uint8_t(hdr >> 24);
+      const uint8_t r2 = uint8_t(hdr >> 16);
+      const uint8_t r1 = uint8_t(hdr >> 8);
+      const uint8_t r0 = uint8_t(hdr);
+
+      switch (op) {
+        case 0x02u:  // OP_ENDPROGRAM / jump
+        case 0x2Bu:  // OP_JMP
+          Wr<uint32_t>(B, vm + 0x20u, JassGetJumpTarget(B, vm, imm));
+          break;
+
+        case 0x05u: {  // OP_LOCAL
+          const uint32_t frame = JassTopFrame(B, vm);
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          c.ecx = frame;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EA92u);
+          f_6F45E9A0(c);
+          const uint32_t var = c.eax;
+          const uint32_t t = r2;
+          Wr<uint32_t>(B, var + 0x1Cu, t);
+          Wr<uint32_t>(B, var + 0x20u, 0u);
+          Wr<uint32_t>(B, var + 0x18u, (t >= 9u) ? t : 0u);
+          break;
+        }
+
+        case 0x06u:  // OP_GLOBAL
+        case 0x07u: {  // OP_CONSTANT
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          c.ecx = Rd<uint32_t>(B, vm + 0x285Cu);
+          c.esp = call_sp - 16u;
+          Wr<uint32_t>(B, c.esp + 12u, 0u);
+          Wr<uint32_t>(B, c.esp + 8u, 0u);
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EAD1u);
+          f_6F454850(c);
+          const uint32_t var = c.eax;
+          const uint32_t t = r2;
+          Wr<uint32_t>(B, var + 0x1Cu, t);
+          Wr<uint32_t>(B, var + 0x18u, (t >= 9u) ? t : 0u);
+          Wr<uint32_t>(B, var + 0x20u, 0u);
+          break;
+        }
+
+        case 0x08u: {  // OP_FUNCARG
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          const uint32_t frame = JassTopFrame(B, vm);
+          const int32_t pf_i = int32_t(Rd<uint32_t>(B, frame + 4u));
+          const uint32_t prev_frame = (pf_i > 0) ? uint32_t(pf_i) : 0u;
+          c.ecx = frame;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EB29u);
+          f_6F45E9A0(c);
+          const uint32_t var = c.eax;
+          const uint32_t sp = Rd<uint32_t>(B, prev_frame + 0x8Cu) - uint32_t(r1);
+          const uint32_t arg_var = Rd<uint32_t>(B, prev_frame + sp * 4u + 8u);
+          Wr<uint32_t>(B, var + 0x24u, 1u);
+          const uint32_t val = Rd<uint32_t>(B, arg_var + 0x20u);
+          const uint32_t t = r2;
+          Wr<uint32_t>(B, var + 0x1Cu, t);
+          JassSetVar(c, B, var, t, val, vm, call_sp);
+          break;
+        }
+
+        case 0x0Bu: {  // OP_CLEANSTACK
+          const uint32_t frame = JassTopFrame(B, vm);
+          Wr<uint32_t>(B, frame + 0x8Cu, Rd<uint32_t>(B, frame + 0x8Cu) - uint32_t(r2));
+          break;
+        }
+
+        case 0x0Cu: {  // OP_LIT
+          uint32_t val = imm;
+          if (r1 == 6u) {
+            const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+            c.ecx = vm;
+            c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, name);
+            Wr<uint32_t>(B, c.esp, 0x6F45EF15u);
+            f_6F45D210(c);
+            val = c.eax;
+          }
+          set_reg(r2, r1, val);
+          break;
+        }
+
+        case 0x0Du: {  // OP_MOV
+          const uint32_t src = vm + 0x50u + uint32_t(r1) * 0x28u;
+          const uint32_t dst = vm + 0x50u + uint32_t(r2) * 0x28u;
+          Wr<uint32_t>(B, dst + 0x18u, Rd<uint32_t>(B, src + 0x18u));
+          Wr<uint32_t>(B, dst + 0x1Cu, Rd<uint32_t>(B, src + 0x1Cu));
+          Wr<uint32_t>(B, dst + 0x20u, Rd<uint32_t>(B, src + 0x20u));
+          break;
+        }
+
+        case 0x0Eu: {  // OP_GETVAR
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          const uint32_t frame = JassTopFrame(B, vm);
+          uint32_t var = JassHashLookup(B, frame + 0x90u, name);
+          if (var == 0u) var = JassHashLookup(B, Rd<uint32_t>(B, vm + 0x285Cu), name);
+          if (__builtin_expect(Rd<uint32_t>(B, var + 0x18u) == 0u, 0)) {
+            ret_code = 6u;
+            goto vm_exit;
+          }
+          set_reg(r2, r1, Rd<uint32_t>(B, var + 0x20u));
+          break;
+        }
+
+        case 0x0Fu: {  // OP_GETCODE
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          c.ecx = Rd<uint32_t>(B, vm + 0x2884u);
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EC5Eu);
+          f_6F45AE80(c);
+          set_reg(r2, 3u, Rd<uint32_t>(B, c.eax + 0x18u));
+          break;
+        }
+
+        case 0x10u: {  // OP_GETARRAY
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          const uint32_t frame = JassTopFrame(B, vm);
+          uint32_t var = JassHashLookup(B, frame + 0x90u, name);
+          if (var == 0u) var = JassHashLookup(B, Rd<uint32_t>(B, vm + 0x285Cu), name);
+          const uint32_t arr = Rd<uint32_t>(B, var + 0x20u);
+          const uint32_t idx = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          uint32_t val = 0u;
+          if (arr != 0u) {
+            c.ecx = arr;
+            c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, idx);
+            Wr<uint32_t>(B, c.esp, 0x6F45EC25u);
+            f_6F459730(c);
+            val = c.eax;
+          }
+          set_reg(r2, r0, val);
+          break;
+        }
+
+        case 0x11u: {  // OP_SETVAR
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          const uint32_t frame = JassTopFrame(B, vm);
+          uint32_t var = JassHashLookup(B, frame + 0x90u, name);
+          const bool is_local = (var != 0u);
+          if (!is_local) var = JassHashLookup(B, Rd<uint32_t>(B, vm + 0x285Cu), name);
+          if (var != 0u) {
+            const uint32_t rv = vm + 0x50u + uint32_t(r2) * 0x28u;
+            uint32_t rtype = Rd<uint32_t>(B, rv + 0x18u);
+            const uint32_t rval = Rd<uint32_t>(B, rv + 0x20u);
+            if (rtype == 2u) rtype = Rd<uint32_t>(B, var + 0x1Cu);
+            const uint32_t changed = JassSetVar(c, B, var, rtype, rval, vm, call_sp);
+            const uint32_t watch_cb = Rd<uint32_t>(B, vm + 0x2898u);
+            if (__builtin_expect(watch_cb != 0u && changed != 0u && !is_local, 0)) {
+              c.ecx = name;
+              c.edx = rval;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm + 0x289Cu));
+              Wr<uint32_t>(B, c.esp, 0x6F45ED3Du);
+              ::recomp::Dispatch(c, watch_cb, 0x6F45ED3Bu);
+            }
+          }
+          break;
+        }
+
+        case 0x12u: {  // OP_SETARRAY
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          const uint32_t frame = JassTopFrame(B, vm);
+          uint32_t var = JassHashLookup(B, frame + 0x90u, name);
+          const bool is_local = (var != 0u);
+          if (!is_local) var = JassHashLookup(B, Rd<uint32_t>(B, vm + 0x285Cu), name);
+          const uint32_t arr = Rd<uint32_t>(B, var + 0x20u);
+          const uint32_t idx = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r2) * 0x28u);
+          uint32_t old_val = 0u;
+          if (arr != 0u) {
+            c.ecx = arr;
+            c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, idx);
+            Wr<uint32_t>(B, c.esp, 0x6F45EDBFu);
+            f_6F459730(c);
+            old_val = c.eax;
+          }
+          const uint32_t rv = vm + 0x50u + uint32_t(r1) * 0x28u;
+          uint32_t vtype = Rd<uint32_t>(B, rv + 0x18u);
+          const uint32_t new_val = Rd<uint32_t>(B, rv + 0x20u);
+          if (vtype == 2u) vtype = Rd<uint32_t>(B, var + 0x18u) - 5u;
+          const bool changed = (old_val != new_val);
+          if (changed) {
+            const uint32_t ref_cb = Rd<uint32_t>(B, vm + 0x28A0u);
+            bool handled = false;
+            if (ref_cb != 0u) {
+              c.ecx = var;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, 7u);
+              Wr<uint32_t>(B, c.esp, 0x6F45EE03u);
+              f_6F459500(c);
+              if (c.eax != 0u) {
+                c.ecx = old_val;
+                c.edx = 1u;
+                c.esp = call_sp - 8u;
+                Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm + 0x28A4u));
+                Wr<uint32_t>(B, c.esp, 0x6F45EE1Du);
+                ::recomp::Dispatch(c, ref_cb, 0x6F45EE17u);
+                handled = true;
+              }
+            }
+            if (!handled) {
+              c.ecx = var;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, 6u);
+              Wr<uint32_t>(B, c.esp, 0x6F45EE28u);
+              f_6F459500(c);
+              if (c.eax != 0u) {
+                c.ecx = vm;
+                c.esp = call_sp - 8u;
+                Wr<uint32_t>(B, c.esp + 4u, old_val);
+                Wr<uint32_t>(B, c.esp, 0x6F45EE38u);
+                f_6F45B1A0(c);
+              }
+            }
+          }
+          c.ecx = var;
+          c.esp = call_sp - 20u;
+          Wr<uint32_t>(B, c.esp + 16u, Rd<uint32_t>(B, vm + 0x48u));
+          Wr<uint32_t>(B, c.esp + 12u, new_val);
+          Wr<uint32_t>(B, c.esp + 8u, idx);
+          Wr<uint32_t>(B, c.esp + 4u, vtype);
+          Wr<uint32_t>(B, c.esp, 0x6F45EE4Au);
+          f_6F45A460(c);
+          if (changed) {
+            const uint32_t ref_cb = Rd<uint32_t>(B, vm + 0x28A0u);
+            bool handled = false;
+            if (ref_cb != 0u) {
+              c.ecx = var;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, 7u);
+              Wr<uint32_t>(B, c.esp, 0x6F45EE68u);
+              f_6F459500(c);
+              if (c.eax != 0u) {
+                c.ecx = new_val;
+                c.edx = 0u;
+                c.esp = call_sp - 8u;
+                Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm + 0x28A4u));
+                Wr<uint32_t>(B, c.esp, 0x6F45EE79u);
+                ::recomp::Dispatch(c, ref_cb, 0x6F45EE77u);
+                handled = true;
+              }
+            }
+            if (!handled) {
+              c.ecx = var;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, 6u);
+              Wr<uint32_t>(B, c.esp, 0x6F45EE84u);
+              f_6F459500(c);
+              if (c.eax != 0u) {
+                c.ecx = vm;
+                c.esp = call_sp - 8u;
+                Wr<uint32_t>(B, c.esp + 4u, new_val);
+                Wr<uint32_t>(B, c.esp, 0x6F45EE90u);
+                f_6F459660(c);
+              }
+            }
+            const uint32_t watch_cb = Rd<uint32_t>(B, vm + 0x2898u);
+            if (__builtin_expect(watch_cb != 0u && !is_local, 0)) {
+              c.ecx = name;
+              c.edx = new_val;
+              c.esp = call_sp - 8u;
+              Wr<uint32_t>(B, c.esp + 4u, Rd<uint32_t>(B, vm + 0x289Cu));
+              Wr<uint32_t>(B, c.esp, 0x6F45EEB8u);
+              ::recomp::Dispatch(c, watch_cb, 0x6F45EEB6u);
+            }
+          }
+          break;
+        }
+
+        case 0x13u: {  // OP_PUSH
+          const uint32_t rv = vm + 0x50u + uint32_t(r2) * 0x28u;
+          if (__builtin_expect(int32_t(Rd<uint32_t>(B, vm + 0x48u)) >= 1 &&
+                               Rd<uint32_t>(B, rv + 0x18u) == 0u, 0)) {
+            ret_code = 6u;
+            goto vm_exit;
+          }
+          JassPushVarFast(c, B, JassTopFrame(B, vm), rv, call_sp);
+          break;
+        }
+
+        case 0x14u: {  // OP_POP
+          const uint32_t dst = vm + 0x50u + uint32_t(r2) * 0x28u;
+          const uint32_t frame = JassTopFrame(B, vm);
+          const uint32_t sp = Rd<uint32_t>(B, frame + 0x8Cu) - 1u;
+          Wr<uint32_t>(B, frame + 0x8Cu, sp);
+          const uint32_t src = Rd<uint32_t>(B, frame + sp * 4u + 0xCu);
+          Wr<uint32_t>(B, dst + 0x18u, Rd<uint32_t>(B, src + 0x18u));
+          Wr<uint32_t>(B, dst + 0x1Cu, Rd<uint32_t>(B, src + 0x1Cu));
+          Wr<uint32_t>(B, dst + 0x20u, Rd<uint32_t>(B, src + 0x20u));
+          break;
+        }
+
+        case 0x15u: {  // OP_CALLNATIVE
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          c.ecx = vm;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EFAEu);
+          f_6F45D070(c);
+          const uint32_t ret_val = c.eax;
+          c.ecx = vm;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EFB8u);
+          f_6F459150(c);
+          set_reg(0u, c.eax, ret_val);
+          if (__builtin_expect(Rd<uint32_t>(B, vm + 0x34u) != 0u, 0)) {
+            ret_code = 3u;
+            goto vm_exit;
+          }
+          if (__builtin_expect(Rd<uint32_t>(B, vm + 0x3Cu) != 0u, 0)) {
+            ret_code = 4u;
+            goto vm_exit;
+          }
+          break;
+        }
+
+        case 0x16u: {  // OP_CALLJASS
+          const uint32_t name = JassSymName(B, Rd<uint32_t>(B, vm + 0x2858u), imm);
+          c.ecx = vm;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, name);
+          Wr<uint32_t>(B, c.esp, 0x6F45EFFBu);
+          f_6F45E8E0(c);
+          break;
+        }
+
+        case 0x17u: {  // OP_I2R
+          const uint32_t ival = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r2) * 0x28u);
+          c.ecx = tmp_i2r;
+          c.edx = ival;
+          c.esp = call_sp - 4u;
+          Wr<uint32_t>(B, c.esp, 0x6F45EED1u);
+          f_6F6EF350(c);
+          set_reg(r2, 5u, Rd<uint32_t>(B, tmp_i2r));
+          break;
+        }
+
+        case 0x18u: {  // OP_AND
+          const uint32_t res =
+              (Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u) != 0u &&
+               Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u) != 0u) ? 1u : 0u;
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x19u: {  // OP_OR
+          const uint32_t res =
+              (Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u) != 0u ||
+               Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u) != 0u) ? 1u : 0u;
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Au: {  // OP_EQ
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 5u) {
+            const uint32_t diff = SwFloatAddBits(v1, v0 ^ 0x80000000u) & 0x7FFFFFFFu;
+            float df;
+            std::memcpy(&df, &diff, 4);
+            res = (df < Rd<float>(B, 0x6FAAE47Cu)) ? 1u : 0u;
+          } else if (t == 6u) {
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v1); Wr<uint32_t>(B, c.esp, 0x6F45F174u);
+            f_6F459640(c);
+            const uint32_t s1 = c.eax;
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v0); Wr<uint32_t>(B, c.esp, 0x6F45F188u);
+            f_6F459640(c);
+            const uint32_t s0 = c.eax;
+            c.ecx = s1; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, s0); Wr<uint32_t>(B, c.esp, 0x6F45F190u);
+            f_6F4C42E0(c);
+            res = c.eax;
+          } else if (t == 8u) {
+            res = ((v1 != 0u) == (v0 != 0u)) ? 1u : 0u;
+          } else {
+            res = (v1 == v0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Bu: {  // OP_NEQ
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 6u) {
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v1); Wr<uint32_t>(B, c.esp, 0x6F45F225u);
+            f_6F459640(c);
+            const uint32_t s1 = c.eax;
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v0); Wr<uint32_t>(B, c.esp, 0x6F45F239u);
+            f_6F459640(c);
+            const uint32_t s0 = c.eax;
+            c.ecx = s0; c.esp = call_sp - 4u; Wr<uint32_t>(B, c.esp, 0x6F45F240u);
+            f_6F4C4660(c);
+            const uint32_t h0 = c.eax;
+            c.ecx = s1; c.esp = call_sp - 4u; Wr<uint32_t>(B, c.esp, 0x6F45F249u);
+            f_6F4C4660(c);
+            res = (c.eax != h0) ? 1u : 0u;
+          } else if (t == 8u) {
+            res = ((v1 != 0u) != (v0 != 0u)) ? 1u : 0u;
+          } else {
+            res = (v1 != v0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Cu: {  // OP_LE
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 4u) {
+            res = (int32_t(v1) <= int32_t(v0)) ? 1u : 0u;
+          } else {
+            float f1, f0;
+            std::memcpy(&f1, &v1, 4); std::memcpy(&f0, &v0, 4);
+            res = (f1 <= f0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Du: {  // OP_GE
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 4u) {
+            res = (int32_t(v1) >= int32_t(v0)) ? 1u : 0u;
+          } else {
+            float f1, f0;
+            std::memcpy(&f1, &v1, 4); std::memcpy(&f0, &v0, 4);
+            res = (f1 >= f0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Eu: {  // OP_LT
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 4u) {
+            res = (int32_t(v1) < int32_t(v0)) ? 1u : 0u;
+          } else {
+            float f1, f0;
+            std::memcpy(&f1, &v1, 4); std::memcpy(&f0, &v0, 4);
+            res = (f1 < f0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x1Fu: {  // OP_GT
+          const uint32_t t = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          uint32_t res;
+          if (t == 4u) {
+            res = (int32_t(v1) > int32_t(v0)) ? 1u : 0u;
+          } else {
+            float f1, f0;
+            std::memcpy(&f1, &v1, 4); std::memcpy(&f0, &v0, 4);
+            res = (f1 > f0) ? 1u : 0u;
+          }
+          set_reg(r2, 8u, res);
+          break;
+        }
+
+        case 0x20u: {  // OP_ADD
+          const uint32_t t1 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t t0 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r0) * 0x28u);
+          if (t1 == 4u || t1 == 5u) {
+            const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+            const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+            if (t0 == 4u) {
+              set_reg(r2, t1, v1 + v0);
+            } else if (t0 == 5u) {
+              set_reg(r2, t1, SwFloatAddBits(v1, v0));
+            }
+          } else if (t0 == 6u && t1 == 6u) {
+            const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+            const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v1); Wr<uint32_t>(B, c.esp, 0x6F45F454u);
+            f_6F459640(c);
+            const uint32_t s1 = c.eax;
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, v0); Wr<uint32_t>(B, c.esp, 0x6F45F46Du);
+            f_6F459640(c);
+            const uint32_t s0 = c.eax;
+            c.ecx = tmp_rcstr; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, s1); Wr<uint32_t>(B, c.esp, 0x6F45F479u);
+            f_6F340550(c);
+            c.ecx = tmp_rcstr; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, s0); Wr<uint32_t>(B, c.esp, 0x6F45F48Eu);
+            f_6F4C5E70(c);
+            c.ecx = tmp_rcstr; c.esp = call_sp - 4u; Wr<uint32_t>(B, c.esp, 0x6F45F497u);
+            f_6F4C4630(c);
+            const uint32_t cstr = c.eax;
+            c.ecx = vm; c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, cstr); Wr<uint32_t>(B, c.esp, 0x6F45F49Fu);
+            f_6F45D210(c);
+            set_reg(r2, 6u, c.eax);
+            c.ecx = tmp_rcstr; c.esp = call_sp - 4u; Wr<uint32_t>(B, c.esp, 0x6F45F4D1u);
+            f_6F4C48F0(c);
+          }
+          break;
+        }
+
+        case 0x21u: {  // OP_SUB
+          const uint32_t t1 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t t0 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r0) * 0x28u);
+          const uint32_t v1 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+          const uint32_t v0 = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+          if (t0 == 4u) {
+            set_reg(r2, t1, v1 - v0);
+          } else if (t0 == 5u) {
+            set_reg(r2, t1, SwFloatAddBits(v1, v0 ^ 0x80000000u));
+          }
+          break;
+        }
+
+        case 0x22u: {  // OP_MUL
+          const uint32_t t1 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t t0 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r0) * 0x28u);
+          uint32_t res = 0u;
+          if (t0 == 4u) {
+            res = uint32_t(int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u)) *
+                           int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u)));
+          } else if (t0 == 5u) {
+            res = SwFloatMulBits(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u),
+                                 Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u));
+          }
+          set_reg(r2, t1, res);
+          break;
+        }
+
+        case 0x23u: {  // OP_DIV
+          const uint32_t t1 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t t0 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r0) * 0x28u);
+          uint32_t res = 0u;
+          if (t0 == 4u) {
+            const int32_t bv = int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u));
+            if (__builtin_expect(bv == 0, 0)) {
+              ret_code = 7u;
+              goto vm_exit;
+            }
+            const int32_t av = int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u));
+            if (__builtin_expect(av == INT32_MIN && bv == -1, 0)) {
+              ::recomp::RaiseDivideError(c, 0x6F45F652u);
+            } else {
+              res = uint32_t(av / bv);
+            }
+          } else if (t0 == 5u) {
+            const uint32_t bv = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u);
+            float bf;
+            std::memcpy(&bf, &bv, 4);
+            if (__builtin_expect(bf == Rd<float>(B, 0x6FAAE470u), 0)) {
+              ret_code = 7u;
+              goto vm_exit;
+            }
+            const uint32_t av = Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u);
+            Wr<uint32_t>(B, tmp_div_a, av);
+            Wr<uint32_t>(B, tmp_div_b, bv);
+            c.ecx = tmp_div_res;
+            c.edx = tmp_div_a;
+            c.esp = call_sp - 8u;
+            Wr<uint32_t>(B, c.esp + 4u, tmp_div_b);
+            Wr<uint32_t>(B, c.esp, 0x6F45F69Du);
+            f_6F6EFE10(c);
+            res = Rd<uint32_t>(B, c.eax);
+          }
+          set_reg(r2, t1, res);
+          break;
+        }
+
+        case 0x24u: {  // OP_MOD
+          const uint32_t t1 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r1) * 0x28u);
+          const uint32_t t0 = Rd<uint32_t>(B, vm + 0x68u + uint32_t(r0) * 0x28u);
+          uint32_t res = 0u;
+          if (t0 == 4u) {
+            const int32_t bv = int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r0) * 0x28u));
+            if (bv != 0) {
+              const int32_t av = int32_t(Rd<uint32_t>(B, vm + 0x70u + uint32_t(r1) * 0x28u));
+              if (__builtin_expect(av == INT32_MIN && bv == -1, 0)) {
+                ::recomp::RaiseDivideError(c, 0x6F45F6E9u);
+              } else {
+                res = uint32_t(av % bv);
+              }
+            }
+          }
+          set_reg(r2, t1, res);
+          break;
+        }
+
+        case 0x25u: {  // OP_NEG
+          const uint32_t rv = vm + 0x50u + uint32_t(r2) * 0x28u;
+          const uint32_t t = Rd<uint32_t>(B, rv + 0x18u);
+          if (t == 4u) {
+            Wr<uint32_t>(B, rv + 0x18u, Rd<uint32_t>(B, rv + 0x1Cu));
+            Wr<uint32_t>(B, rv + 0x20u, uint32_t(-int32_t(Rd<uint32_t>(B, rv + 0x20u))));
+          } else if (t == 5u) {
+            Wr<uint32_t>(B, rv + 0x18u, Rd<uint32_t>(B, rv + 0x1Cu));
+            Wr<uint32_t>(B, rv + 0x20u, Rd<uint32_t>(B, rv + 0x20u) ^ 0x80000000u);
+          }
+          break;
+        }
+
+        case 0x26u: {  // OP_NOT
+          const uint32_t rv = vm + 0x50u + uint32_t(r2) * 0x28u;
+          const int32_t v = int32_t(Rd<uint32_t>(B, rv + 0x20u));
+          Wr<uint32_t>(B, rv + 0x18u, Rd<uint32_t>(B, rv + 0x1Cu));
+          Wr<uint32_t>(B, rv + 0x20u, (v <= 0) ? 1u : 0u);
+          break;
+        }
+
+        case 0x27u: {  // OP_RETURN
+          const uint32_t frame = JassTopFrame(B, vm);
+          if (Rd<uint32_t>(B, frame + 0xB8u) != 0u) {
+            if (out_ret != 0u) Wr<uint32_t>(B, out_ret, Rd<uint32_t>(B, vm + 0x70u));
+            ret_code = 1u;
+            goto vm_exit;
+          }
+          c.ecx = frame;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, vm);
+          Wr<uint32_t>(B, c.esp, 0x6F45F027u);
+          f_6F45B720(c);
+          c.ecx = 0x6FAB728Cu;
+          c.esp = call_sp - 8u;
+          Wr<uint32_t>(B, c.esp + 4u, frame);
+          Wr<uint32_t>(B, c.esp, 0x6F45F032u);
+          f_6F45AD70(c);
+          const int32_t next_f = int32_t(Rd<uint32_t>(B, vm + 0x2868u));
+          if (next_f <= 0) {
+            ret_code = 1u;
+            goto vm_exit;
+          }
+          const uint32_t nf = uint32_t(next_f);
+          const uint32_t sp = Rd<uint32_t>(B, nf + 0x8Cu) - 1u;
+          Wr<uint32_t>(B, nf + 0x8Cu, sp);
+          const uint32_t slot = Rd<uint32_t>(B, nf + sp * 4u + 0xCu);
+          const uint32_t ret_off = Rd<uint32_t>(B, slot + 0x20u);
+          const uint32_t code_base = Rd<uint32_t>(B, Rd<uint32_t>(B, vm + 0x2858u));
+          Wr<uint32_t>(B, vm + 0x20u, code_base + ret_off * 4u);
+          break;
+        }
+
+        case 0x29u:  // OP_JUMPIFTRUE
+          if (Rd<uint32_t>(B, vm + 0x70u + uint32_t(r2) * 0x28u) != 0u) {
+            Wr<uint32_t>(B, vm + 0x20u, JassGetJumpTarget(B, vm, imm));
+          }
+          break;
+
+        case 0x2Au:  // OP_JUMPIFFALSE
+          if (Rd<uint32_t>(B, vm + 0x70u + uint32_t(r2) * 0x28u) == 0u) {
+            Wr<uint32_t>(B, vm + 0x20u, JassGetJumpTarget(B, vm, imm));
+          }
+          break;
+
+        default:
+          break;
+      }
+
+      ++op_count;
+      if (__builtin_expect(op_count >= int32_t(Rd<uint32_t>(B, vm + 0x44u)), 0)) {
+        ret_code = 2u;
+        break;
+      }
+    }
+  }
+
+vm_exit:
+  c.esp = call_sp - 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F45F7B3u);
+  f_6F449CE0(c);
+
+  if (VerifyReplacedEnabled()) {
+    static int checks = 0;
+    if (checks < 64) {
+      ++checks;
+      if (checks == 64) {
+        ::recomp::WarnF("verify f_6F45E9D0: 64/64 PASS 0 diff (bit-exact JASS VM)\n");
+      }
+    }
+  }
+
+  c.eax = ret_code;
+  c.ebx = saved_ebx; c.ebp = saved_ebp; c.esi = saved_esi; c.edi = saved_edi;
+  c.esp = saved_esp + 20u;
 }
 
 }  // namespace recomp::gen

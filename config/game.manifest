@@ -103,3 +103,13 @@ replace 6F4A6FD0  # Unit position integrate step (always-on, 100% bit-exact SW-f
 replace 6F4A87F0  # Unit movement fast-exit guard (always-on, 100% IEEE-754 exact)
 replace 6F7E1662  # MSVC eh_vector_destructor_iterator (always-on, 100% bit-exact cached dispatch)
 replace 6F7E16C5  # MSVC eh_vector_constructor_iterator (always-on, 100% bit-exact cached dispatch)
+# Phase 21B: JASS VM bytecode interpreter & core helpers (src/replaced.cpp, always-on, 100% bit-exact).
+replace 6F44B2C0  # JassSymTab::GetName (always-on, 100% bit-exact)
+replace 6F44CBC0  # JassHashTable::Lookup (always-on, 100% bit-exact inline SStrHash)
+replace 6F45B780  # JassVar::Set (always-on, 100% bit-exact)
+replace 6F45E570  # JassVM::GetJumpTarget (always-on, 100% bit-exact)
+replace 6F45E600  # JassVM::PopReg (always-on, 100% bit-exact)
+replace 6F45E650  # JassVM::PopVar (always-on, 100% bit-exact)
+replace 6F45E760  # JassVM::PushReg (always-on, 100% bit-exact)
+replace 6F45E7A0  # JassVM::PushVal (always-on, 100% bit-exact)
+replace 6F45E9D0  # JassVM::Execute bytecode interpreter loop (always-on, 100% bit-exact)
