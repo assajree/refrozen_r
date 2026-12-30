@@ -1,0 +1,32 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index dd3ee14..086b310 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2811,15 +2811,20 @@ class GlesDevice final : public Device {
+     const FvfLayout& lay = last_decoded_lay_;
+     if (!frame_world_vp_captured_ && current_color_ == 0 && lay.pos_kind == 0 &&
+         std::fabs(proj_[15]) < 0.5f &&
+-        (std::fabs(view_[12]) + std::fabs(view_[13]) + std::fabs(view_[14])) > 1.0f &&
+         raw_viewport_.width > uint32_t(std::max(logical_w_, 1) / 2) &&
+         raw_viewport_.height > uint32_t(std::max(logical_h_, 1) / 2)) {
+-      Mat wvp = Mul(view_, proj_);
+-      const float lw = float(std::max(logical_w_, 1));
+-      const float lh = float(std::max(logical_h_, 1));
+-      SetWorldViewProj(wvp.data(), float(raw_viewport_.x) / lw, float(raw_viewport_.y) / lh,
+-                       float(raw_viewport_.width) / lw, float(raw_viewport_.height) / lh);
+-      frame_world_vp_captured_ = true;
++      // OpenGL mode (gl/context.cpp) puts GL_MODELVIEW in world_[0] and Identity in view_;
++      // Terrain is drawn in world space (Model=Identity) with camera translation > 10.0,
++      // while skybox draws sit at origin (~0 translation) and are skipped.
++      Mat wv = Mul(world_[0], view_);
++      if ((std::fabs(wv[12]) + std::fabs(wv[13]) + std::fabs(wv[14])) > 10.0f) {
++        Mat wvp = Mul(wv, proj_);
++        const float lw = float(std::max(logical_w_, 1));
++        const float lh = float(std::max(logical_h_, 1));
++        SetWorldViewProj(wvp.data(), float(raw_viewport_.x) / lw, float(raw_viewport_.y) / lh,
++                         float(raw_viewport_.width) / lw, float(raw_viewport_.height) / lh);
++        frame_world_vp_captured_ = true;
++      }
+     }
+     if (hybrid_3d_bb_ && current_color_ == 0 && !mt_hybrid_on_fbo0_ &&
+         (lay.pos_kind == 1 || std::fabs(proj_[15]) > 0.5f)) {

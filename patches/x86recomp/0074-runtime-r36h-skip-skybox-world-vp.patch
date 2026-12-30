@@ -1,0 +1,62 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 5a398f1..dd3ee14 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -2811,6 +2811,7 @@ class GlesDevice final : public Device {
+     const FvfLayout& lay = last_decoded_lay_;
+     if (!frame_world_vp_captured_ && current_color_ == 0 && lay.pos_kind == 0 &&
+         std::fabs(proj_[15]) < 0.5f &&
++        (std::fabs(view_[12]) + std::fabs(view_[13]) + std::fabs(view_[14])) > 1.0f &&
+         raw_viewport_.width > uint32_t(std::max(logical_w_, 1) / 2) &&
+         raw_viewport_.height > uint32_t(std::max(logical_h_, 1) / 2)) {
+       Mat wvp = Mul(view_, proj_);
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 691b018..f8e1641 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2418,6 +2418,7 @@ void PumpGamepadBridge() {
+       has_hero_pos = true;
+     }
+ 
++    uint32_t dbg_u = 0, dbg_alive = 0, dbg_fog = 0, dbg_proj = 0, dbg_scr = 0, dbg_en = 0;
+     for (int hi = 0; hi < 2; hi++) {
+       uint32_t limit = 0, arr = 0;
+       if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
+@@ -2430,11 +2431,13 @@ void PumpGamepadBridge() {
+         if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
+         if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u) continue;
+         if (!safe_rd32(u, vt) || vt != 0x6F931934u) continue;
++        dbg_u++;
+ 
+         uint32_t f20 = 0, f5c = 0, own = 0, tid = 0, v148 = 0, v14c = 0;
+         if (!safe_rd32(u + 0x20u, f20) || (f20 & 0x10u) != 0) continue;           // dead
+         if (!safe_rd32(u + 0x5Cu, f5c) || (f5c & 0x20000100u) != 0) continue;    // hidden/locust
+         if (!safe_rd32(u + 0x58u, own) || own == 15u || own >= 16u) continue;    // neutral passive
++        dbg_alive++;
+ 
+         float wx = 0.0f, wy = 0.0f, wz = 0.0f, sx = 0.0f, sy = 0.0f;
+         if (!safe_rdf32_early(u + 0x284u, wx) || !safe_rdf32_early(u + 0x288u, wy) ||
+@@ -2461,9 +2464,13 @@ void PumpGamepadBridge() {
+           }
+         }
+         if (!fog_vis) continue;
++        dbg_fog++;
+ 
+         if (!gfx::ProjectWorldToScreen(wx, wy, wz + 40.0f, guest_w, guest_h, sx, sy)) continue;
++        dbg_proj++;
+         if (sx < 16.0f || sx > float(guest_w - 16) || sy < 36.0f || sy > float(guest_h) * 0.74f) continue;
++        dbg_scr++;
++        if (!is_ally) dbg_en++;
+ 
+         safe_rd32(u + 0x30u, tid);
+         const uint8_t c0 = static_cast<uint8_t>((tid >> 24) & 0xFFu);
+@@ -2564,6 +2571,9 @@ void PumpGamepadBridge() {
+         return a.score < b.score;
+       });
+     }
++    std::fprintf(stderr, "auto-aim-scan: slot=%u amask=0x%x fog=%d u=%u alive=%u fogv=%u proj=%u scr=%u en=%u out=%zu\n",
++                 local_slot, ally_mask, int(has_fog), dbg_u, dbg_alive, dbg_fog, dbg_proj, dbg_scr, dbg_en, out.size());
++    std::fflush(stderr);
+   };
+   auto warp_cursor_to = [&](float tx, float ty) {
+     const int ix = std::clamp(int(std::lround(tx)), 0, guest_w - 1);
