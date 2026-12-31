@@ -515,3 +515,26 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * Main Menu: `22.25 / 22.77 ms` (`44.94 / 43.92 FPS`, peak `58.48 FPS`).
 * **Post-Phase 23 `gdb` Profile (`game/pgo/p23_profile.md`):** Lifted profile is now flat (`≤ 3.3%` self per lifted function on `DotA AI`; runtime `gl::Context`/`libc` is #1/#2 on `DotA 6.83d`, zero `_lifted` fallbacks).
 
+---
+
+## 15. Verified WC3 1.26a Native MOBA Orders (`CNetCommand`), `CCameraWar3` & `UNIT_TYPE_STRUCTURE` (2026-12-31)
+
+* **Verified `game.dll` 1.26a Native Order & Selection ABIs (from `game/generated/war3/`, Patch `0083`, 100% Online-Ready deterministic lockstep):**
+  * **Immediate Order (`Net 0x10`, `Stop 0xD0004`, `Hold 0xD0019`):** `f_6F339C60` (`__stdcall`, `ret 0x10`, 4 args `{order_id, 0, 0, 0}`) → `f_6F2CB940`.
+  * **Point Order (`Net 0x11`, `Move 0xD0012`, `Attack-Move 0xD000F`):** `f_6F339CC0` (`__stdcall`, `ret 0x18`, 6 args `{order_id, 0, FloatBits(x), FloatBits(y), 0, 0}`) → `f_6F2CBA00`.
+  * **Target Order (`Net 0x12`, `Attack 0xD000F`):** `f_6F339D50` (`__stdcall`, `ret 0x14`, 5 args `{order_id, 0, target_cunit_va, 0, 0}`) → `f_6F2CBAD0`.
+  * **Local-Player Synchronous Selection (`Net 0x16`):** `CSelectionWar3* sel = Rd32(CPlayerWar3 + 0x34)`; requires `(Rd32(unit + 0x20) & 2) != 0` (selectable), then `CallGuestThiscall`: `f_6F424EF0(sel, lslot, 0)` (clear) → `f_6F424B80(sel, unit_va, lslot, 0, 1, 1)` (add) → `f_6F425490(sel, 0)` (sync Net `0x16`) → `f_6F332700(0)` (refresh UI).
+* **Verified `game.dll` 1.26a `CCameraWar3` & `UNIT_TYPE_STRUCTURE` Offsets:**
+  * **`CCameraWar3* cam = Rd32(CGameUI + 0x254)`** (`f_6F2F5ED0`):
+    * `f_6F302920(cam, out_xyz_va)` (`__thiscall`, `ret 4`): reads current camera target `(x, y, z)` into guest stack buffer.
+    * `f_6F3078B0(cam, FloatBits(x), FloatBits(y))` (`__thiscall`): sets camera target position smoothly (client-side visual only, Online-safe).
+    * `f_6F3B4CD0(5)` (`__cdecl`, `CAMERA_FIELD_ROTATION`): returns camera yaw radians as float bits in `EAX` (default `π/2` = north-up).
+  * **`UNIT_TYPE_STRUCTURE`:** `(Rd32(CUnit + 0x5C) & 0x00010000u) != 0` (verified from `IsUnitType` jump table entry 2 → `f_6F26DE50`). Used both to distinguish Towers/Buildings in `smart_attack_tower`/`smart_deny` and to ignore DotA's Circle of Power (structure) during the Tavern pre-Hero Auto-RTS check.
+* **Guest Call Re-Entrancy & Linker Hygiene (`runtime.h` / `process.cpp` / `user32_window.cpp`):**
+  * `CallGuestThiscall(Ctx&, uint32_t va, uint32_t this_ecx, std::initializer_list<uint32_t> args)` saves/restores `esp`/`ecx` and `hle::t_hle_depth`; callers in `PumpHostEventsCtx(Ctx*)` must wrap invocations in `MobaGuestScope` (saving/restoring `eax..ebp, eflags, fpu` + `in_moba_guest_call` re-entrancy guard).
+  * Keep 0-arg `void recomp::PumpHostEvents()` exported for `present.cpp` (`_ZN6recomp14PumpHostEventsEv`), forwarding to `static void PumpHostEventsCtx(Ctx* ctx)` called with `&c` from `PeekMessageA`/`GetMessageA`/`MsgWaitForMultipleObjects`.
+* **Live R36H Hardware Verification (2026-12-31, `build/r36h-arm64/refrozen` `sha256: 61b2dbf9384a374b7db94ffc6da05140d72903ba414567d9e80dbe0e90de247d`, `0` `.cold` symbols):**
+  * `Maps\Scenario\(1)TheDeathSheep.w3m` (`moba.cfg`, `show_ui_overlay=1`, Hero active from frame 1): entered full 3D gameplay (837+ frames, `rt=8.6 ms`, `err=0x0`, `pageflip=0`, 0 crashes), visually verified Paladin Hero centered in `CCameraWar3` follow camera (`sheep_live1.png`).
+  * `Maps\FrozenThrone\(2)EchoIsles.w3x` (`moba.cfg`, `show_ui_overlay=1`, 0 Heroes → Tavern/RTS Auto-Fallback): 420+ frames (`draws=419->200`, `rt=8.9 ms`, `err=0x0`, `pageflip=0`, 0 crashes).
+  * `Maps\Downloads\DotA v6.83d.w3x` (`moba.cfg`, `show_ui_overlay=1`): clean load/presentation with `err=0x0`, `pageflip=0`, 0 crashes; `bash -n` verified clean on `/roms/ports/Refrozen.sh` and `/roms/ports/Refrozen_Config.sh`.
+

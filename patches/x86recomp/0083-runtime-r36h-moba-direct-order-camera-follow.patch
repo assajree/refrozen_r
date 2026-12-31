@@ -1,0 +1,1383 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 6f0aa4b..cdaf142 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -21,6 +21,8 @@ Presentation g_present{};
+ 
+ std::atomic<bool> g_fps_osd{false};
+ std::once_flag g_fps_osd_once;
++std::mutex g_fps_osd_mode_mu;
++std::string g_fps_osd_mode_tag;
+ 
+ void InitFpsOsdFromEnv() {
+   std::call_once(g_fps_osd_once, [] {
+@@ -138,6 +140,16 @@ bool ToggleFpsOsd() {
+   return !prev;
+ }
+ 
++void SetFpsOsdModeTag(const std::string& tag) {
++  std::lock_guard<std::mutex> lk(g_fps_osd_mode_mu);
++  g_fps_osd_mode_tag = tag;
++}
++
++std::string GetFpsOsdModeTag() {
++  std::lock_guard<std::mutex> lk(g_fps_osd_mode_mu);
++  return g_fps_osd_mode_tag;
++}
++
+ int GetFpsCap() {
+   InitFpsCapFromEnv();
+   return g_fps_cap.load(std::memory_order_relaxed);
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 3f86552..cfad191 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -313,6 +313,9 @@ Presentation LastPresentation();
+ bool IsFpsOsdEnabled();
+ void SetFpsOsdEnabled(bool enabled);
+ bool ToggleFpsOsd();
++// Optional short mode tag appended to FPS OSD (e.g. "MOBA", "RTS", "TAVERN").
++void SetFpsOsdModeTag(const std::string& tag);
++std::string GetFpsOsdModeTag();
+ 
+ // Software FPS cap (0 = unlimited/VSync; initialized from REFROZEN_FPS_CAP).
+ int GetFpsCap();
+@@ -415,7 +418,10 @@ struct AimOverlayState {
+   float ray_y0 = 0.0f;        // Hero projected screen Y
+   float ray_x1 = 0.0f;        // Cursor screen X
+   float ray_y1 = 0.0f;        // Cursor screen Y
+-  bool show_notice = false;   // draw "NO OTHER TARGET" banner at top-center below Top Bar
++  bool show_notice = false;   // draw notice banner (top-center or center-screen)
++  bool notice_center = false; // true = bold center-screen mode OSD (50% X, 40% Y)
++  uint8_t notice_color = 0;   // 0=Yellow, 1=Cyan(MOBA/Cam), 2=Green(RTS), 3=OrangeRed(Warn)
++  char notice_text[48] = {};  // empty => default "NO OTHER TARGET"
+   int guest_w = 640;
+   int guest_h = 480;
+ };
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 50acedd..28815b3 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6282,35 +6282,44 @@ void main() { o_col = u_color; }
+       add_rect(fg_verts, cx - 1.5f, cy - 1.5f, cx + 1.5f, cy + 1.5f);
+     }
+     if (st.show_notice) {
+-      // Top-center banner below WC3 Top Bar: "NO OTHER TARGET" using existing 5x7 bitmap font.
+-      static constexpr const char kNotice[] = "NO OTHER TARGET";
+-      constexpr int kLen = 15;
+-      const float scale = std::max(1.5f, std::round(gw / 320.0f));  // 2 px at 640x480
+-      const float char_w = 5.0f * scale;
+-      const float step_x = 6.0f * scale;
+-      const float text_w = float(kLen - 1) * step_x + char_w;
+-      const float text_h = 7.0f * scale;
+-      const float pad_x = 7.0f * (scale * 0.5f);
+-      const float pad_y = 4.0f * (scale * 0.5f);
+-      const float bx0 = (gw - text_w) * 0.5f - pad_x;
+-      const float by0 = gh * 0.082f;  // ~39 px on 480p, cleanly below Top Bar
+-      const float bx1 = bx0 + text_w + pad_x * 2.0f;
+-      const float by1 = by0 + text_h + pad_y * 2.0f;
+-      add_rect(bg_verts, bx0, by0, bx1, by1);
+-      notice_verts.reserve(1600);
+-      const float tx0 = bx0 + pad_x;
+-      const float ty0 = by0 + pad_y;
+-      for (int i = 0; i < kLen; i++) {
+-        const uint8_t* g = OsdGlyph5x7(kNotice[i]);
+-        const float gx0 = tx0 + float(i) * step_x;
+-        for (int col = 0; col < 5; col++) {
+-          const uint8_t bits = g[col];
+-          if (!bits) continue;
+-          for (int row = 0; row < 7; row++) {
+-            if (bits & (1u << row)) {
+-              const float px0 = gx0 + float(col) * scale;
+-              const float py0 = ty0 + float(row) * scale;
+-              add_rect(notice_verts, px0, py0, px0 + scale, py0 + scale);
++      const char* msg = (st.notice_text[0] != '\0') ? st.notice_text : "NO OTHER TARGET";
++      const int kLen = std::min<int>(int(std::strlen(msg)), 47);
++      if (kLen > 0) {
++        const float base_scale = std::max(1.5f, std::round(gw / 320.0f));  // 2 px at 640x480
++        const float scale = st.notice_center ? std::max(2.0f, base_scale * 1.5f) : base_scale;  // 3 px center at 480p
++        const float char_w = 5.0f * scale;
++        const float step_x = 6.0f * scale;
++        const float text_w = float(kLen - 1) * step_x + char_w;
++        const float text_h = 7.0f * scale;
++        const float pad_x = (st.notice_center ? 12.0f : 7.0f) * (base_scale * 0.5f);
++        const float pad_y = (st.notice_center ? 7.0f : 4.0f) * (base_scale * 0.5f);
++        const float bx0 = (gw - text_w) * 0.5f - pad_x;
++        const float by0 = st.notice_center
++                              ? (gh * 0.40f - (text_h + pad_y * 2.0f) * 0.5f)
++                              : (gh * 0.082f);  // ~39 px on 480p, cleanly below Top Bar
++        const float bx1 = bx0 + text_w + pad_x * 2.0f;
++        const float by1 = by0 + text_h + pad_y * 2.0f;
++        add_rect(bg_verts, bx0, by0, bx1, by1);
++        if (st.notice_center) {
++          // Subtle 2 px colored accent bar on left & bottom of center-screen Mode OSD
++          add_rect(notice_verts, bx0, by0, bx0 + 3.0f, by1);
++          add_rect(notice_verts, bx0, by1 - 2.0f, bx1, by1);
++        }
++        notice_verts.reserve(size_t(kLen) * 140u);
++        const float tx0 = bx0 + pad_x;
++        const float ty0 = by0 + pad_y;
++        for (int i = 0; i < kLen; i++) {
++          const uint8_t* g = OsdGlyph5x7(msg[i]);
++          const float gx0 = tx0 + float(i) * step_x;
++          for (int col = 0; col < 5; col++) {
++            const uint8_t bits = g[col];
++            if (!bits) continue;
++            for (int row = 0; row < 7; row++) {
++              if (bits & (1u << row)) {
++                const float px0 = gx0 + float(col) * scale;
++                const float py0 = ty0 + float(row) * scale;
++                add_rect(notice_verts, px0, py0, px0 + scale, py0 + scale);
++              }
+             }
+           }
+         }
+@@ -6342,8 +6351,12 @@ void main() { o_col = u_color; }
+       glDrawArrays(GL_TRIANGLES, 0, GLsizei(fg_verts.size() / 2));
+     }
+     if (!notice_verts.empty()) {
++      float nr = 1.0f, ng = 0.92f, nb = 0.35f;
++      if (st.notice_color == 1) { nr = 0.25f; ng = 0.92f; nb = 1.0f; }       // Cyan (MOBA/Cam)
++      else if (st.notice_color == 2) { nr = 0.32f; ng = 0.98f; nb = 0.45f; } // Green (RTS/Ready)
++      else if (st.notice_color == 3) { nr = 1.0f; ng = 0.45f; nb = 0.25f; }  // Orange-Red (Warn)
+       glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(notice_verts.size() * sizeof(float)), notice_verts.data(), GL_STREAM_DRAW);
+-      glUniform4f(aim_color_loc_, 1.0f, 0.92f, 0.35f, 0.96f);
++      glUniform4f(aim_color_loc_, nr, ng, nb, 0.96f);
+       glDrawArrays(GL_TRIANGLES, 0, GLsizei(notice_verts.size() / 2));
+     }
+     glBindVertexArray(vao_);
+@@ -6376,20 +6389,33 @@ void main() { o_col = u_color; }
+     if (!osd_t0_ns_) osd_t0_ns_ = now;
+     uint64_t dt_ns = now - osd_t0_ns_;
+     const int cap = GetFpsCap();
+-    if (dt_ns >= 500000000ull || osd_text_.empty() || cap != osd_last_cap_) {
++    const std::string mode_tag = GetFpsOsdModeTag();
++    if (dt_ns >= 500000000ull || osd_text_.empty() || cap != osd_last_cap_ ||
++        mode_tag != osd_last_mode_tag_) {
+       if (dt_ns >= 500000000ull && osd_frames_ > 0) {
+         osd_fps_ = int(std::lround(double(osd_frames_) * 1e9 / double(dt_ns)));
+         osd_frames_ = 0;
+         osd_t0_ns_ = now;
+       }
+       osd_last_cap_ = cap;
+-      char buf[64];
++      osd_last_mode_tag_ = mode_tag;
++      char buf[96];
+       if (cap > 0) {
+-        std::snprintf(buf, sizeof buf, "%d/%d FPS  %u->%u", osd_fps_, cap, osd_last_draws_,
+-                      osd_last_batches_);
++        if (!mode_tag.empty()) {
++          std::snprintf(buf, sizeof buf, "%d/%d FPS  %u->%u  %s", osd_fps_, cap, osd_last_draws_,
++                        osd_last_batches_, mode_tag.c_str());
++        } else {
++          std::snprintf(buf, sizeof buf, "%d/%d FPS  %u->%u", osd_fps_, cap, osd_last_draws_,
++                        osd_last_batches_);
++        }
+       } else {
+-        std::snprintf(buf, sizeof buf, "%d FPS  %u->%u", osd_fps_, osd_last_draws_,
+-                      osd_last_batches_);
++        if (!mode_tag.empty()) {
++          std::snprintf(buf, sizeof buf, "%d FPS  %u->%u  %s", osd_fps_, osd_last_draws_,
++                        osd_last_batches_, mode_tag.c_str());
++        } else {
++          std::snprintf(buf, sizeof buf, "%d FPS  %u->%u", osd_fps_, osd_last_draws_,
++                        osd_last_batches_);
++        }
+       }
+       if (osd_text_ != buf) {
+         osd_text_ = buf;
+@@ -6399,13 +6425,19 @@ void main() { o_col = u_color; }
+         osd_tex_w_ = pad_x * 2 + len * cw - 1;
+         osd_tex_h_ = pad_y * 2 + 7;
+         std::vector<uint32_t> px(size_t(osd_tex_w_) * size_t(osd_tex_h_), 0xAA000000u);  // RGBA: dark bg ~67% alpha
+-        // Locate split point between "FPS" and draw counts so FPS is warm yellow and draws are white.
++        // Split points: FPS (warm yellow)  draws->batches (soft white)  mode tag (soft cyan).
+         const size_t split_pos = osd_text_.find("  ");
++        const size_t split_pos2 = (split_pos != std::string::npos)
++                                      ? osd_text_.find("  ", split_pos + 2)
++                                      : std::string::npos;
+         for (int i = 0; i < len; i++) {
+           const uint8_t* g = OsdGlyph5x7(osd_text_[i]);
+-          const uint32_t col_rgba = (split_pos != std::string::npos && size_t(i) > split_pos)
+-                                        ? 0xFFF5F0EBu   // soft white (ABGR little-endian: R=EB,G=F0,B=F5,A=FF)
+-                                        : 0xFF50E6FFu;  // warm yellow (ABGR: R=FF,G=E6,B=50,A=FF)
++          uint32_t col_rgba = 0xFF50E6FFu;  // warm yellow (ABGR: R=FF,G=E6,B=50,A=FF)
++          if (split_pos2 != std::string::npos && size_t(i) > split_pos2) {
++            col_rgba = 0xFFFFE040u;  // bright cyan (ABGR: R=40,G=E0,B=FF,A=FF)
++          } else if (split_pos != std::string::npos && size_t(i) > split_pos) {
++            col_rgba = 0xFFF5F0EBu;  // soft white
++          }
+           for (int col = 0; col < 5; col++) {
+             uint8_t bits = g[col];
+             for (int row = 0; row < 7; row++) {
+@@ -8200,6 +8232,7 @@ void main() { o_col = u_color; }
+   uint32_t osd_last_batches_ = 0;
+   int osd_fps_ = 0;
+   int osd_last_cap_ = -1;
++  std::string osd_last_mode_tag_;
+   int osd_tex_w_ = 0, osd_tex_h_ = 0;
+   GLuint osd_prog_ = 0, osd_tex_ = 0;
+   GLuint ctrl_overlay_tex_ = 0;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index cfca43a..2eb53ad 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1382,7 +1382,14 @@ enum class ActKind : uint8_t {
+   CenterCursor,
+   BaseOverlay,
+   HeroPortrait,
+-  ToggleHudOverlay
++  ToggleHudOverlay,
++  SmartAttack,
++  SmartAttackCreep,
++  SmartAttackTower,
++  SmartDeny,
++  NativeStop,
++  ToggleCameraFollow,
++  QuickRtsToggle
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+@@ -1397,7 +1404,7 @@ struct CtrlAction {
+ };
+ 
+ enum class LeftStickMode : uint8_t { Cursor = 0, MoveClick, MoveOrder };
+-enum class RightStickMode : uint8_t { Pan = 0, Cursor };
++enum class RightStickMode : uint8_t { Pan = 0, Cursor, PanAim };
+ enum class DpadMode : uint8_t { Pan = 0, Cursor, Items };
+ 
+ struct CtrlProfile {
+@@ -1411,9 +1418,12 @@ struct CtrlProfile {
+   DpadMode dpad_mode = DpadMode::Items;
+   bool camera_follow = false;
+   bool auto_aim = true;
++  bool move_stop_on_release = true;
++  float camera_follow_smooth = 12.0f;
++  float camera_pan_speed = 1600.0f;
+   float move_radius = 110.0f;
+-  uint32_t move_interval_ms = 140;
+-  float move_world_dist = 250.0f;
++  uint32_t move_interval_ms = 110;
++  float move_world_dist = 280.0f;
+ 
+   // Base actions
+   // act_b / act_a map directly to physical B (SOUTH/b0) and A (EAST/b1).
+@@ -1560,6 +1570,27 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "hero_portrait" || lv == "select_hero" || lv == "hero_self") {
+     return {ActKind::HeroPortrait, SDL_SCANCODE_UNKNOWN};
+   }
++  if (lv == "smart_attack" || lv == "smart_attack_hero" || lv == "attack_hero") {
++    return {ActKind::SmartAttack, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "smart_attack_creep" || lv == "attack_creep" || lv == "last_hit") {
++    return {ActKind::SmartAttackCreep, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "smart_attack_tower" || lv == "attack_tower" || lv == "attack_building") {
++    return {ActKind::SmartAttackTower, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "smart_deny" || lv == "deny") {
++    return {ActKind::SmartDeny, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "stop" || lv == "native_stop" || lv == "moba_stop") {
++    return {ActKind::NativeStop, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "toggle_camera_follow" || lv == "toggle_cam_follow" || lv == "cam_lock") {
++    return {ActKind::ToggleCameraFollow, SDL_SCANCODE_UNKNOWN};
++  }
++  if (lv == "quick_rts_toggle" || lv == "toggle_rts" || lv == "rts_toggle") {
++    return {ActKind::QuickRtsToggle, SDL_SCANCODE_UNKNOWN};
++  }
+   auto parse_skill_alias = [](const std::string& arg, bool quick) -> CtrlAction {
+     if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
+     uint8_t n = static_cast<uint8_t>(arg[0] - '0');
+@@ -1652,6 +1683,13 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::BaseOverlay: return "KeyMap";
+     case ActKind::ToggleHudOverlay: return "TogHUD";
+     case ActKind::HeroPortrait: return "Hero";
++    case ActKind::SmartAttack: return "AtkHro";
++    case ActKind::SmartAttackCreep: return "LastHt";
++    case ActKind::SmartAttackTower: return "Tower";
++    case ActKind::SmartDeny: return "Deny";
++    case ActKind::NativeStop: return "Stop";
++    case ActKind::ToggleCameraFollow: return "CamLck";
++    case ActKind::QuickRtsToggle: return "RTSMap";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+       return std::string("Cmd ") + char('1' + act.param0) + ',' + char('1' + act.param1);
+@@ -1695,8 +1733,9 @@ void PublishCtrlOverlayProfile(const CtrlProfile& p, bool toggle_select_l3, bool
+     case LeftStickMode::MoveOrder: d.lstick_mode = "ORDER";  break;
+   }
+   switch (p.right_mode) {
+-    case RightStickMode::Pan:    d.rstick_mode = "PAN";    break;
+-    case RightStickMode::Cursor: d.rstick_mode = "CURSOR"; break;
++    case RightStickMode::Pan:    d.rstick_mode = "PAN";     break;
++    case RightStickMode::Cursor: d.rstick_mode = "CURSOR";  break;
++    case RightStickMode::PanAim: d.rstick_mode = "PAN/AIM"; break;
+   }
+   switch (p.dpad_mode) {
+     case DpadMode::Pan:    d.dpad_mode = "PAN";    break;
+@@ -1915,13 +1954,25 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+       else if (lval == "move_order") p.left_mode = LeftStickMode::MoveOrder;
+       else p.left_mode = LeftStickMode::Cursor;
+     } else if (k == "right_stick_mode") {
+-      p.right_mode = (lval == "cursor") ? RightStickMode::Cursor : RightStickMode::Pan;
++      if (lval == "cursor") p.right_mode = RightStickMode::Cursor;
++      else if (lval == "pan_aim") p.right_mode = RightStickMode::PanAim;
++      else p.right_mode = RightStickMode::Pan;
+     } else if (k == "dpad_mode") {
+       if (lval == "cursor") p.dpad_mode = DpadMode::Cursor;
+       else if (lval == "items") p.dpad_mode = DpadMode::Items;
+       else p.dpad_mode = DpadMode::Pan;
+     } else if (k == "camera_follow") {
+       p.camera_follow = (lval == "1" || lval == "true" || lval == "yes");
++    } else if (k == "move_stop_on_release") {
++      p.move_stop_on_release = (lval == "1" || lval == "true" || lval == "yes");
++    } else if (k == "camera_follow_smooth") {
++      char* end = nullptr;
++      float f = std::strtof(val.c_str(), &end);
++      if (end != val.c_str() && std::isfinite(f)) p.camera_follow_smooth = std::clamp(f, 1.0f, 40.0f);
++    } else if (k == "camera_pan_speed") {
++      char* end = nullptr;
++      float f = std::strtof(val.c_str(), &end);
++      if (end != val.c_str() && std::isfinite(f)) p.camera_pan_speed = std::clamp(f, 400.0f, 4000.0f);
+     } else if (k == "auto_aim") {
+       p.auto_aim = (lval == "1" || lval == "true" || lval == "yes");
+     } else if (k == "move_radius") {
+@@ -2071,7 +2122,7 @@ uint64_t Fnv1a64Mix(uint64_t h, uint32_t v) {
+ 
+ }  // namespace
+ 
+-void PumpGamepadBridge() {
++void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static bool init_done = false;
+   static bool enabled = false;
+   static bool swap_ab = false;
+@@ -2116,7 +2167,31 @@ void PumpGamepadBridge() {
+   static ActiveMod active_mod = ActiveMod::None;
+   static Uint64 active_mod_t0_ns = 0;
+   static bool base_overlay_held = false;
+-  static bool hud_overlay_pinned = false;
++  static bool hud_overlay_pinned = true;
++  static std::string quick_rts_return_file;
++  static bool r3_quick_down = false;
++  static Uint64 r3_quick_t0_ns = 0;
++  static bool r3_quick_held_ov = false;
++  static bool in_moba_guest_call = false;
++  static bool ever_owned_hero = false;
++  static uint32_t cached_primary_hero = 0;
++  static Uint64 last_hero_scan_ns = 0;
++  static bool cam_session_follow = true;
++  static bool cam_temp_free = false;
++  static Uint64 last_cam_tick_ns = 0;
++  static bool moba_stick_moving = false;
++  static bool moba_order_interrupted = false;
++  static float moba_last_dir_x = 0.0f;
++  static float moba_last_dir_y = 0.0f;
++  static Uint64 next_moba_order_ns = 0;
++  static Uint64 osd_banner_until_ns = 0;
++  static char osd_banner_text[48] = {};
++  static bool osd_banner_center = false;
++  static uint8_t osd_banner_color = 0;
++  static Uint64 flash_reticle_until_ns = 0;
++  static uint32_t flash_reticle_unit = 0;
++  static uint8_t flash_reticle_color = 0;
++  static std::string last_fps_mode_tag;
+   static CtrlAction prev_slot_act[kSlotCount] = {};
+   static bool prev_slot_down[kSlotCount] = {};
+   static bool prev_pan[4] = {};  // left, right, up, down
+@@ -2226,6 +2301,12 @@ void PumpGamepadBridge() {
+     if (const char* tg = Env("CTRL_TOGGLE"); tg && LowerAscii(tg) == "none") {
+       toggle_select_l3 = false;
+     }
++    hud_overlay_pinned = true;
++    if (const char* uiov = Env("SHOW_UI_OVERLAY"); uiov && uiov[0]) {
++      std::string lv = LowerAscii(TrimAscii(uiov));
++      if (lv == "0" || lv == "false" || lv == "no") hud_overlay_pinned = false;
++      else if (lv == "1" || lv == "true" || lv == "yes") hud_overlay_pinned = true;
++    }
+ 
+     // Load external shareable controller profile (safe fallback to built-in RTS default).
+     std::filesystem::path ctrl_dir = "controllers";
+@@ -2806,6 +2887,378 @@ void PumpGamepadBridge() {
+     g_pointer_inside = true;
+     Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(ix, iy));
+   };
++  auto show_mode_osd = [&](const char* text, uint8_t color, uint64_t duration_ns = 1000000000ULL,
++                           bool center = true) {
++    if (!text) return;
++    std::snprintf(osd_banner_text, sizeof(osd_banner_text), "%s", text);
++    osd_banner_color = color;
++    osd_banner_center = center;
++    osd_banner_until_ns = now + duration_ns;
++  };
++  auto moba_float_bits = [](float f) -> uint32_t {
++    uint32_t b = 0;
++    std::memcpy(&b, &f, sizeof(b));
++    return b;
++  };
++  auto moba_bits_float = [](uint32_t b) -> float {
++    float f = 0.0f;
++    std::memcpy(&f, &b, sizeof(f));
++    return f;
++  };
++  struct MobaGuestScope {
++    Ctx* c = nullptr;
++    bool* guard_ptr = nullptr;
++    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0, esi = 0, edi = 0, ebp = 0, eflags = 0;
++    x87::State fpu{};
++    bool active = false;
++    MobaGuestScope(Ctx* ctx_in, bool& guard_flag) : c(ctx_in), guard_ptr(&guard_flag) {
++      if (!c || guard_flag || !OnMainThread() || !g_proc) return;
++      guard_flag = true;
++      active = true;
++      eax = c->eax; ebx = c->ebx; ecx = c->ecx; edx = c->edx;
++      esi = c->esi; edi = c->edi; ebp = c->ebp;
++      eflags = c->eflags;
++      fpu = c->fpu;
++    }
++    ~MobaGuestScope() {
++      if (!active || !c) return;
++      c->eax = eax; c->ebx = ebx; c->ecx = ecx; c->edx = edx;
++      c->esi = esi; c->edi = edi; c->ebp = ebp;
++      c->eflags = eflags;
++      c->fpu = fpu;
++      if (guard_ptr) *guard_ptr = false;
++    }
++  };
++  auto moba_can_call = [&]() -> bool {
++    uint32_t game_ui = 0, gw = 0;
++    return ctx != nullptr && !in_moba_guest_call && OnMainThread() &&
++           safe_rd32(0x6FAB4F80u, game_ui) && game_ui != 0 &&
++           safe_rd32(0x6FAB65F4u, gw) && gw != 0;
++  };
++  auto moba_send_immediate = [&](uint32_t order_id) -> bool {
++    if (!moba_can_call()) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    // Verified WC3 1.26a f_6F339C60 (__stdcall, ret 0x10) -> f_6F2CB940 (Net Opcode 0x10 Immediate Order).
++    CallGuest(*ctx, 0x6F339C60u, {order_id, 0u, 0u, 0u});
++    in_moba_guest_call = false;
++    return true;
++  };
++  auto moba_send_point = [&](uint32_t order_id, float wx, float wy) -> bool {
++    if (!moba_can_call() || !std::isfinite(wx) || !std::isfinite(wy)) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    // Verified WC3 1.26a f_6F339CC0 (__stdcall, ret 0x18) -> f_6F2CBA00 (Net Opcode 0x11 Point Order).
++    CallGuest(*ctx, 0x6F339CC0u, {order_id, 0u, moba_float_bits(wx), moba_float_bits(wy), 0u, 0u});
++    in_moba_guest_call = false;
++    return true;
++  };
++  auto moba_send_target = [&](uint32_t order_id, uint32_t target_va) -> bool {
++    if (!moba_can_call() || target_va < 0x10000u) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    // Verified WC3 1.26a f_6F339D50 (__stdcall, ret 0x14) -> f_6F2CBAD0 (Net Opcode 0x12 Target Order).
++    CallGuest(*ctx, 0x6F339D50u, {order_id, 0u, target_va, 0u, 0u});
++    in_moba_guest_call = false;
++    return true;
++  };
++  auto moba_select_single = [&](uint32_t unit_va) -> bool {
++    if (!moba_can_call() || unit_va < 0x10000u) return false;
++    uint32_t gw = 0, slot_word = 0, p_local = 0, sel = 0, f20 = 0;
++    if (!safe_rd32(0x6FAB65F4u, gw) || gw == 0 || !safe_rd32(gw + 0x28u, slot_word)) return false;
++    const uint32_t lslot = slot_word & 0xFFFFu;
++    if (lslot >= 16u || !safe_rd32(gw + 0x58u + lslot * 4u, p_local) || p_local == 0) return false;
++    if (!safe_rd32(p_local + 0x34u, sel) || sel == 0) return false;
++    if (!safe_rd32(unit_va + 0x20u, f20) || (f20 & 0x02u) == 0) return false;  // must be selectable
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    // Verified WC3 1.26a ClearSelection (f_6F424EF0) + AddUnit (f_6F424B80) + SyncNet 0x16 (f_6F425490) + UI Refresh (f_6F332700).
++    CallGuestThiscall(*ctx, 0x6F424EF0u, sel, {lslot, 0u});
++    CallGuestThiscall(*ctx, 0x6F424B80u, sel, {unit_va, lslot, 0u, 1u, 1u});
++    CallGuestThiscall(*ctx, 0x6F425490u, sel, {0u});
++    CallGuestThiscall(*ctx, 0x6F332700u, 0u, {});
++    in_moba_guest_call = false;
++    return true;
++  };
++  auto moba_get_camera = [&]() -> uint32_t {
++    uint32_t game_ui = 0, cam = 0;
++    if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return 0;
++    if (!safe_rd32(game_ui + 0x254u, cam) || cam < 0x10000u) return 0;
++    return cam;
++  };
++  auto moba_get_cam_pos = [&](float& out_x, float& out_y) -> bool {
++    if (!moba_can_call()) return false;
++    uint32_t cam = moba_get_camera();
++    if (!cam) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    const uint32_t saved_esp = ctx->esp;
++    ctx->esp -= 32u;
++    const uint32_t buf_va = ctx->esp;
++    // Verified WC3 1.26a CCameraWar3::GetTargetPosition (f_6F302920, __thiscall, ret 4).
++    CallGuestThiscall(*ctx, 0x6F302920u, cam, {buf_va});
++    bool ok = safe_rdf32_early(buf_va, out_x) && safe_rdf32_early(buf_va + 4u, out_y);
++    ctx->esp = saved_esp;
++    in_moba_guest_call = false;
++    return ok;
++  };
++  auto moba_set_cam_pos = [&](float nx, float ny) -> bool {
++    if (!moba_can_call() || !std::isfinite(nx) || !std::isfinite(ny)) return false;
++    uint32_t cam = moba_get_camera();
++    if (!cam) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    // Verified WC3 1.26a CCameraWar3::SetPosition (f_6F3078B0, __thiscall, x, y).
++    CallGuestThiscall(*ctx, 0x6F3078B0u, cam, {moba_float_bits(nx), moba_float_bits(ny)});
++    in_moba_guest_call = false;
++    return true;
++  };
++  auto moba_get_cam_yaw = [&]() -> float {
++    constexpr float kDefaultYaw = 1.57079632679f;  // 90 deg (north-up)
++    if (!moba_can_call()) return kDefaultYaw;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return kDefaultYaw;
++    // Verified WC3 1.26a JASS GetCameraField (f_6F3B4CD0, __cdecl, field 5 = CAMERA_FIELD_ROTATION -> EAX float bits).
++    uint32_t bits = CallGuest(*ctx, 0x6F3B4CD0u, {5u});
++    in_moba_guest_call = false;
++    float yaw = moba_bits_float(bits);
++    if (!std::isfinite(yaw)) return kDefaultYaw;
++    return yaw;
++  };
++  auto moba_is_valid_owned_hero = [&](uint32_t u, uint32_t local_slot, bool require_alive) -> bool {
++    uint32_t vt = 0, own = 0, f20 = 0, f5c = 0, tid = 0;
++    if (u < 0x10000u || !safe_rd32(u, vt) || vt != 0x6F931934u) return false;
++    if (!safe_rd32(u + 0x58u, own) || own != local_slot) return false;
++    if (!safe_rd32(u + 0x5Cu, f5c) || (f5c & 0x20010100u) != 0) return false;  // skip hidden/locust/structure (0x10000)
++    if (!safe_rd32(u + 0x30u, tid)) return false;
++    const uint8_t c0 = static_cast<uint8_t>((tid >> 24) & 0xFFu);
++    if (!(c0 >= 'A' && c0 <= 'Z')) return false;
++    if (require_alive && (!safe_rd32(u + 0x20u, f20) || (f20 & 0x10u) != 0)) return false;
++    return true;
++  };
++  auto moba_refresh_hero_cache = [&](uint32_t local_slot) {
++    if (moba_is_valid_owned_hero(cached_primary_hero, local_slot, true)) {
++      ever_owned_hero = true;
++      return;
++    }
++    if (now < last_hero_scan_ns + 250000000ULL) return;  // scan at most 4 Hz when missing/dead
++    last_hero_scan_ns = now;
++    uint32_t tbl = 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) return;
++    uint32_t alive_hero = 0, dead_hero = 0;
++    for (int hi = 0; hi < 2 && !alive_hero; hi++) {
++      uint32_t limit = 0, arr = 0;
++      if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++          !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++      const uint32_t cap = std::min<uint32_t>(limit, 262144u);
++      for (uint32_t idx = 0; idx < cap; idx++) {
++        uint32_t sent = 0, obj = 0, sig = 0, u = 0;
++        if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++        if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++        if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++        if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u) continue;
++        if (moba_is_valid_owned_hero(u, local_slot, true)) {
++          alive_hero = u;
++          break;
++        }
++        if (!dead_hero && moba_is_valid_owned_hero(u, local_slot, false)) {
++          dead_hero = u;
++        }
++      }
++    }
++    if (alive_hero) {
++      cached_primary_hero = alive_hero;
++      if (!ever_owned_hero) {
++        ever_owned_hero = true;
++        if (profile.left_mode == LeftStickMode::MoveOrder) {
++          show_mode_osd("MOBA MODE", 1, 1100000000ULL, true);
++        }
++      }
++    } else if (dead_hero) {
++      cached_primary_hero = dead_hero;
++      ever_owned_hero = true;
++    } else {
++      cached_primary_hero = 0;
++    }
++  };
++  auto resolve_moba_unit = [&](uint32_t& out_unit, bool& out_needs_reselect) -> bool {
++    out_unit = 0;
++    out_needs_reselect = false;
++    uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0;
++    if (!get_local_game_info(local_slot, ally_mask, sel_unit)) return false;
++    moba_refresh_hero_cache(local_slot);
++    if (sel_unit >= 0x10000u) {
++      uint32_t vt = 0, own = 0, f20 = 0, f5c = 0;
++      if (safe_rd32(sel_unit, vt) && vt == 0x6F931934u &&
++          safe_rd32(sel_unit + 0x58u, own) && own == local_slot &&
++          safe_rd32(sel_unit + 0x20u, f20) && (f20 & 0x10u) == 0 &&
++          safe_rd32(sel_unit + 0x5Cu, f5c) && (f5c & 0x20010100u) == 0) {
++        out_unit = sel_unit;
++        out_needs_reselect = false;
++        return true;
++      }
++    }
++    if (moba_is_valid_owned_hero(cached_primary_hero, local_slot, true)) {
++      out_unit = cached_primary_hero;
++      out_needs_reselect = true;
++      return true;
++    }
++    return false;
++  };
++  auto moba_smart_attack = [&](ActKind kind) {
++    uint32_t actor = 0;
++    bool needs_reselect = false;
++    if (!resolve_moba_unit(actor, needs_reselect)) return;
++    float ax = 0.0f, ay = 0.0f, afacing = 0.0f;
++    if (!safe_rdf32_early(actor + 0x284u, ax) || !safe_rdf32_early(actor + 0x288u, ay)) return;
++    safe_rdf32_early(actor + 0x290u, afacing);
++
++    uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0;
++    if (!get_local_game_info(local_slot, ally_mask, sel_unit)) return;
++    uint32_t tbl = 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) return;
++
++    uint32_t gw = 0, fog = 0, fog_w = 0, fog_shift = 0, fog_h = 0, fog_grid = 0;
++    bool has_fog = false;
++    if (safe_rd32(0x6FAB65F4u, gw) && gw != 0 &&
++        safe_rd32(gw + 0x34u, fog) && fog != 0 &&
++        safe_rd32(fog + 0x60u, fog_w) && fog_w > 0 && fog_w <= 512u &&
++        safe_rd32(fog + 0x68u, fog_shift) && fog_shift <= 10u &&
++        safe_rd32(fog + 0x6Cu, fog_h) && fog_h > 0 && fog_h <= 512u &&
++        safe_rd32(fog + 0x30u, fog_grid) && fog_grid >= 0x10000u) {
++      has_fog = true;
++    }
++    const uint32_t local_bit = (1u << local_slot);
++    const float max_dist = (kind == ActKind::SmartAttackTower) ? 950.0f
++                         : (kind == ActKind::SmartAttack)      ? 900.0f
++                                                               : 850.0f;
++
++    uint32_t best_primary = 0, best_fallback = 0;
++    float best_primary_sc = 1e9f, best_fallback_sc = 1e9f;
++
++    for (int hi = 0; hi < 2; hi++) {
++      uint32_t limit = 0, arr = 0;
++      if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++          !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++      const uint32_t cap = std::min<uint32_t>(limit, 262144u);
++      for (uint32_t idx = 0; idx < cap; idx++) {
++        uint32_t sent = 0, obj = 0, sig = 0, u = 0, vt = 0;
++        if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++        if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++        if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++        if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u || u == actor) continue;
++        if (!safe_rd32(u, vt) || vt != 0x6F931934u) continue;
++
++        uint32_t f20 = 0, f5c = 0, own = 0, tid = 0, v148 = 0, v14c = 0;
++        if (!safe_rd32(u + 0x20u, f20) || (f20 & 0x10u) != 0) continue;         // dead
++        if (!safe_rd32(u + 0x5Cu, f5c) || (f5c & 0x20000100u) != 0) continue;  // hidden/locust
++        if (!safe_rd32(u + 0x58u, own) || own >= 13u) continue;                // skip Neutral Victim/Extra/Passive (keep 12=Hostile)
++
++        float wx = 0.0f, wy = 0.0f;
++        if (!safe_rdf32_early(u + 0x284u, wx) || !safe_rdf32_early(u + 0x288u, wy)) continue;
++        const float dist = std::hypot(wx - ax, wy - ay);
++        if (dist > max_dist) continue;
++
++        const bool is_ally = ((ally_mask & (1u << own)) != 0);
++        if (kind == ActKind::SmartDeny) {
++          if (!is_ally) continue;
++        } else {
++          if (is_ally) continue;
++        }
++
++        safe_rd32(u + 0x148u, v148);
++        safe_rd32(u + 0x14Cu, v14c);
++        const bool shared_rev = ((v148 | v14c) & local_bit) != 0;
++        if (!is_ally && ((f5c & 0x01000000u) != 0) && !shared_rev) continue;   // invisible enemy
++
++        bool fog_vis = is_ally || shared_rev || (own == local_slot);
++        if (!fog_vis && has_fog) {
++          const int cx = std::clamp(int(std::floor(wx / 128.0f + float(fog_w - 1u) * 0.5f)), 0, int(fog_w) - 1);
++          const int cy = std::clamp(int(std::floor(wy / 128.0f + float(fog_h - 1u) * 0.5f)), 0, int(fog_h) - 1);
++          const uint32_t cell_va = fog_grid + (((uint32_t(cy) << fog_shift) + uint32_t(cx)) * 2u);
++          uint32_t word32 = 0;
++          if (safe_rd32(cell_va & ~3u, word32)) {
++            const uint16_t cell16 = uint16_t((cell_va & 2u) ? (word32 >> 16) : (word32 & 0xFFFFu));
++            if ((uint32_t(cell16) & local_bit) != 0) fog_vis = true;
++          }
++        }
++        if (!fog_vis) continue;
++
++        float hp = 0.0f, mhp = 0.0f;
++        uint32_t lh0 = 0, lh1 = 0;
++        if (safe_rd32(u + 0xA0u, lh0) && safe_rd32(u + 0xA4u, lh1)) {
++          uint32_t life = resolve_wc3_handle(lh0, lh1);
++          if (life) {
++            safe_rdf32_early(life + 0x78u, hp);
++            safe_rdf32_early(life + 0x84u, mhp);
++          }
++        }
++        if (mhp <= 1.0f || hp <= 0.0f) continue;
++        const float hp_ratio = std::clamp(hp / mhp, 0.0f, 1.0f);
++
++        safe_rd32(u + 0x30u, tid);
++        const uint8_t c0 = static_cast<uint8_t>((tid >> 24) & 0xFFu);
++        const bool is_structure = ((f5c & 0x00010000u) != 0);
++        const bool is_hero = (!is_structure && c0 >= 'A' && c0 <= 'Z');
++
++        if (kind == ActKind::SmartAttack) {
++          // X: Hero First -> fallback lowest-HP creep/unit
++          if (is_hero) {
++            const float sc = dist * 0.5f + hp_ratio * 300.0f;
++            if (sc < best_primary_sc) { best_primary_sc = sc; best_primary = u; }
++          } else {
++            const float sc = (is_structure ? 2000.0f : 0.0f) + hp + dist * 0.15f;
++            if (sc < best_fallback_sc) { best_fallback_sc = sc; best_fallback = u; }
++          }
++        } else if (kind == ActKind::SmartAttackCreep) {
++          // B: Lowest-HP Enemy Creep First (Last-Hit) -> fallback structure/hero
++          if (!is_hero && !is_structure) {
++            const float sc = hp + dist * 0.10f;
++            if (sc < best_primary_sc) { best_primary_sc = sc; best_primary = u; }
++          } else {
++            const float sc = (is_structure ? 0.0f : 500.0f) + hp * 0.5f + dist * 0.5f;
++            if (sc < best_fallback_sc) { best_fallback_sc = sc; best_fallback = u; }
++          }
++        } else if (kind == ActKind::SmartAttackTower) {
++          // Y: Strict Tower / Structure only
++          if (is_structure) {
++            const float sc = dist + hp_ratio * 200.0f;
++            if (sc < best_primary_sc) { best_primary_sc = sc; best_primary = u; }
++          }
++        } else if (kind == ActKind::SmartDeny) {
++          // R2: Strict Deny (Ally Creep < 50%, Ally Hero < 25%, Ally Structure < 10%)
++          const bool deniable = (!is_hero && !is_structure && hp_ratio < 0.50f) ||
++                                (is_hero && hp_ratio < 0.25f) ||
++                                (is_structure && hp_ratio < 0.10f);
++          if (deniable) {
++            const float sc = (is_structure ? 2000.0f : 0.0f) + hp + dist * 0.10f;
++            if (sc < best_primary_sc) { best_primary_sc = sc; best_primary = u; }
++          }
++        }
++      }
++    }
++
++    const uint32_t chosen = best_primary ? best_primary : best_fallback;
++    if (chosen) {
++      if (needs_reselect) moba_select_single(actor);
++      moba_send_target(0xD000Fu, chosen);
++      moba_order_interrupted = true;
++      flash_reticle_unit = chosen;
++      flash_reticle_color = (kind == ActKind::SmartDeny) ? 2u : 0u;  // Cyan for Deny, Red for Attack
++      flash_reticle_until_ns = now + 350000000ULL;
++    } else if (kind == ActKind::SmartAttackTower) {
++      show_mode_osd("NO TOWER TARGET", 3, 800000000ULL, true);
++    } else if (kind == ActKind::SmartDeny) {
++      show_mode_osd("NO DENY TARGET", 3, 800000000ULL, true);
++    } else {
++      // Fallback Attack-Move slightly ahead of Hero (in stick direction if moving, else facing).
++      if (needs_reselect) moba_select_single(actor);
++      float dx = std::cos(afacing), dy = std::sin(afacing);
++      if (moba_stick_moving) { dx = moba_last_dir_x; dy = moba_last_dir_y; }
++      moba_send_point(0xD000Fu, ax + dx * 320.0f, ay + dy * 320.0f);
++      moba_order_interrupted = true;
++    }
++  };
+   auto click_hud_and_restore = [&](int tx, int ty, bool also_click_saved) {
+     int saved_x = g_mouse_x - win_ox;
+     int saved_y = g_mouse_y - win_oy;
+@@ -2842,13 +3295,43 @@ void PumpGamepadBridge() {
+     post_btn(SDL_BUTTON_LEFT, true);
+   };
+   auto send_action = [&](const CtrlAction& a, bool down) {
+-    if (a.kind == ActKind::LClick) post_btn(SDL_BUTTON_LEFT, down);
+-    else if (a.kind == ActKind::RClick) post_btn(SDL_BUTTON_RIGHT, down);
+-    else if (a.kind == ActKind::Key) post_key(a.sc, down);
+-    else if (a.kind == ActKind::BaseOverlay) {
++    if (a.kind == ActKind::LClick) {
++      if (down) {
++        moba_order_interrupted = true;
++        // Detect Minimap click (4:3 HUD bottom-left) to temporarily pause Follow Camera.
++        const float mu = float(g_mouse_x - win_ox) / float(std::max(guest_w, 1));
++        const float mv = float(g_mouse_y - win_oy) / float(std::max(guest_h, 1));
++        if (mu >= 0.008f && mu <= 0.228f && mv >= 0.750f && mv <= 0.992f) {
++          cam_temp_free = true;
++        }
++      }
++      post_btn(SDL_BUTTON_LEFT, down);
++    } else if (a.kind == ActKind::RClick) {
++      if (down) moba_order_interrupted = true;
++      post_btn(SDL_BUTTON_RIGHT, down);
++    } else if (a.kind == ActKind::Key) {
++      if (down) moba_order_interrupted = true;
++      post_key(a.sc, down);
++    } else if (a.kind == ActKind::BaseOverlay) {
+       base_overlay_held = down;
+     } else if (a.kind == ActKind::ToggleHudOverlay && down) {
+       hud_overlay_pinned = !hud_overlay_pinned;
++      show_mode_osd(hud_overlay_pinned ? "UI OVERLAY: ON" : "UI OVERLAY: OFF",
++                    hud_overlay_pinned ? 2 : 0, 900000000ULL, true);
++    } else if (a.kind == ActKind::ToggleCameraFollow && down) {
++      cam_session_follow = !cam_session_follow;
++      if (cam_session_follow) cam_temp_free = false;
++      show_mode_osd(cam_session_follow ? "CAM FOLLOW: ON" : "CAM FOLLOW: OFF",
++                    cam_session_follow ? 1 : 0, 1000000000ULL, true);
++    } else if (a.kind == ActKind::NativeStop && down) {
++      moba_order_interrupted = true;
++      if (!moba_send_immediate(0xD0004u)) {
++        post_key(SDL_SCANCODE_S, true);
++        post_key(SDL_SCANCODE_S, false);
++      }
++    } else if ((a.kind == ActKind::SmartAttack || a.kind == ActKind::SmartAttackCreep ||
++                a.kind == ActKind::SmartAttackTower || a.kind == ActKind::SmartDeny) && down) {
++      moba_smart_attack(a.kind);
+     } else if (a.kind == ActKind::CenterCursor && down) {
+       // Cancel pending WaitRestore so it does not snap back after centering.
+       if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
+@@ -2862,7 +3345,9 @@ void PumpGamepadBridge() {
+       Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(cx, cy));
+     } else if (a.kind == ActKind::HeroPortrait && down) {
+       // Click Top-Left Hero Portrait Slot 1 (4:3 HUD: u=0.03078, v=0.10500) and restore cursor.
+-      // Outside Target Mode: selects Hero (double-tap centers camera). In Target Mode: Self-Cast!
++      // Outside Target Mode: selects Hero + snaps Follow Camera back. In Target Mode: Self-Cast!
++      cam_temp_free = false;
++      moba_order_interrupted = true;
+       uint32_t game_ui = 0;
+       if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return;
+       static constexpr float kHeroIconU = 0.03078f;
+@@ -2910,6 +3395,7 @@ void PumpGamepadBridge() {
+       // Only trigger HUD slot clicks when actually in-game (CGameUI != 0).
+       uint32_t game_ui = 0;
+       if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return;
++      moba_order_interrupted = true;
+       // Verified WC3 1.26a 4:3 HUD normalized center coordinates (measured at 640x480).
+       static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+       static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
+@@ -3303,6 +3789,27 @@ void PumpGamepadBridge() {
+   prev_osk_sel = back_down;
+   prev_osk_start = start_down;
+ 
++  auto switch_profile_by_filename = [&](const std::string& target_file) -> bool {
++    std::string ltarget = LowerAscii(target_file);
++    for (size_t i = 0; i < profile_list.size(); i++) {
++      if (LowerAscii(profile_list[i].filename().string()) == ltarget) {
++        CtrlProfile np;
++        if (LoadCtrlProfileFile(profile_list[i], np)) {
++          release_all_slots();
++          profile = std::move(np);
++          profile_idx = i;
++          warned_move_order = false;
++          moba_stick_moving = false;
++          PublishCtrlOverlayProfile(profile, toggle_select_l3, swap_ab);
++          std::fprintf(stderr, "gamepad: profile -> '%s' (%s)\n",
++                       profile.name.c_str(), profile.filename.c_str());
++          std::fflush(stderr);
++          return true;
++        }
++      }
++    }
++    return false;
++  };
+   bool toggle_combo = toggle_select_l3 && back_down && l3_down;
+   if (toggle_combo && !prev_toggle_combo) {
+     l3_combo_used = true;
+@@ -3313,8 +3820,13 @@ void PumpGamepadBridge() {
+       if (LoadCtrlProfileFile(profile_list[next], np)) {
+         profile = std::move(np);
+         profile_idx = next;
++        quick_rts_return_file.clear();
+         warned_move_order = false;
++        moba_stick_moving = false;
++        cam_temp_free = false;
+         PublishCtrlOverlayProfile(profile, toggle_select_l3, swap_ab);
++        const bool is_moba_p = (profile.left_mode == LeftStickMode::MoveOrder);
++        show_mode_osd(is_moba_p ? "MOBA MODE" : "RTS MODE", is_moba_p ? 1 : 2, 1100000000ULL, true);
+         std::fprintf(stderr, "gamepad: profile -> '%s' (%s)\n",
+                      profile.name.c_str(), profile.filename.c_str());
+         std::fflush(stderr);
+@@ -3526,13 +4038,54 @@ void PumpGamepadBridge() {
+   if (std::fabs(cur_x - real_cur_x) >= 1.5f) cur_x = real_cur_x;
+   if (std::fabs(cur_y - real_cur_y) >= 1.5f) cur_y = real_cur_y;
+ 
+-  // Determine which stick drives the 60 Hz smoothed cursor thread.
++  // Determine in-game / Tavern Auto-RTS / Target Mode state before stick routing.
++  uint32_t cur_game_ui = 0;
++  const bool in_game_now = safe_rd32(0x6FAB4F80u, cur_game_ui) && cur_game_ui != 0;
++  if (!in_game_now) {
++    ever_owned_hero = false;
++    cached_primary_hero = 0;
++    cam_temp_free = false;
++    cam_session_follow = true;
++    moba_stick_moving = false;
++    moba_order_interrupted = false;
++    last_cam_tick_ns = 0;
++    quick_rts_return_file.clear();
++  }
+   const bool in_menu = (menu_root != 0);
++  const bool in_target_cursor_now = (!in_menu && in_game_now && is_target_cursor_mode());
++  const bool moba_profile_active = (profile.left_mode == LeftStickMode::MoveOrder);
++  if (in_game_now && !in_menu && moba_profile_active) {
++    uint32_t ls = 0, am = 1u, su = 0;
++    if (get_local_game_info(ls, am, su)) moba_refresh_hero_cache(ls);
++  }
++  // DotA Tavern phase (before owning any non-structure Hero): auto-operate like RTS cursor!
++  const bool tavern_auto_rts = (in_game_now && !in_menu && moba_profile_active && !ever_owned_hero);
++  const bool moba_live_active = (in_game_now && !in_menu && moba_profile_active && ever_owned_hero);
++
++  // Update FPS OSD active mode tag (immediately refreshes top-left OSD on change).
++  {
++    std::string mtag;
++    if (in_game_now) {
++      if (tavern_auto_rts) mtag = "TAVERN";
++      else if (moba_profile_active) mtag = cam_session_follow ? "MOBA" : "MOBA-FREE";
++      else mtag = "RTS";
++    }
++    if (mtag != last_fps_mode_tag) {
++      last_fps_mode_tag = mtag;
++      gfx::SetFpsOsdModeTag(mtag);
++    }
++  }
++
++  // Determine which stick drives the 60 Hz smoothed cursor thread.
+   const bool lstick_chord_active = !in_menu && cur_layer && cur_layer->HasLStick();
+   const bool rstick_chord_active = !in_menu && cur_layer && cur_layer->HasRStick();
+   const bool dpad_chord_active = !in_menu && cur_layer && cur_layer->HasDpad();
+-  const bool left_is_cursor = in_menu || (!lstick_chord_active && profile.left_mode == LeftStickMode::Cursor);
+-  const bool right_is_cursor = !in_menu && !rstick_chord_active && (profile.right_mode == RightStickMode::Cursor);
++  const bool left_is_cursor =
++      in_menu || tavern_auto_rts || (!lstick_chord_active && profile.left_mode == LeftStickMode::Cursor);
++  const bool right_is_cursor =
++      !in_menu && !tavern_auto_rts && !rstick_chord_active &&
++      (profile.right_mode == RightStickMode::Cursor ||
++       (profile.right_mode == RightStickMode::PanAim && in_target_cursor_now));
+ 
+   if (left_is_cursor) {
+     poll_thread.raw_x.store(lx_raw, std::memory_order_relaxed);
+@@ -3625,11 +4178,21 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
+-  // Right stick camera pan (only when outside menus, right_mode == Pan, and not overridden by analog chord).
++  // Right stick camera pan:
++  //   - RightStickMode::Pan (or Tavern Auto-RTS): WC3 arrow keys.
++  //   - RightStickMode::PanAim (outside CTargetMode): Smooth Analog Camera Pan via CCameraWar3
++  //     leaving camera at the panned spot (cam_temp_free = true) until Left Stick move or L2.
+   bool manual_pan = false;
+-  if (!in_menu && !rstick_chord_active && profile.right_mode == RightStickMode::Pan) {
++  const bool use_key_pan =
++      !in_menu && !rstick_chord_active &&
++      (profile.right_mode == RightStickMode::Pan || tavern_auto_rts);
++  const bool use_analog_pan =
++      !in_menu && !tavern_auto_rts && !rstick_chord_active &&
++      profile.right_mode == RightStickMode::PanAim && !in_target_cursor_now && in_game_now;
++  if (use_key_pan) {
+     bool pan[4] = {rx_raw < -14000, rx_raw > 14000, ry_raw < -14000, ry_raw > 14000};
+     manual_pan = pan[0] || pan[1] || pan[2] || pan[3];
++    if (manual_pan) cam_temp_free = true;
+     const SDL_Scancode pan_keys[4] = {SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+                                       SDL_SCANCODE_UP, SDL_SCANCODE_DOWN};
+     for (int i = 0; i < 4; i++) {
+@@ -3648,27 +4211,90 @@ void PumpGamepadBridge() {
+       }
+     }
+   }
++  const float cam_dt =
++      (last_cam_tick_ns > 0 && now > last_cam_tick_ns)
++          ? std::min(float(now - last_cam_tick_ns) * 1e-9f, 0.1f)
++          : 0.016f;
++  last_cam_tick_ns = now;
++
++  if (use_analog_pan && !in_ingame_cutscene) {
++    const float rvx = float(rx_raw) / 32767.0f;
++    const float rvy = float(ry_raw) / 32767.0f;
++    const float rmag = std::hypot(rvx, rvy);
++    if (rmag > cursor_dz) {
++      manual_pan = true;
++      cam_temp_free = true;
++      float cx = 0.0f, cy = 0.0f;
++      if (moba_get_cam_pos(cx, cy)) {
++        const float eff = std::clamp((rmag - cursor_dz) / std::max(1.0f - cursor_dz, 0.01f), 0.0f, 1.0f);
++        const float ux = rvx / rmag;
++        const float uy = -rvy / rmag;  // screen-up -> world +Y at default 90 deg yaw
++        const float yaw_off = moba_get_cam_yaw() - 1.57079632679f;
++        const float cyaw = std::cos(yaw_off), syaw = std::sin(yaw_off);
++        const float wx = ux * cyaw - uy * syaw;
++        const float wy = ux * syaw + uy * cyaw;
++        const float step = profile.camera_pan_speed * eff * cam_dt;
++        moba_set_cam_pos(cx + wx * step, cy + wy * step);
++      }
++    }
++  }
+   if (!in_menu && !dpad_chord_active && profile.dpad_mode == DpadMode::Pan &&
+       (dpad_down[0] || dpad_down[1] || dpad_down[2] || dpad_down[3])) {
+     manual_pan = true;
++    cam_temp_free = true;
++  }
++
++  // MOBA Left Stick Hero Movement (MoveOrder = native CNetCommand 0x11 Move + 0x10 Stop-on-Release +
++  // Move-while-Aiming; MoveClick = legacy virtual right-click fallback).
++  if (!in_menu && !tavern_auto_rts && !lstick_chord_active && in_game_now && !in_ingame_cutscene &&
++      profile.left_mode == LeftStickMode::MoveOrder) {
++    const float vx = float(lx_raw) / 32767.0f;
++    const float vy = float(ly_raw) / 32767.0f;
++    const float mag = std::hypot(vx, vy);
++    if (mag > cursor_dz) {
++      cam_temp_free = false;  // Moving Hero automatically resumes Smooth Follow Camera!
++      const float ux = vx / mag;
++      const float uy = -vy / mag;  // stick-up (-Y) -> world north (+Y) at default yaw
++      const float yaw_off = moba_get_cam_yaw() - 1.57079632679f;
++      const float cyaw = std::cos(yaw_off), syaw = std::sin(yaw_off);
++      const float dx = ux * cyaw - uy * syaw;
++      const float dy = ux * syaw + uy * cyaw;
++      const float dot = dx * moba_last_dir_x + dy * moba_last_dir_y;
++      const bool sharp_turn = (!moba_stick_moving) || (dot < 0.951f);  // > ~18 deg direction change
++      if (sharp_turn || now >= next_moba_order_ns) {
++        uint32_t actor = 0;
++        bool needs_reselect = false;
++        if (resolve_moba_unit(actor, needs_reselect)) {
++          float hx = 0.0f, hy = 0.0f;
++          if (safe_rdf32_early(actor + 0x284u, hx) && safe_rdf32_early(actor + 0x288u, hy)) {
++            if (needs_reselect) moba_select_single(actor);
++            const float eff = std::clamp((mag - cursor_dz) / std::max(1.0f - cursor_dz, 0.01f), 0.0f, 1.0f);
++            const float dist = profile.move_world_dist * (0.55f + 0.45f * eff);
++            if (moba_send_point(0xD0012u, hx + dx * dist, hy + dy * dist)) {
++              next_moba_order_ns = now + uint64_t(profile.move_interval_ms) * 1000000ULL;
++              moba_last_dir_x = dx;
++              moba_last_dir_y = dy;
++              moba_stick_moving = true;
++              moba_order_interrupted = false;
++            }
++          }
++        }
++      }
++    } else if (moba_stick_moving) {
++      // Crisp MOBA Stop-on-Release (guarded so attacks/casts/channels are never cancelled).
++      if (profile.move_stop_on_release && !moba_order_interrupted) {
++        moba_send_immediate(0xD0004u);
++      }
++      moba_stick_moving = false;
++      moba_order_interrupted = false;
++    }
++  } else if (moba_stick_moving && (in_menu || !in_game_now || lstick_chord_active)) {
++    moba_stick_moving = false;
+   }
+ 
+-  // MOBA camera follow (hold F1 in gameplay while not manually panning).
+-  const bool want_cam_follow = (!in_menu && profile.camera_follow && !manual_pan);
+-  if (want_cam_follow != camera_follow_held) {
+-    camera_follow_held = want_cam_follow;
+-    post_key(SDL_SCANCODE_F1, camera_follow_held);
+-  }
+-
+-  // MOBA Left Stick hero movement (Phase 1: move_click; suppressed while L-Stick chord layer is active).
+-  if (!in_menu && !lstick_chord_active &&
+-      (profile.left_mode == LeftStickMode::MoveClick ||
+-       profile.left_mode == LeftStickMode::MoveOrder)) {
+-    if (profile.left_mode == LeftStickMode::MoveOrder && !warned_move_order) {
+-      warned_move_order = true;
+-      std::fprintf(stderr, "gamepad: move_order not yet calibrated for this game.dll, falling back to move_click\n");
+-      std::fflush(stderr);
+-    }
++  // Legacy MoveClick fallback (only when explicitly configured as left_stick_mode=move_click).
++  if (!in_menu && !tavern_auto_rts && !lstick_chord_active &&
++      profile.left_mode == LeftStickMode::MoveClick) {
+     float vx = float(lx_raw) / 32767.0f;
+     float vy = float(ly_raw) / 32767.0f;
+     float mag = std::hypot(vx, vy);
+@@ -3704,6 +4330,33 @@ void PumpGamepadBridge() {
+     }
+   }
+ 
++  // Native Smooth Follow Camera via CCameraWar3 (auto-paused in Menu/Tavern/Cutscene/Dead/TempFree/ToggleOff).
++  if (camera_follow_held) {
++    camera_follow_held = false;
++    post_key(SDL_SCANCODE_F1, false);
++  }
++  if (!in_menu && in_game_now && !in_ingame_cutscene && !tavern_auto_rts &&
++      profile.camera_follow && cam_session_follow && !cam_temp_free && !manual_pan) {
++    uint32_t target_u = 0;
++    bool dummy_resel = false;
++    if (resolve_moba_unit(target_u, dummy_resel)) {
++      float ux = 0.0f, uy = 0.0f, cx = 0.0f, cy = 0.0f;
++      if (safe_rdf32_early(target_u + 0x284u, ux) &&
++          safe_rdf32_early(target_u + 0x288u, uy) &&
++          moba_get_cam_pos(cx, cy)) {
++        const float dx = ux - cx;
++        const float dy = uy - cy;
++        const float dist = std::hypot(dx, dy);
++        if (dist > 2500.0f) {
++          moba_set_cam_pos(ux, uy);  // Snap instantly after TP/Blink/cross-map return
++        } else if (dist >= 1.5f) {
++          const float alpha = 1.0f - std::exp(-profile.camera_follow_smooth * cam_dt);
++          moba_set_cam_pos(cx + dx * alpha, cy + dy * alpha);
++        }
++      }
++    }
++  }
++
+   // Face buttons, shoulders, triggers, L3, R3, D-Pad & 4-dir Sticks via Order-Sensitive ActiveMod.
+   // Menus always respect OS swap_ab (confirm=LClick, back=Escape).
+   // In gameplay, kSlotConfirm = physical B (SOUTH/b0), kSlotBack = physical A (EAST/b1);
+@@ -3716,6 +4369,10 @@ void PumpGamepadBridge() {
+     return {};
+   };
+ 
++  auto is_moba_combat_act = [](ActKind k) -> bool {
++    return k == ActKind::SmartAttack || k == ActKind::SmartAttackCreep ||
++           k == ActKind::SmartAttackTower || k == ActKind::SmartDeny;
++  };
+   auto pick_action = [&](Slot slot) -> CtrlAction {
+     switch (slot) {
+       case kSlotConfirm:  // physical B (SOUTH / b0)
+@@ -3724,6 +4381,13 @@ void PumpGamepadBridge() {
+                          : CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+         }
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::b, ActiveMod::None); a.kind != ActKind::None) return a;
++        if (tavern_auto_rts) {
++          return swap_ab ? CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN}
++                         : CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++        }
++        if (in_target_cursor_now && moba_live_active) {
++          return CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
++        }
+         if (profile.act_b.kind != ActKind::Auto) return profile.act_b;
+         return swap_ab ? CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN}
+                        : CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN};
+@@ -3733,14 +4397,25 @@ void PumpGamepadBridge() {
+                          : CtrlAction{ActKind::Key, SDL_SCANCODE_ESCAPE};
+         }
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::a, ActiveMod::None); a.kind != ActKind::None) return a;
++        if (tavern_auto_rts) {
++          return swap_ab ? CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN}
++                         : CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN};
++        }
++        if (in_target_cursor_now && moba_live_active) {
++          return CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN};
++        }
+         if (profile.act_a.kind != ActKind::Auto) return profile.act_a;
+         return swap_ab ? CtrlAction{ActKind::LClick, SDL_SCANCODE_UNKNOWN}
+                        : CtrlAction{ActKind::RClick, SDL_SCANCODE_UNKNOWN};
+       case kSlotX:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::x, ActiveMod::None); a.kind != ActKind::None) return a;
++        if (tavern_auto_rts && is_moba_combat_act(profile.act_x.kind)) return CtrlAction{ActKind::Key, SDL_SCANCODE_A};
++        if (in_target_cursor_now && is_moba_combat_act(profile.act_x.kind)) return {};
+         return profile.act_x;
+       case kSlotY:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::y, ActiveMod::None); a.kind != ActKind::None) return a;
++        if (tavern_auto_rts && is_moba_combat_act(profile.act_y.kind)) return CtrlAction{ActKind::Key, SDL_SCANCODE_S};
++        if (in_target_cursor_now && is_moba_combat_act(profile.act_y.kind)) return {};
+         return profile.act_y;
+       case kSlotL1:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::l1, ActiveMod::L1); a.kind != ActKind::None) return a;
+@@ -3753,9 +4428,13 @@ void PumpGamepadBridge() {
+         return profile.act_l2;
+       case kSlotR2:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::r2, ActiveMod::R2); a.kind != ActKind::None) return a;
++        if ((tavern_auto_rts || in_target_cursor_now) && is_moba_combat_act(profile.act_r2.kind)) return {};
+         return profile.act_r2;
+       case kSlotL3:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::l3, ActiveMod::None); a.kind != ActKind::None) return a;
++        if (tavern_auto_rts && profile.act_l3.kind == ActKind::ToggleCameraFollow) {
++          return CtrlAction{ActKind::CenterCursor, SDL_SCANCODE_UNKNOWN};
++        }
+         return profile.act_l3;
+       case kSlotR3:
+         if (auto a = pick_layer_act(&CtrlProfile::ModifierLayer::r3, ActiveMod::None); a.kind != ActKind::None) return a;
+@@ -3795,8 +4474,55 @@ void PumpGamepadBridge() {
+   slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
++  // R3 Quick RTS Toggle (moba.cfg R3=quick_rts_toggle, or temporary return from RTS):
++  //   - Hold >= 250 ms -> Base Map keymap overlay (release hides).
++  //   - Tap  <  250 ms -> Instant switch MOBA <-> RTS Cursor Mode + Center-Screen Mode OSD.
++  const bool r3_is_quick_toggle =
++      !in_menu && active_mod == ActiveMod::None &&
++      (profile.act_r3.kind == ActKind::QuickRtsToggle || !quick_rts_return_file.empty());
++  if (r3_is_quick_toggle) {
++    const bool r3_clean = r3_down && !back_down;
++    if (r3_clean && !r3_quick_down) {
++      r3_quick_down = true;
++      r3_quick_t0_ns = now;
++      r3_quick_held_ov = false;
++    } else if (r3_clean && r3_quick_down) {
++      if (!r3_quick_held_ov && (now - r3_quick_t0_ns) >= 250000000ULL) {
++        r3_quick_held_ov = true;
++        base_overlay_held = true;
++      }
++    } else if (!r3_clean && r3_quick_down) {
++      r3_quick_down = false;
++      if (r3_quick_held_ov) {
++        base_overlay_held = false;
++        r3_quick_held_ov = false;
++      } else {
++        if (quick_rts_return_file.empty()) {
++          std::string prev_file = profile.filename;
++          if (switch_profile_by_filename("rts.cfg")) {
++            quick_rts_return_file = prev_file;
++            show_mode_osd("RTS MODE", 2, 1100000000ULL, true);
++          }
++        } else {
++          std::string ret_file = quick_rts_return_file;
++          if (switch_profile_by_filename(ret_file)) {
++            quick_rts_return_file.clear();
++            cam_temp_free = false;
++            show_mode_osd("MOBA MODE", 1, 1100000000ULL, true);
++          }
++        }
++      }
++    }
++  } else if (r3_quick_down) {
++    r3_quick_down = false;
++    if (r3_quick_held_ov) {
++      base_overlay_held = false;
++      r3_quick_held_ov = false;
++    }
++  }
++
+   slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
+-  slot_down[kSlotR3] = r3_down && !back_down;
++  slot_down[kSlotR3] = r3_down && !back_down && !r3_is_quick_toggle;
+ 
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+     slot_down[kSlotDpadUp] = dpad_down[0] && !aim_dpad_cycle_active;
+@@ -4015,7 +4741,18 @@ void PumpGamepadBridge() {
+       aov.reticle_y = locked_static_y;
+       aov.reticle_color = locked_color;
+     }
+-    aov.show_notice = (aim_notice_until_ns != 0 && now < aim_notice_until_ns);
++    const bool has_mode_banner = (osd_banner_until_ns != 0 && now < osd_banner_until_ns);
++    if (has_mode_banner) {
++      aov.show_notice = true;
++      aov.notice_center = osd_banner_center;
++      aov.notice_color = osd_banner_color;
++      std::snprintf(aov.notice_text, sizeof(aov.notice_text), "%s", osd_banner_text);
++    } else if (aim_notice_until_ns != 0 && now < aim_notice_until_ns) {
++      aov.show_notice = true;
++      aov.notice_center = false;
++      aov.notice_color = 0;
++      std::snprintf(aov.notice_text, sizeof(aov.notice_text), "NO OTHER TARGET");
++    }
+     gfx::SetAimOverlayState(aov);
+     aim_overlay_was_active = true;
+   } else {
+@@ -4026,7 +4763,31 @@ void PumpGamepadBridge() {
+     aim_idx = -1;
+     locked_unit_va = 0;
+     locked_is_portrait = false;
+-    if (aim_overlay_was_active) {
++    const bool has_mode_banner = (osd_banner_until_ns != 0 && now < osd_banner_until_ns);
++    const bool has_flash_ret = (flash_reticle_until_ns != 0 && now < flash_reticle_until_ns && flash_reticle_unit != 0);
++    if (has_mode_banner || has_flash_ret) {
++      gfx::AimOverlayState aov{};
++      aov.active = true;
++      aov.guest_w = guest_w;
++      aov.guest_h = guest_h;
++      if (has_flash_ret) {
++        float fx = 0.0f, fy = 0.0f;
++        if (get_unit_screen_pos(flash_reticle_unit, fx, fy)) {
++          aov.show_reticle = true;
++          aov.reticle_x = fx;
++          aov.reticle_y = fy;
++          aov.reticle_color = flash_reticle_color;
++        }
++      }
++      if (has_mode_banner) {
++        aov.show_notice = true;
++        aov.notice_center = osd_banner_center;
++        aov.notice_color = osd_banner_color;
++        std::snprintf(aov.notice_text, sizeof(aov.notice_text), "%s", osd_banner_text);
++      }
++      gfx::SetAimOverlayState(aov);
++      aim_overlay_was_active = true;
++    } else if (aim_overlay_was_active) {
+       gfx::SetAimOverlayState(gfx::AimOverlayState{});
+       aim_overlay_was_active = false;
+     }
+@@ -4397,7 +5158,13 @@ void PumpGamepadBridge() {
+ 
+ }  // namespace
+ 
++static void PumpHostEventsCtx(Ctx* ctx);
++
+ void PumpHostEvents() {
++  PumpHostEventsCtx(nullptr);
++}
++
++static void PumpHostEventsCtx(Ctx* ctx) {
+   if (!g_sdl_up || !OnMainThread()) return;
+   stall::Scope timing(stall::kPump);
+   InjectTestStall();
+@@ -4418,7 +5185,7 @@ void PumpHostEvents() {
+       continue;
+     HandleSdlEvent(e);
+   }
+-  PumpGamepadBridge();
++  PumpGamepadBridge(ctx);
+   InjectTestFocus();
+   InjectTestInput();
+   WatchdogHeartbeat();
+@@ -5363,7 +6130,7 @@ HLE("user32.dll", PeekMessageA, 5) {
+   uint32_t msg_va = Arg(c, 0), hwnd = Arg(c, 1), lo = Arg(c, 2), hi = Arg(c, 3),
+            flags = Arg(c, 4);
+   stall::Pumped();
+-  PumpHostEvents();
++  PumpHostEventsCtx(&c);
+   Msg m;
+   if (!TakeMessage(hwnd, lo, hi, flags & 1 /* PM_REMOVE */, &m)) return 0;
+   PutMsg(msg_va, m);
+@@ -5375,7 +6142,7 @@ HLE("user32.dll", GetMessageA, 4) {
+   Msg m;
+   stall::Pumped();
+   for (;;) {
+-    PumpHostEvents();
++    PumpHostEventsCtx(&c);
+     if (TakeMessage(hwnd, lo, hi, true, &m)) break;
+     if (OnMainThread() && g_sdl_up) {
+       SDL_WaitEventTimeout(nullptr, 10);
+@@ -5778,7 +6545,7 @@ HLE("user32.dll", MsgWaitForMultipleObjects, 5) {
+   uint32_t wfm = ProcAddress(ModuleHandle("kernel32.dll"), "WaitForMultipleObjects");
+   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
+   for (;;) {
+-    PumpHostEvents();
++    PumpHostEventsCtx(&c);
+     {
+       std::lock_guard<std::recursive_mutex> l(g_mu);
+       Queue& q = g_queues[CurrentThread()->tid];
+diff --git a/src/runtime/process.cpp b/src/runtime/process.cpp
+index 0af674c..fb5b3c6 100644
+--- a/src/runtime/process.cpp
++++ b/src/runtime/process.cpp
+@@ -137,6 +137,29 @@ uint32_t CallGuest(Ctx& c, uint32_t va, std::initializer_list<uint32_t> args) {
+   return c.eax;
+ }
+ 
++uint32_t CallGuestThiscall(Ctx& c, uint32_t va, uint32_t this_ecx,
++                           std::initializer_list<uint32_t> args) {
++  uint32_t saved_esp = c.esp;
++  uint32_t saved_ecx = c.ecx;
++  struct DepthGuard {
++    int saved = hle::t_hle_depth;
++    DepthGuard() { hle::t_hle_depth = 0; }
++    ~DepthGuard() { hle::t_hle_depth = saved; }
++  } guard;
++  c.ecx = this_ecx;
++  for (auto it = std::rbegin(args); it != std::rend(args); ++it) {
++    c.esp -= 4;
++    Wr32(c.esp, *it);
++  }
++  c.esp -= 4;
++  Wr32(c.esp, kReturnToHost);
++  stall::Scope timing(stall::kGuest);
++  Dispatch(c, va, kReturnToHost);
++  c.esp = saved_esp;
++  c.ecx = saved_ecx;
++  return c.eax;
++}
++
+ Thread* CreateGuestThread(uint32_t stack_size) {
+   auto t = std::make_unique<Thread>();
+   Process& p = *g_proc;
+diff --git a/src/runtime/runtime.h b/src/runtime/runtime.h
+index addeb31..88a020c 100644
+--- a/src/runtime/runtime.h
++++ b/src/runtime/runtime.h
+@@ -166,6 +166,8 @@ void MapModule(Module& m);
+ // (WndProc, enumeration callbacks, thread start routines). Returns eax.
+ // Handles both conventions: the stack pointer is restored afterwards.
+ uint32_t CallGuest(Ctx& c, uint32_t va, std::initializer_list<uint32_t> args);
++uint32_t CallGuestThiscall(Ctx& c, uint32_t va, uint32_t this_ecx,
++                           std::initializer_list<uint32_t> args);
+ 
+ // Evaluates a guest-memory expression in <ID>_FATAL_DUMP's syntax (numbers,
+ // "[<expr>]" for the dword there, "+", "-", "*<number>"; 32-bit, wrapping).

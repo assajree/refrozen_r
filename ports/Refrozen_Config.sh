@@ -176,6 +176,7 @@ cursor_smoothing=0.35
 controller_profile=rts.cfg
 controller_profile_toggle=select_l3
 controller_overlay=1
+show_ui_overlay=1
 controller_overlay_delay_ms=300
 controller_overlay_badge_size=11
 controller_overlay_badge_align=auto
@@ -476,44 +477,55 @@ write_default_moba_cfg() {
     cat > "$CTRL_DIR/moba.cfg" << 'EOF'
 # reFrozen Controller Profile: MOBA (DotA / Custom Maps)
 name=MOBA (DotA / Custom)
-description=Left stick hero move + camera follow, Right stick cursor, Auto-Click Skills & Items (Double-Tap Self-Cast)
+description=Direct Left-Stick Hero Move + Smooth Follow Camera, Dual Right-Stick Pan/Aim, Combat Face Buttons & RTS-Parity Skills/Items
 author=reFrozen R36H
-left_stick_mode=move_click
-right_stick_mode=cursor
+left_stick_mode=move_order
+right_stick_mode=pan_aim
 dpad_mode=items
 camera_follow=1
+move_stop_on_release=1
+camera_follow_smooth=12.0
+camera_pan_speed=1600.0
 auto_aim=1
 move_radius=110
-move_interval_ms=140
-move_world_dist=250
-bind_b=auto
-bind_a=auto
-bind_x=skill:1
-bind_y=skill:2
+move_interval_ms=110
+move_world_dist=280
+bind_b=smart_attack_creep
+bind_a=stop
+bind_x=smart_attack
+bind_y=smart_attack_tower
 bind_l1=none
 bind_r1=none
 bind_l2=hero_portrait
-bind_r2=key:S
-bind_l3=key:A
-bind_r3=key:H
+bind_r2=smart_deny
+bind_l3=toggle_camera_follow
+bind_r3=quick_rts_toggle
 bind_select=none
 bind_start=key:F10
-bind_l1_x=skill:3
-bind_l1_y=skill:4
-bind_l1_confirm=skill:5
-bind_l1_back=skill:6
-bind_r1_x=item:1
-bind_r1_y=item:2
-bind_r1_confirm=item:3
-bind_r1_back=item:4
-bind_sel_x=key:Return
+bind_l1_dpad_up=item:1
+bind_l1_dpad_left=item:3
+bind_l1_dpad_right=item:3
+bind_l1_dpad_down=item:5
+bind_l1_x=item:2
+bind_l1_y=item:4
+bind_l1_a=item:4
+bind_l1_b=item:6
+bind_r1_dpad_left=cmd:0,1
+bind_r1_dpad_up=cmd:1,1
+bind_r1_dpad_down=cmd:2,1
+bind_r1_dpad_right=cmd:3,1
+bind_r1_y=cmd:0,0
+bind_r1_x=cmd:1,0
+bind_r1_b=cmd:2,0
+bind_r1_a=cmd:3,0
+bind_sel_x=key:Space
 bind_sel_y=key:Escape
-bind_sel_l2=item:5
-bind_sel_r2=item:6
-bind_dpad_up=item:1
-bind_dpad_right=item:2
-bind_dpad_left=item:3
-bind_dpad_down=item:4
+bind_sel_l2=key:Tab
+bind_sel_r2=key:Space
+bind_dpad_left=cmd:0,2
+bind_dpad_up=cmd:1,2
+bind_dpad_down=cmd:2,2
+bind_dpad_right=cmd:3,2
 EOF
 }
 
@@ -678,6 +690,13 @@ pick_action_for_key() {
                 ;;
             mouse_keys)
                 pick_action_from_list "$pfile" "$key" "Mouse & Keys: $label" "$cur" \
+                    "smart_attack_creep" "MOBA Smart Attack: Creep (Last-Hit)" \
+                    "smart_attack" "MOBA Smart Attack: Hero First" \
+                    "smart_attack_tower" "MOBA Smart Attack: Tower Only" \
+                    "smart_deny" "MOBA Smart Deny (Ally <50%/25%/10%)" \
+                    "stop" "MOBA Native Stop (0xD0004)" \
+                    "toggle_camera_follow" "MOBA Toggle Follow Camera" \
+                    "quick_rts_toggle" "MOBA Tap RTS / Hold Base Map" \
                     "box_select_all" "Select All Visible Units" \
                     "center_cursor" "Center Cursor (Playfield)" \
                     "base_overlay" "Show Base Key Mapping Overlay" \
@@ -745,8 +764,9 @@ menu_keymap_sticks() {
             "left_stick_mode" "Left Stick: $(cfg_get "$pfile" left_stick_mode cursor)" \
             "right_stick_mode" "Right Stick: $(cfg_get "$pfile" right_stick_mode pan)" \
             "dpad_mode" "D-Pad (in-game): $(cfg_get "$pfile" dpad_mode pan)" \
-            "camera_follow" "Camera Follow F1: $(cfg_get "$pfile" camera_follow 0)" \
-            "auto_aim" "Smart Auto-Aim & L1/R1 Cycle: $(cfg_get "$pfile" auto_aim 0)"
+            "camera_follow" "Camera Follow (Smooth): $(cfg_get "$pfile" camera_follow 0)" \
+            "move_stop_on_release" "Stop on Stick Release: $(cfg_get "$pfile" move_stop_on_release 1)" \
+            "auto_aim" "Smart Auto-Aim & D-Pad Target: $(cfg_get "$pfile" auto_aim 0)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
@@ -757,14 +777,15 @@ menu_keymap_sticks() {
                 cur=$(cfg_get "$pfile" left_stick_mode cursor)
                 dlg_menu_sub "Left Stick Mode" "Gameplay mode (menus always use cursor):" "$cur" \
                     "cursor" "Virtual Cursor (60Hz smoothing)" \
-                    "move_click" "Hero Move (Virtual Right-Click)" \
-                    "move_order" "Hero Move (Direct Order / fallback)"
+                    "move_order" "Hero Move (Direct Engine Order)" \
+                    "move_click" "Hero Move (Legacy Virtual Right-Click)"
                 [ $? -eq 0 ] && cfg_set "$pfile" left_stick_mode "$(cat "$CHOICE_TMP")"
                 ;;
             right_stick_mode)
                 cur=$(cfg_get "$pfile" right_stick_mode pan)
                 dlg_menu_sub "Right Stick Mode" "Gameplay mode:" "$cur" \
                     "pan" "Camera Pan (Arrow keys)" \
+                    "pan_aim" "Dual: Smooth Pan / Skill Aim Cursor" \
                     "cursor" "Virtual Cursor"
                 [ $? -eq 0 ] && cfg_set "$pfile" right_stick_mode "$(cat "$CHOICE_TMP")"
                 ;;
@@ -779,6 +800,10 @@ menu_keymap_sticks() {
             camera_follow)
                 cur=$(cfg_get "$pfile" camera_follow 0)
                 if [ "$cur" = "1" ]; then cfg_set "$pfile" camera_follow "0"; else cfg_set "$pfile" camera_follow "1"; fi
+                ;;
+            move_stop_on_release)
+                cur=$(cfg_get "$pfile" move_stop_on_release 1)
+                if [ "$cur" = "1" ]; then cfg_set "$pfile" move_stop_on_release "0"; else cfg_set "$pfile" move_stop_on_release "1"; fi
                 ;;
             auto_aim)
                 cur=$(cfg_get "$pfile" auto_aim 0)
@@ -915,6 +940,7 @@ menu_profiles() {
             "select" "Select Active Profile ($cur)" \
             "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
             "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
+            "show_ui_overlay" "Show UI Overlay (HUD Badges): $(cfg_get "$CFG_FILE" show_ui_overlay 1)" \
             "overlay_delay" "Overlay Hold Delay: $(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)ms" \
             "overlay_badge_size" "HUD Badge Size: $(cfg_get "$CFG_FILE" controller_overlay_badge_size 11)px" \
             "overlay_badge_align" "HUD Badge Align: $(cfg_get "$CFG_FILE" controller_overlay_badge_align auto)" \
@@ -961,6 +987,15 @@ menu_profiles() {
                     cfg_set "$CFG_FILE" controller_overlay "0"
                 else
                     cfg_set "$CFG_FILE" controller_overlay "1"
+                fi
+                ;;
+            show_ui_overlay)
+                local uiov
+                uiov=$(cfg_get "$CFG_FILE" show_ui_overlay 1)
+                if [ "$uiov" = "1" ]; then
+                    cfg_set "$CFG_FILE" show_ui_overlay "0"
+                else
+                    cfg_set "$CFG_FILE" show_ui_overlay "1"
                 fi
                 ;;
             overlay_delay)
