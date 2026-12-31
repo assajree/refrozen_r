@@ -1,0 +1,55 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index af8d2f4..a5507ac 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2429,6 +2429,21 @@ void PumpGamepadBridge() {
+       if (ag && safe_rd32(ag + 0x0Cu, sig) && sig == 0x2B61676Cu &&
+           safe_rd32(ag + 0x54u, ab) && ab != 0) {
+         safe_rd32(ab, ab_vt);
++        // When activating an inventory item, CTargetMode+0x18/+0x1C points to CItem (vt=0x6F9320B4);
++        // unwrap its first active CAbility handle at CItem+0x9C/+0xA0 (verified live RAM: Tango I05C
++        // & Quelling Blade I0HR both unwrap to CAbilityEatTree vt=0x6F8A858C).
++        if (ab_vt == 0x6F9320B4u) {
++          uint32_t ih0 = 0, ih1 = 0;
++          if (safe_rd32(ab + 0x9Cu, ih0) && safe_rd32(ab + 0xA0u, ih1)) {
++            uint32_t iag = resolve_wc3_handle(ih0, ih1);
++            uint32_t isig = 0, iab = 0;
++            if (iag && safe_rd32(iag + 0x0Cu, isig) && isig == 0x2B61676Cu &&
++                safe_rd32(iag + 0x54u, iab) && iab != 0) {
++              ab = iab;
++              safe_rd32(ab, ab_vt);
++            }
++          }
++        }
+         safe_rd32(ab + 0x6Cu, ab_targs);
+       }
+     }
+@@ -2467,21 +2482,22 @@ void PumpGamepadBridge() {
+     const bool al = (ab_targs & 0x00006000u) != 0;      // allies | player (friend)
+     const bool sf = (ab_targs & 0x00001000u) != 0;      // self
+     // Unit-target abilities/items with tree bit (0x00000040, verified game.dll 1.26a 0x6FA6F5E0)
+-    // or CAbilityEatTree (vt=0x6F8A858C) always classify as TreeDestructable (Tango/Quelling Blade
+-    // in DotA 6.83 also carry ally/enemy/ward bits for Tango sharing / ward chopping).
+-    const bool is_tree = ((ab_targs & 0x00000040u) != 0) || (ab_vt == 0x6F8A858Cu);
++    // or CAbilityEatTree (vt=0x6F8A858C) / CAbilityHarvestLumber (vt=0x6F882C44) always classify as TreeDestructable.
++    const bool is_tree = ((ab_targs & 0x00000040u) != 0) ||
++                         (ab_vt == 0x6F8A858Cu) || (ab_vt == 0x6F882C44u);
+     if (is_tree) return TargetClass::TreeDestructable;
+     if (en && (al || sf)) return TargetClass::BothUnit;
+     if ((al || sf) && !en) return TargetClass::AllyUnit;
+     return TargetClass::EnemyUnit;
+   };
+   auto get_destructable_world_pos = [&](uint32_t d, float& wx, float& wy, float& wz) -> bool {
+-    // Verified game.dll 1.26a: CDestructable+0x28 holds CSpriteMini_ (vt=0x6F954CD4, pos +0x88/+0x8C/+0x90)
+-    // or CSpriteUber_ (vt=0x6F954D4C, pos +0xC0/+0xC4/+0xC8).
++    // Verified game.dll 1.26a + live DotA RAM: CDestructable+0x28 holds CSpriteMini_ (vt=0x6F954CD4
++    // or subclass vt=0x6F954DD4 used by all 3154 trees, pos +0x88/+0x8C/+0x90) or CSpriteUber_
++    // (vt=0x6F954D4C, pos +0xC0/+0xC4/+0xC8).
+     uint32_t spr = 0, svt = 0;
+     if (!safe_rd32(d + 0x28u, spr) || spr < 0x10000u) return false;
+     if (!safe_rd32(spr, svt)) return false;
+-    if (svt == 0x6F954CD4u) {
++    if (svt == 0x6F954CD4u || svt == 0x6F954DD4u) {
+       return safe_rdf32_early(spr + 0x88u, wx) &&
+              safe_rdf32_early(spr + 0x8Cu, wy) &&
+              safe_rdf32_early(spr + 0x90u, wz);
