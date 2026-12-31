@@ -177,6 +177,8 @@ controller_profile=rts.cfg
 controller_profile_toggle=select_l3
 controller_overlay=1
 controller_overlay_delay_ms=300
+controller_overlay_badge_size=11
+controller_overlay_badge_align=auto
 self_cast_window_ms=400
 wc3_customkeys=off
 auto_snap_menu=1
@@ -678,6 +680,7 @@ pick_action_for_key() {
                     "box_select_all" "Select All Visible Units" \
                     "center_cursor" "Center Cursor (Playfield)" \
                     "base_overlay" "Show Base Key Mapping Overlay" \
+                    "toggle_hud_overlay" "Toggle HUD Key Overlay" \
                     "hero_portrait" "Click Hero Portrait (Select/Self-Cast)" \
                     "lclick" "Mouse Left Click" \
                     "rclick" "Mouse Right Click" \
@@ -912,6 +915,8 @@ menu_profiles() {
             "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
             "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
             "overlay_delay" "Overlay Hold Delay: $(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)ms" \
+            "overlay_badge_size" "HUD Badge Size: $(cfg_get "$CFG_FILE" controller_overlay_badge_size 11)px" \
+            "overlay_badge_align" "HUD Badge Align: $(cfg_get "$CFG_FILE" controller_overlay_badge_align auto)" \
             "self_cast" "Double-Tap Self-Cast Window: $(cfg_get "$CFG_FILE" self_cast_window_ms 400)ms" \
             "duplicate" "Duplicate Active Profile" \
             "reset_rts" "Reset rts.cfg to Default" \
@@ -968,6 +973,28 @@ menu_profiles() {
                     "750" "750 ms (Slow)" \
                     "1000" "1000 ms (Very Slow)"
                 [ $? -eq 0 ] && cfg_set "$CFG_FILE" controller_overlay_delay_ms "$(cat "$CHOICE_TMP")"
+                ;;
+            overlay_badge_size)
+                local obs
+                obs=$(cfg_get "$CFG_FILE" controller_overlay_badge_size 11)
+                dlg_menu_sub "HUD Badge Size" "HUD key-mapping badge height in pixels:" "$obs" \
+                    "9" "9 px (Tiny)" \
+                    "11" "11 px (Default)" \
+                    "14" "14 px (Small)" \
+                    "18" "18 px (Medium)" \
+                    "22" "22 px (Large)" \
+                    "26" "26 px (X-Large)" \
+                    "30" "30 px (Huge)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" controller_overlay_badge_size "$(cat "$CHOICE_TMP")"
+                ;;
+            overlay_badge_align)
+                local oba
+                oba=$(cfg_get "$CFG_FILE" controller_overlay_badge_align auto)
+                dlg_menu_sub "HUD Badge Align" "Position of HUD badges inside each slot:" "$oba" \
+                    "auto" "Auto (small=top-left, large=center)" \
+                    "topleft" "Top-Left (always corner)" \
+                    "center" "Center (always centered)"
+                [ $? -eq 0 ] && cfg_set "$CFG_FILE" controller_overlay_badge_align "$(cat "$CHOICE_TMP")"
                 ;;
             self_cast)
                 local scw

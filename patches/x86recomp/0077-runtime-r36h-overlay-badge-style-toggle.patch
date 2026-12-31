@@ -1,0 +1,311 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index 689785f..6f0aa4b 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -54,9 +54,11 @@ void InitFpsCapFromEnv() {
+ 
+ std::atomic<bool> g_ctrl_overlay_enabled{false};
+ std::atomic<int> g_ctrl_overlay_delay_ms{300};
++std::atomic<int> g_ctrl_overlay_badge_size{11};
++std::atomic<uint8_t> g_ctrl_overlay_badge_align{uint8_t(CtrlBadgeAlign::Auto)};
+ std::atomic<uint8_t> g_ctrl_overlay_mode{0};
+ std::atomic<bool> g_ctrl_overlay_in_game{false};
+-std::atomic<uint8_t> g_ctrl_overlay_force{0};  // 0 = none, 1..5 = forced CtrlOverlayMode
++std::atomic<uint8_t> g_ctrl_overlay_force{0};  // 0 = none, 1..7 = forced CtrlOverlayMode
+ std::once_flag g_ctrl_overlay_once;
+ std::mutex g_ctrl_overlay_mu;
+ CtrlOverlayData g_ctrl_overlay_data{};
+@@ -84,6 +86,22 @@ void InitCtrlOverlayFromEnv() {
+         g_ctrl_overlay_delay_ms.store(std::clamp(int(v), 50, 2000), std::memory_order_relaxed);
+       }
+     }
++    if (const char* bs = std::getenv("REFROZEN_CTRL_OVERLAY_BADGE_SIZE"); bs && *bs) {
++      char* end = nullptr;
++      long v = std::strtol(bs, &end, 10);
++      if (end && end != bs) {
++        g_ctrl_overlay_badge_size.store(std::clamp(int(v), 8, 32), std::memory_order_relaxed);
++      }
++    }
++    if (const char* ba = std::getenv("REFROZEN_CTRL_OVERLAY_BADGE_ALIGN"); ba && *ba) {
++      if (std::strcmp(ba, "topleft") == 0) {
++        g_ctrl_overlay_badge_align.store(uint8_t(CtrlBadgeAlign::TopLeft), std::memory_order_relaxed);
++      } else if (std::strcmp(ba, "center") == 0) {
++        g_ctrl_overlay_badge_align.store(uint8_t(CtrlBadgeAlign::Center), std::memory_order_relaxed);
++      } else if (std::strcmp(ba, "auto") == 0) {
++        g_ctrl_overlay_badge_align.store(uint8_t(CtrlBadgeAlign::Auto), std::memory_order_relaxed);
++      }
++    }
+     if (const char* f = std::getenv("REFROZEN_CTRL_OVERLAY_FORCE"); f && *f) {
+       uint8_t fm = 0;
+       if (std::strcmp(f, "select") == 0 || std::strcmp(f, "sel") == 0) fm = uint8_t(CtrlOverlayMode::LayerSelect);
+@@ -92,6 +110,7 @@ void InitCtrlOverlayFromEnv() {
+       else if (std::strcmp(f, "l2") == 0) fm = uint8_t(CtrlOverlayMode::LayerL2);
+       else if (std::strcmp(f, "r2") == 0) fm = uint8_t(CtrlOverlayMode::LayerR2);
+       else if (std::strcmp(f, "base") == 0) fm = uint8_t(CtrlOverlayMode::Base);
++      else if (std::strcmp(f, "hud") == 0) fm = uint8_t(CtrlOverlayMode::HudOnly);
+       if (fm != 0) {
+         g_ctrl_overlay_force.store(fm, std::memory_order_relaxed);
+         g_ctrl_overlay_enabled.store(true, std::memory_order_relaxed);
+@@ -164,6 +183,16 @@ int GetCtrlOverlayDelayMs() {
+   return g_ctrl_overlay_delay_ms.load(std::memory_order_relaxed);
+ }
+ 
++int GetCtrlOverlayBadgeSize() {
++  InitCtrlOverlayFromEnv();
++  return g_ctrl_overlay_badge_size.load(std::memory_order_relaxed);
++}
++
++CtrlBadgeAlign GetCtrlOverlayBadgeAlign() {
++  InitCtrlOverlayFromEnv();
++  return static_cast<CtrlBadgeAlign>(g_ctrl_overlay_badge_align.load(std::memory_order_relaxed));
++}
++
+ void SetCtrlOverlayData(const CtrlOverlayData& data) {
+   InitCtrlOverlayFromEnv();
+   std::lock_guard<std::mutex> lk(g_ctrl_overlay_mu);
+@@ -190,7 +219,7 @@ CtrlOverlayMode GetCtrlOverlayMode() {
+   uint8_t forced = g_ctrl_overlay_force.load(std::memory_order_relaxed);
+   if (forced != 0) return static_cast<CtrlOverlayMode>(forced);
+   CtrlOverlayMode cur = static_cast<CtrlOverlayMode>(g_ctrl_overlay_mode.load(std::memory_order_relaxed));
+-  if (cur == CtrlOverlayMode::Base) return cur;
++  if (cur == CtrlOverlayMode::Base || cur == CtrlOverlayMode::HudOnly) return cur;
+   if (!g_ctrl_overlay_enabled.load(std::memory_order_relaxed)) return CtrlOverlayMode::Hidden;
+   return cur;
+ }
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index de2f91f..2cdf422 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -328,6 +328,13 @@ enum class CtrlOverlayMode : uint8_t {
+   LayerL2 = 4,
+   LayerR2 = 5,
+   Base = 6,
++  HudOnly = 7,
++};
++
++enum class CtrlBadgeAlign : uint8_t {
++  Auto = 0,
++  TopLeft = 1,
++  Center = 2,
+ };
+ 
+ enum class CtrlHudSlotKind : uint8_t {
+@@ -386,6 +393,8 @@ struct CtrlOverlayData {
+ 
+ bool IsCtrlOverlayEnabled();
+ int GetCtrlOverlayDelayMs();
++int GetCtrlOverlayBadgeSize();
++CtrlBadgeAlign GetCtrlOverlayBadgeAlign();
+ void SetCtrlOverlayData(const CtrlOverlayData& data);
+ void SetCtrlOverlayMode(CtrlOverlayMode mode);
+ CtrlOverlayMode GetCtrlOverlayMode();
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index b2e4607..adba5fe 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6423,11 +6423,16 @@ void main() { o_col = u_color; }
+     }
+ 
+     const bool in_game = IsCtrlOverlayInGame();
++    const int bsize = GetCtrlOverlayBadgeSize();
++    const CtrlBadgeAlign align = GetCtrlOverlayBadgeAlign();
+     if (mode != ctrl_overlay_mode_ || snap_rev != ctrl_overlay_rev_ ||
+-        in_game != ctrl_overlay_in_game_ || ctrl_overlay_w_ <= 0) {
++        in_game != ctrl_overlay_in_game_ || bsize != ctrl_overlay_badge_size_ ||
++        align != ctrl_overlay_badge_align_ || ctrl_overlay_w_ <= 0) {
+       ctrl_overlay_mode_ = mode;
+       ctrl_overlay_rev_ = snap_rev;
+       ctrl_overlay_in_game_ = in_game;
++      ctrl_overlay_badge_size_ = bsize;
++      ctrl_overlay_badge_align_ = align;
+ 
+       // Full-frame 640x480 transparent RGBA texture (1 draw call on TBDR):
+       // compact center panel avoids Top Bar, Top-Left Hero Portrait, and Bottom HUD.
+@@ -6521,7 +6526,7 @@ void main() { o_col = u_color; }
+         draw_text(rx - text_w(s, sc), y, s, sc, col);
+       };
+ 
+-      const int layer_idx = std::clamp(int(mode) - 1, 0, 5);
++      const int layer_idx = (mode == CtrlOverlayMode::HudOnly) ? 5 : std::clamp(int(mode) - 1, 0, 5);
+       const CtrlOverlayLayer& L = ctrl_overlay_data_.layers[layer_idx];
+ 
+       // Layer accent colors (reused by both center panel and Base-mode HUD group frames)
+@@ -6538,6 +6543,7 @@ void main() { o_col = u_color; }
+           case CtrlOverlayMode::LayerR2:
+             out_ac = rgba(255, 105, 135); out_bg = rgba(84, 24, 40, 238); break;
+           case CtrlOverlayMode::Base:
++          case CtrlOverlayMode::HudOnly:
+             out_ac = rgba(95, 225, 165);  out_bg = rgba(16, 58, 40, 238); break;
+           default:
+             out_ac = rgba(235, 195, 75);  out_bg = rgba(70, 56, 18, 238); break;
+@@ -6572,6 +6578,7 @@ void main() { o_col = u_color; }
+       const uint32_t col_muted   = rgba(165, 178, 198, 255);
+ 
+       // Compact center panel: x=60..580 (520px), y=56..346 (290px).
++      if (mode != CtrlOverlayMode::HudOnly) {
+       constexpr int PX = 60, PY = 56, PW = 520, PH = 290;
+       constexpr int PCX = PX + PW / 2;
+ 
+@@ -6720,6 +6727,7 @@ void main() { o_col = u_color; }
+                       ? "RELEASE TO HIDE  |  HOLD SELECT / L1 / R1 FOR LAYERS"
+                       : "HOLD SELECT / L1 / R1 / L2 / R2 TO VIEW LAYER",
+                   1, col_muted);
++      }  // if (mode != CtrlOverlayMode::HudOnly)
+ 
+       // Draw HUD Key-Mapping Badges & Base-mode Group Frames (in-game only).
+       if (in_game) {
+@@ -6802,25 +6810,77 @@ void main() { o_col = u_color; }
+           int lx = fx + fw - lw - 2;
+           int ly = std::max(0, fy - lh + 4);
+           fill_rrect(lx, ly, lw, lh, 2, f_bg);
+-          stroke_rrect(lx, ly, lw, lh, 2, f_ac);
+           draw_text(lx + 3, ly + 2, f.label, 1, f_ac);
+         }
+ 
+-        // 2) Active layer per-slot corner tabs (top-left of each bound HUD icon)
++        // 2) Active layer per-slot borderless badges (scaled + aligned inside each bound HUD icon)
++        auto draw_arrow_scaled = [&](int x, int y, int sz, CtrlBtnGlyph g, uint32_t col) {
++          static const char* kUp[7] = {
++              "...#...", "..###..", ".#####.", "#######", "..###..", "..###..", "..###.."};
++          static const char* kDown[7] = {
++              "..###..", "..###..", "..###..", "#######", ".#####.", "..###..", "...#..."};
++          static const char* kLeft[7] = {
++              "...#...", "..##...", ".######", "#######", ".######", "..##...", "...#..."};
++          static const char* kRight[7] = {
++              "...#...", "...##..", "######.", "#######", "######.", "...##..", "...#..."};
++          const char* const* rows = nullptr;
++          if (g == CtrlBtnGlyph::ArrowUp) rows = kUp;
++          else if (g == CtrlBtnGlyph::ArrowDown) rows = kDown;
++          else if (g == CtrlBtnGlyph::ArrowLeft) rows = kLeft;
++          else if (g == CtrlBtnGlyph::ArrowRight) rows = kRight;
++          if (!rows) return;
++          for (int dy = 0; dy < sz; ++dy) {
++            const int ry = (dy * 7) / sz;
++            for (int dx = 0; dx < sz; ++dx) {
++              const int rx = (dx * 7) / sz;
++              if (rows[ry][rx] == '#') put_px(x + dx, y + dy, col);
++            }
++          }
++        };
++
++        auto draw_text_scaled = [&](int x, int y, const std::string& s, int gh, int gw_char, int char_gap, uint32_t col) {
++          for (size_t i = 0; i < s.size(); ++i) {
++            const uint8_t* g = OsdGlyph5x7(s[i]);
++            const int cx0 = x + int(i) * (gw_char + char_gap);
++            for (int dy = 0; dy < gh; ++dy) {
++              const int sy_g = (dy * 7) / gh;
++              for (int dx = 0; dx < gw_char; ++dx) {
++                const int sx_g = (dx * 5) / gw_char;
++                if (g[sx_g] & (1u << sy_g)) put_px(cx0 + dx, y + dy, col);
++              }
++            }
++          }
++        };
++
++        (void)draw_arrow_7x7;
++        const int pad = (bsize >= 16) ? 2 : 1;
++        const int gh = std::max(5, bsize - pad * 2);
++        const int gw_char = std::max(4, int(std::lround(float(gh) * 5.0f / 7.0f)));
++        const int char_gap = std::max(1, gh / 7);
++
+         for (const auto& b : L.hud_badges) {
+           int sx = 0, sy = 0, sw = 0, sh = 0;
+           if (!slot_rect(b.slot, b.param0, b.param1, sx, sy, sw, sh)) continue;
+           const bool is_arrow = (b.glyph != CtrlBtnGlyph::Text);
+-          const int tw = is_arrow ? 11 : (text_w(b.label, 1) + 5);
+-          const int th = 11;
+-          const int tx = sx + 1;
+-          const int ty = sy + 1;
++          const int total_gw = is_arrow
++                                   ? gh
++                                   : (b.label.empty()
++                                          ? 0
++                                          : (int(b.label.size()) * gw_char + (int(b.label.size()) - 1) * char_gap));
++          const int tw = total_gw + pad * 2;
++          const int th = bsize;
++          const bool use_center = (align == CtrlBadgeAlign::Center) ||
++                                  (align == CtrlBadgeAlign::Auto &&
++                                   (tw >= sw * 0.55f || th >= sh * 0.55f));
++          int tx = use_center ? (sx + (sw - tw) / 2) : (sx + 1);
++          int ty = use_center ? (sy + (sh - th) / 2) : (sy + 1);
++          tx = std::clamp(tx, 0, W - tw);
++          ty = std::clamp(ty, 0, H - th);
+           fill_rrect(tx, ty, tw, th, 2, accent_bg);
+-          stroke_rrect(tx, ty, tw, th, 2, accent);
+           if (is_arrow) {
+-            draw_arrow_7x7(tx + 2, ty + 2, b.glyph, accent);
++            draw_arrow_scaled(tx + pad, ty + pad, gh, b.glyph, accent);
+           } else {
+-            draw_text(tx + 2, ty + 2, b.label, 1, accent);
++            draw_text_scaled(tx + pad, ty + pad, b.label, gh, gw_char, char_gap, accent);
+           }
+         }
+       }
+@@ -8037,6 +8097,8 @@ void main() { o_col = u_color; }
+   int ctrl_overlay_w_ = 0, ctrl_overlay_h_ = 0;
+   CtrlOverlayMode ctrl_overlay_mode_ = CtrlOverlayMode::Hidden;
+   bool ctrl_overlay_in_game_ = false;
++  int ctrl_overlay_badge_size_ = 0;
++  CtrlBadgeAlign ctrl_overlay_badge_align_ = CtrlBadgeAlign::Auto;
+   uint64_t ctrl_overlay_rev_ = 0;
+   CtrlOverlayData ctrl_overlay_data_{};
+   bool frame_world_vp_captured_ = false;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 5297e33..f2b3210 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1371,7 +1371,8 @@ enum class ActKind : uint8_t {
+   QuickItemSlot,
+   CenterCursor,
+   BaseOverlay,
+-  HeroPortrait
++  HeroPortrait,
++  ToggleHudOverlay
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+@@ -1543,6 +1544,9 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "base_overlay" || lv == "show_base_overlay" || lv == "keymap_overlay") {
+     return {ActKind::BaseOverlay, SDL_SCANCODE_UNKNOWN};
+   }
++  if (lv == "toggle_hud_overlay" || lv == "toggle_ui_overlay" || lv == "toggle_overlay") {
++    return {ActKind::ToggleHudOverlay, SDL_SCANCODE_UNKNOWN};
++  }
+   if (lv == "hero_portrait" || lv == "select_hero" || lv == "hero_self") {
+     return {ActKind::HeroPortrait, SDL_SCANCODE_UNKNOWN};
+   }
+@@ -1636,6 +1640,7 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::BoxSelectAll: return "SelAll";
+     case ActKind::CenterCursor: return "CtrCur";
+     case ActKind::BaseOverlay: return "KeyMap";
++    case ActKind::ToggleHudOverlay: return "TogHUD";
+     case ActKind::HeroPortrait: return "Hero";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+@@ -2101,6 +2106,7 @@ void PumpGamepadBridge() {
+   static ActiveMod active_mod = ActiveMod::None;
+   static Uint64 active_mod_t0_ns = 0;
+   static bool base_overlay_held = false;
++  static bool hud_overlay_pinned = false;
+   static CtrlAction prev_slot_act[kSlotCount] = {};
+   static bool prev_slot_down[kSlotCount] = {};
+   static bool prev_pan[4] = {};  // left, right, up, down
+@@ -2712,6 +2718,8 @@ void PumpGamepadBridge() {
+     else if (a.kind == ActKind::Key) post_key(a.sc, down);
+     else if (a.kind == ActKind::BaseOverlay) {
+       base_overlay_held = down;
++    } else if (a.kind == ActKind::ToggleHudOverlay && down) {
++      hud_overlay_pinned = !hud_overlay_pinned;
+     } else if (a.kind == ActKind::CenterCursor && down) {
+       // Cancel pending WaitRestore so it does not snap back after centering.
+       if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
+@@ -3504,6 +3512,9 @@ void PumpGamepadBridge() {
+   if (want_ov == gfx::CtrlOverlayMode::Hidden && base_overlay_held) {
+     want_ov = gfx::CtrlOverlayMode::Base;
+   }
++  if (want_ov == gfx::CtrlOverlayMode::Hidden && hud_overlay_pinned) {
++    want_ov = gfx::CtrlOverlayMode::HudOnly;
++  }
+   uint32_t ov_game_ui = 0;
+   const bool ov_in_game = safe_rd32(0x6FAB4F80u, ov_game_ui) && ov_game_ui != 0;
+   gfx::SetCtrlOverlayInGame(ov_in_game);
