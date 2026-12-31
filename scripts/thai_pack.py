@@ -515,6 +515,20 @@ def build_pack(war3_mpq: str, src_dir: str, font_path: str, out_dir: str) -> Non
             with open(os.path.join(cap_out, fname), "wb") as f:
                 f.write(crlf.encode("utf-8"))
 
+    # 3.5. UI/ overrides (FDF story dialogs, MiscUI.txt font heights, etc.)
+    src_ui = os.path.join(src_dir, "UI")
+    ui_ov_cnt = 0
+    if os.path.isdir(src_ui):
+        for root, _, files in os.walk(src_ui):
+            for fname in sorted(files):
+                src_p = os.path.join(root, fname)
+                rel_p = os.path.relpath(src_p, src_ui)
+                dst_p = os.path.join(ui_out, rel_p)
+                os.makedirs(os.path.dirname(dst_p), exist_ok=True)
+                shutil.copy2(src_p, dst_p)
+                ui_ov_cnt += 1
+        print(f"Copied {ui_ov_cnt} UI override file(s) from {src_ui}")
+
     # 4. Dynamic map patching: pack every *.wts found in src_dir (RoC .w3m & TFT .w3x)
     patched_cnt = 0
     for fname in sorted(os.listdir(src_dir)):

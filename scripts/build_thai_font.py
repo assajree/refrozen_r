@@ -61,7 +61,7 @@ def shift_glyph(glyf_table, src_name: str, dx: int, dy: int):
     return g
 
 
-def build_font(latin_path: str, thai_path: str, out_path: str) -> None:
+def build_font(latin_path: str, thai_path: str, out_path: str, scale: float = 1.10) -> None:
     latin = TTFont(latin_path)
     thai = TTFont(thai_path)
 
@@ -265,6 +265,24 @@ def build_font(latin_path: str, thai_path: str, out_path: str) -> None:
         elif tbl.format == 12:
             tbl.cmap = dict(new_cmap)
 
+    # Optional uniform outline/advance scaling (default 1.10 = +10% for small 640x480 screens).
+    # Applied after all PUA shifts & x=0 anchors are calibrated in 1000 UPM space so every
+    # mark alignment (xMax=560 tones, xMax=525 lower vowels, left_dx=-135, wide +290) stays exact.
+    if scale != 1.0:
+        for gname in out_glyf.keys():
+            g = out_glyf[gname]
+            if g.isComposite():
+                for comp in g.components:
+                    comp.x = int(round(comp.x * scale))
+                    comp.y = int(round(comp.y * scale))
+            elif g.numberOfContours > 0:
+                coords, _, _ = g.getCoordinates(out_glyf)
+                g.coordinates = GlyphCoordinates(
+                    [(int(round(x * scale)), int(round(y * scale))) for (x, y) in coords]
+                )
+            adv, lsb = out_hmtx[gname]
+            out_hmtx[gname] = (int(round(adv * scale)), int(round(lsb * scale)))
+
     # Drop OpenType layout tables and TrueType hinting tables/bytecode!
     # CRITICAL: Merging glyphs from NotoSans into NotoLoopedThai while keeping
     # NotoLoopedThai's fpgm/prep/cvt tables causes mismatched hinting bytecode
@@ -290,20 +308,25 @@ def build_font(latin_path: str, thai_path: str, out_path: str) -> None:
         out["maxp"].maxStackElements = 0
         out["maxp"].maxSizeOfInstructions = 0
 
-    # Calibrate vertical metrics so Thai high tones (up to yMax ~1160) & low vowels never clip
-    out["hhea"].ascent = 1220
-    out["hhea"].descent = -340
+    # Calibrate vertical metrics so Thai high tones & low vowels never clip at the active scale.
+    # Base 1000-UPM calibrated values are ascent=1220, descent=-340; add a small extra margin
+    # when scaling up so stacked tones (e.g. ผู้, ที่, นี้) have clean headroom.
+    ascent = int(round(1220 * scale)) + (18 if scale > 1.0 else 0)
+    descent = -(int(round(340 * scale)) + (6 if scale > 1.0 else 0))
+    out["hhea"].ascent = ascent
+    out["hhea"].descent = descent
     out["hhea"].lineGap = 0
     if "OS/2" in out:
-        out["OS/2"].sTypoAscender = 1220
-        out["OS/2"].sTypoDescender = -340
+        out["OS/2"].sTypoAscender = ascent
+        out["OS/2"].sTypoDescender = descent
         out["OS/2"].sTypoLineGap = 0
-        out["OS/2"].usWinAscent = 1220
-        out["OS/2"].usWinDescent = 340
+        out["OS/2"].usWinAscent = ascent
+        out["OS/2"].usWinDescent = -descent
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     out.save(out_path)
-    print(f"Saved {out_path} ({os.path.getsize(out_path)} bytes, {len(new_cmap)} codepoints)")
+    print(f"Saved {out_path} ({os.path.getsize(out_path)} bytes, {len(new_cmap)} codepoints, "
+          f"scale={scale:.2f}, ascent={ascent}, descent={descent})")
 
 
 def main():
@@ -311,8 +334,9 @@ def main():
     ap.add_argument("--latin", default="/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")
     ap.add_argument("--thai", default="/usr/share/fonts/truetype/noto/NotoLoopedThai-Bold.ttf")
     ap.add_argument("--out", default="ports/lang/th/Fonts/FRIZQT__.ttf")
+    ap.add_argument("--scale", type=float, default=1.10, help="Uniform glyph/advance scale factor (default: 1.10)")
     args = ap.parse_args()
-    build_font(args.latin, args.thai, args.out)
+    build_font(args.latin, args.thai, args.out, scale=args.scale)
 
 
 if __name__ == "__main__":
