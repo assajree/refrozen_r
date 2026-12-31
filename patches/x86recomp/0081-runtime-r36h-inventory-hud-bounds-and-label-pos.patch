@@ -1,0 +1,54 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index bdf35fc..32048d9 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6776,8 +6776,8 @@ void main() { o_col = u_color; }
+       if (in_game) {
+         static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+         static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
+-        static constexpr float kItemColU[2] = {0.66250f, 0.71250f};
+-        static constexpr float kItemRowV[3] = {0.86250f, 0.91250f, 0.96250f};
++        static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
++        static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
+         static constexpr float kHeroIconU = 0.03078f;
+         static constexpr float kHeroIconV = 0.10500f;
+ 
+@@ -6793,7 +6793,7 @@ void main() { o_col = u_color; }
+             uint8_t s = std::min<uint8_t>(p0, 5);
+             int cx = int(std::lround(kItemColU[s & 1u] * float(W)));
+             int cy = int(std::lround(kItemRowV[s >> 1u] * float(H)));
+-            out_w = 26; out_h = 24; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
++            out_w = 26; out_h = 26; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
+             return true;
+           }
+           if (sk == CtrlHudSlotKind::HeroPortrait) {
+@@ -6847,11 +6847,11 @@ void main() { o_col = u_color; }
+           int fw = std::min(W - fx, (x1 + w1) - x0 + 4);
+           int fh = std::min(H - fy, (y1 + h1) - y0 + 4);
+           stroke_rrect(fx, fy, fw, fh, 3, f_ac);
+-          // Compact label tag pinned at top-right of the group frame border
++          // Compact label tag pinned at top-left outside the group frame border
+           int lw = text_w(f.label, 1) + 6;
+           int lh = 11;
+-          int lx = fx + fw - lw - 2;
+-          int ly = std::max(0, fy - lh + 4);
++          int lx = fx + 2;
++          int ly = std::max(0, fy - lh + 1);
+           fill_rrect(lx, ly, lw, lh, 2, f_bg);
+           draw_text(lx + 3, ly + 2, f.label, 1, f_ac);
+         }
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index a5507ac..574c77b 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2900,8 +2900,8 @@ void PumpGamepadBridge() {
+       // Verified WC3 1.26a 4:3 HUD normalized center coordinates (measured at 640x480).
+       static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+       static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
+-      static constexpr float kItemColU[2] = {0.66250f, 0.71250f};
+-      static constexpr float kItemRowV[3] = {0.86250f, 0.91250f, 0.96250f};
++      static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
++      static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
+ 
+       float u = 0.0f, v = 0.0f;
+       if (a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot) {
