@@ -1,0 +1,296 @@
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index 2cdf422..3f86552 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -415,6 +415,7 @@ struct AimOverlayState {
+   float ray_y0 = 0.0f;        // Hero projected screen Y
+   float ray_x1 = 0.0f;        // Cursor screen X
+   float ray_y1 = 0.0f;        // Cursor screen Y
++  bool show_notice = false;   // draw "NO OTHER TARGET" banner at top-center below Top Bar
+   int guest_w = 640;
+   int guest_h = 480;
+ };
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index adba5fe..bdf35fc 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -5922,7 +5922,7 @@ class GlesDevice final : public Device {
+     const bool draw_fps = IsFpsOsdEnabled();
+     const bool draw_ctrl = (GetCtrlOverlayMode() != CtrlOverlayMode::Hidden);
+     const AimOverlayState aim_st = GetAimOverlayState();
+-    const bool draw_aim = aim_st.active && (aim_st.show_reticle || aim_st.show_ray);
++    const bool draw_aim = aim_st.active && (aim_st.show_reticle || aim_st.show_ray || aim_st.show_notice);
+     if (draw_aim || draw_fps || draw_ctrl) {
+       if (bound_vao_ != vao_) {
+         glBindVertexArray(vao_);
+@@ -5989,7 +5989,7 @@ class GlesDevice final : public Device {
+     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+ 
+     const AimOverlayState aim_st = GetAimOverlayState();
+-    if (aim_st.active && (aim_st.show_reticle || aim_st.show_ray)) {
++    if (aim_st.active && (aim_st.show_reticle || aim_st.show_ray || aim_st.show_notice)) {
+       DrawAimOverlay(aim_st, r, win_w_, win_h_);
+     }
+     if (IsFpsOsdEnabled()) DrawFpsOsd(r, win_w_, win_h_);
+@@ -6213,6 +6213,7 @@ void main() { o_col = u_color; }
+     };
+     std::vector<float> bg_verts;
+     std::vector<float> fg_verts;
++    std::vector<float> notice_verts;
+     bg_verts.reserve(160);
+     fg_verts.reserve(160);
+     auto push_tri = [](std::vector<float>& v, float x0, float y0, float x1, float y1, float x2, float y2) {
+@@ -6275,8 +6276,43 @@ void main() { o_col = u_color; }
+       add_rect(bg_verts, cx - 2.5f, cy - 2.5f, cx + 2.5f, cy + 2.5f);
+       add_rect(fg_verts, cx - 1.5f, cy - 1.5f, cx + 1.5f, cy + 1.5f);
+     }
++    if (st.show_notice) {
++      // Top-center banner below WC3 Top Bar: "NO OTHER TARGET" using existing 5x7 bitmap font.
++      static constexpr const char kNotice[] = "NO OTHER TARGET";
++      constexpr int kLen = 15;
++      const float scale = std::max(1.5f, std::round(gw / 320.0f));  // 2 px at 640x480
++      const float char_w = 5.0f * scale;
++      const float step_x = 6.0f * scale;
++      const float text_w = float(kLen - 1) * step_x + char_w;
++      const float text_h = 7.0f * scale;
++      const float pad_x = 7.0f * (scale * 0.5f);
++      const float pad_y = 4.0f * (scale * 0.5f);
++      const float bx0 = (gw - text_w) * 0.5f - pad_x;
++      const float by0 = gh * 0.082f;  // ~39 px on 480p, cleanly below Top Bar
++      const float bx1 = bx0 + text_w + pad_x * 2.0f;
++      const float by1 = by0 + text_h + pad_y * 2.0f;
++      add_rect(bg_verts, bx0, by0, bx1, by1);
++      notice_verts.reserve(1600);
++      const float tx0 = bx0 + pad_x;
++      const float ty0 = by0 + pad_y;
++      for (int i = 0; i < kLen; i++) {
++        const uint8_t* g = OsdGlyph5x7(kNotice[i]);
++        const float gx0 = tx0 + float(i) * step_x;
++        for (int col = 0; col < 5; col++) {
++          const uint8_t bits = g[col];
++          if (!bits) continue;
++          for (int row = 0; row < 7; row++) {
++            if (bits & (1u << row)) {
++              const float px0 = gx0 + float(col) * scale;
++              const float py0 = ty0 + float(row) * scale;
++              add_rect(notice_verts, px0, py0, px0 + scale, py0 + scale);
++            }
++          }
++        }
++      }
++    }
+ 
+-    if (fg_verts.empty()) return;
++    if (fg_verts.empty() && notice_verts.empty()) return;
+     glViewport(dst_rect.left, win_h - dst_rect.bottom, rw, rh);
+     glEnable(GL_BLEND);
+     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+@@ -6291,13 +6327,20 @@ void main() { o_col = u_color; }
+       glUniform4f(aim_color_loc_, 0.0f, 0.0f, 0.0f, 0.72f);
+       glDrawArrays(GL_TRIANGLES, 0, GLsizei(bg_verts.size() / 2));
+     }
+-    float cr = 1.0f, cg = 0.22f, cb = 0.22f;
+-    if (st.reticle_color == 1) { cr = 0.22f; cg = 0.95f; cb = 0.35f; }
+-    else if (st.reticle_color == 2) { cr = 0.20f; cg = 0.88f; cb = 1.0f; }
+-    else if (st.reticle_color == 3) { cr = 1.0f; cg = 0.88f; cb = 0.20f; }
+-    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(fg_verts.size() * sizeof(float)), fg_verts.data(), GL_STREAM_DRAW);
+-    glUniform4f(aim_color_loc_, cr, cg, cb, 0.95f);
+-    glDrawArrays(GL_TRIANGLES, 0, GLsizei(fg_verts.size() / 2));
++    if (!fg_verts.empty()) {
++      float cr = 1.0f, cg = 0.22f, cb = 0.22f;
++      if (st.reticle_color == 1) { cr = 0.22f; cg = 0.95f; cb = 0.35f; }
++      else if (st.reticle_color == 2) { cr = 0.20f; cg = 0.88f; cb = 1.0f; }
++      else if (st.reticle_color == 3) { cr = 0.95f; cg = 0.88f; cb = 0.20f; }
++      glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(fg_verts.size() * sizeof(float)), fg_verts.data(), GL_STREAM_DRAW);
++      glUniform4f(aim_color_loc_, cr, cg, cb, 0.95f);
++      glDrawArrays(GL_TRIANGLES, 0, GLsizei(fg_verts.size() / 2));
++    }
++    if (!notice_verts.empty()) {
++      glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(notice_verts.size() * sizeof(float)), notice_verts.data(), GL_STREAM_DRAW);
++      glUniform4f(aim_color_loc_, 1.0f, 0.92f, 0.35f, 0.96f);
++      glDrawArrays(GL_TRIANGLES, 0, GLsizei(notice_verts.size() / 2));
++    }
+     glBindVertexArray(vao_);
+     bound_vao_ = vao_;
+   }
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index d5491dd..af8d2f4 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2162,6 +2162,9 @@ void PumpGamepadBridge() {
+   static bool aim_overlay_was_active = false;
+   static bool was_in_target_now = false;
+   static bool prev_aim_dpad[4] = {};     // [0]=Up, [1]=Down, [2]=Left, [3]=Right
++  static Uint64 aim_notice_until_ns = 0;
++  static uint32_t last_aim_targs = 0;
++  static uint32_t last_aim_ab_vt = 0;
+   struct HudClickState {
+     enum Phase : uint8_t { Idle = 0, DragMove, HoldDown, WaitRestore, QuickHoldDown };
+     Phase phase = Idle;
+@@ -2419,21 +2422,24 @@ void PumpGamepadBridge() {
+     if (is_aoe) return TargetClass::AoE;
+     const bool allow_point = (mode_flags & 0x02u) != 0;
+     const bool allow_unit = (mode_flags & 0x04u) != 0;
+-    uint32_t h0 = 0, h1 = 0, ab = 0, ab_targs = 0;
++    uint32_t h0 = 0, h1 = 0, ab = 0, ab_targs = 0, ab_vt = 0;
+     if (safe_rd32(tgt + 0x18u, h0) && safe_rd32(tgt + 0x1Cu, h1)) {
+       uint32_t ag = resolve_wc3_handle(h0, h1);
+       uint32_t sig = 0;
+       if (ag && safe_rd32(ag + 0x0Cu, sig) && sig == 0x2B61676Cu &&
+           safe_rd32(ag + 0x54u, ab) && ab != 0) {
++        safe_rd32(ab, ab_vt);
+         safe_rd32(ab + 0x6Cu, ab_targs);
+       }
+     }
++    last_aim_targs = ab_targs;
++    last_aim_ab_vt = ab_vt;
+     if (allow_point && !allow_unit) {
+       // Distinguish Blink / Utility point spells (no enemy auto-aim) from offensive skillshots
+       // (Fissure, Meat Hook, Sacred Arrow, Shockwave, Impale) via CAbility::GetBaseOrderId()
+       // at vtable+0x308 (verified in WC3 1.26a game.dll: CAbilityBlink vt=0x6F8F0A44 -> 0xD0212).
+-      uint32_t ab_vt = 0, fn_va = 0, w0 = 0, w1 = 0;
+-      if (ab != 0 && safe_rd32(ab, ab_vt)) {
++      uint32_t fn_va = 0, w0 = 0, w1 = 0;
++      if (ab != 0 && ab_vt != 0) {
+         if (ab_vt == 0x6F8F0A44u) return TargetClass::PointUtility;
+         if (ab_vt >= 0x6F800000u && ab_vt < 0x6FA00000u &&
+             safe_rd32(ab_vt + 0x308u, fn_va) &&
+@@ -2460,8 +2466,11 @@ void PumpGamepadBridge() {
+     const bool en = (ab_targs & 0x00010000u) != 0;      // enemies
+     const bool al = (ab_targs & 0x00006000u) != 0;      // allies | player (friend)
+     const bool sf = (ab_targs & 0x00001000u) != 0;      // self
+-    const bool is_tree = (ab_targs & 0x00000040u) != 0; // tree (verified game.dll 1.26a 0x6FA6F5E0)
+-    if (!en && !al && !sf && is_tree) return TargetClass::TreeDestructable;
++    // Unit-target abilities/items with tree bit (0x00000040, verified game.dll 1.26a 0x6FA6F5E0)
++    // or CAbilityEatTree (vt=0x6F8A858C) always classify as TreeDestructable (Tango/Quelling Blade
++    // in DotA 6.83 also carry ally/enemy/ward bits for Tango sharing / ward chopping).
++    const bool is_tree = ((ab_targs & 0x00000040u) != 0) || (ab_vt == 0x6F8A858Cu);
++    if (is_tree) return TargetClass::TreeDestructable;
+     if (en && (al || sf)) return TargetClass::BothUnit;
+     if ((al || sf) && !en) return TargetClass::AllyUnit;
+     return TargetClass::EnemyUnit;
+@@ -2541,9 +2550,8 @@ void PumpGamepadBridge() {
+     if (tcls == TargetClass::TreeDestructable) {
+       // Verified WC3 1.26a CDestructable: vtable=0x6F92EAF4, +0x20 flags (0x10 dead, 0x20 hidden/unselectable,
+       // 0x2000 untargetable), +0x64 float life (> 0.405f alive), +0x28 CSprite* world pos.
+-      constexpr float kMaxTreeDist = 650.0f;
+-      constexpr float kMaxTreeDistSq = kMaxTreeDist * kMaxTreeDist;
+-      uint32_t dbg_d = 0, dbg_dalive = 0, dbg_dnear = 0, dbg_dfog = 0, dbg_dproj = 0;
++      // Scan all visible on-screen alive trees (no hero-radius cutoff), sorted nearest-to-Hero.
++      uint32_t dbg_d = 0, dbg_dalive = 0, dbg_dfog = 0, dbg_dproj = 0;
+       for (int hi = 0; hi < 2; hi++) {
+         uint32_t limit = 0, arr = 0;
+         if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
+@@ -2567,16 +2575,6 @@ void PumpGamepadBridge() {
+           float wx = 0.0f, wy = 0.0f, wz = 0.0f, sx = 0.0f, sy = 0.0f;
+           if (!get_destructable_world_pos(d, wx, wy, wz)) continue;
+ 
+-          float dhero = 0.0f;
+-          if (has_hero_pos) {
+-            const float dx = wx - hero_wx;
+-            const float dy = wy - hero_wy;
+-            const float d2 = dx * dx + dy * dy;
+-            if (d2 > kMaxTreeDistSq) continue;
+-            dhero = std::sqrt(d2);
+-          }
+-          dbg_dnear++;
+-
+           bool fog_vis = !has_fog;
+           if (has_fog) {
+             const int cx = std::clamp(int(std::floor(wx / 128.0f + float(fog_w - 1u) * 0.5f)),
+@@ -2597,17 +2595,17 @@ void PumpGamepadBridge() {
+           dbg_dproj++;
+           if (sx < 16.0f || sx > float(guest_w - 16) || sy < 36.0f || sy > float(guest_h) * 0.74f) continue;
+ 
+-          if (!has_hero_pos) {
+-            dhero = std::hypot(sx - float(guest_w) * 0.5f, sy - float(guest_h) * 0.45f) * 4.0f;
+-          }
++          const float dhero = has_hero_pos
++              ? std::hypot(wx - hero_wx, wy - hero_wy)
++              : std::hypot(sx - float(guest_w) * 0.5f, sy - float(guest_h) * 0.45f) * 4.0f;
+           out.push_back({d, sx, sy, dhero, 1, false, false});
+         }
+       }
+       std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
+         return a.score < b.score;
+       });
+-      std::fprintf(stderr, "auto-aim-trees: slot=%u fog=%d d=%u alive=%u near=%u fogv=%u proj=%u out=%zu\n",
+-                   local_slot, int(has_fog), dbg_d, dbg_dalive, dbg_dnear, dbg_dfog, dbg_dproj, out.size());
++      std::fprintf(stderr, "auto-aim-trees: slot=%u fog=%d d=%u alive=%u fogv=%u proj=%u out=%zu\n",
++                   local_slot, int(has_fog), dbg_d, dbg_dalive, dbg_dfog, dbg_dproj, out.size());
+       std::fflush(stderr);
+       return;
+     }
+@@ -3633,8 +3631,9 @@ void PumpGamepadBridge() {
+       pending_aim_active = false;
+       aim_class = read_target_class();
+       build_aim_candidates(aim_class, aim_candidates);
+-      std::fprintf(stderr, "auto-aim: class=%u cands=%zu quick=%d\n",
+-                   unsigned(aim_class), aim_candidates.size(), int(pending_aim_quick));
++      aim_notice_until_ns = 0;
++      std::fprintf(stderr, "auto-aim: class=%u targs=0x%x vt=0x%x cands=%zu quick=%d\n",
++                   unsigned(aim_class), last_aim_targs, last_aim_ab_vt, aim_candidates.size(), int(pending_aim_quick));
+       std::fflush(stderr);
+       if (aim_class != TargetClass::PointUtility && !aim_candidates.empty()) {
+         aim_idx = 0;
+@@ -3743,8 +3742,9 @@ void PumpGamepadBridge() {
+             best_i = i;
+           }
+         }
+-        // Fallback when no candidate lies in the pressed half-plane:
+-        // if nothing was locked yet, pick closest to anchor; otherwise wrap to opposite edge along that axis.
++        // When no candidate lies in the pressed half-plane:
++        // - If nothing was locked yet, snap to the closest candidate to anchor.
++        // - Otherwise stay on the current target (no edge wrap) and flash "NO OTHER TARGET" for 0.8 s.
+         if (best_i < 0) {
+           if (cur_i < 0) {
+             float best_d = 1e9f;
+@@ -3752,23 +3752,12 @@ void PumpGamepadBridge() {
+               const float d = std::hypot(aim_candidates[size_t(i)].sx - cx, aim_candidates[size_t(i)].sy - cy);
+               if (d < best_d) { best_d = d; best_i = i; }
+             }
+-          } else if (n > 1) {
+-            float best_wrap = 1e9f;
+-            for (int i = 0; i < n; i++) {
+-              if (i == cur_i) continue;
+-              const auto& c = aim_candidates[size_t(i)];
+-              float key = 0.0f;
+-              if (aim_dir == 0) key = -c.sy;       // Up -> wrap to bottom-most (max sy)
+-              else if (aim_dir == 1) key = c.sy;   // Down -> wrap to top-most (min sy)
+-              else if (aim_dir == 2) key = -c.sx;  // Left -> wrap to right-most (max sx)
+-              else key = c.sx;                     // Right -> wrap to left-most (min sx)
+-              if (key < best_wrap) { best_wrap = key; best_i = i; }
+-            }
+           } else {
+-            best_i = cur_i;
++            aim_notice_until_ns = now + 800000000ULL;  // 0.8 s top-center notice
+           }
+         }
+         if (best_i >= 0) {
++          aim_notice_until_ns = 0;
+           aim_idx = best_i;
+           const auto& csel = aim_candidates[size_t(aim_idx)];
+           locked_unit_va = csel.unit_va;
+@@ -3780,6 +3769,8 @@ void PumpGamepadBridge() {
+           if (locked_unit_va != 0) get_unit_screen_pos(locked_unit_va, tx, ty);
+           warp_cursor_to(tx, ty);
+         }
++      } else {
++        aim_notice_until_ns = now + 800000000ULL;
+       }
+     }
+ 
+@@ -3803,11 +3794,13 @@ void PumpGamepadBridge() {
+       aov.reticle_y = locked_static_y;
+       aov.reticle_color = locked_color;
+     }
++    aov.show_notice = (aim_notice_until_ns != 0 && now < aim_notice_until_ns);
+     gfx::SetAimOverlayState(aov);
+     aim_overlay_was_active = true;
+   } else {
+     was_in_target_now = false;
+     for (int i = 0; i < 4; i++) prev_aim_dpad[i] = false;
++    aim_notice_until_ns = 0;
+     if (!aim_candidates.empty()) aim_candidates.clear();
+     aim_idx = -1;
+     locked_unit_va = 0;
