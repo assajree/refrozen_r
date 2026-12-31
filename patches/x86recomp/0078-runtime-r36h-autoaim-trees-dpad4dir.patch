@@ -1,0 +1,342 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index f2b3210..d5491dd 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2136,10 +2136,12 @@ void PumpGamepadBridge() {
+   static float cursor_smoothing = 0.35f;
+   static int cursor_poll_hz = 60;
+ 
+-  // Smart Auto-Aim, D-Pad Left/Right Target Cycling & Real-time Reticle state.
+-  enum class TargetClass : uint8_t { EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointSkillshot, PointUtility };
++  // Smart Auto-Aim, D-Pad 4-Direction Spatial Target Selection & Real-time Reticle state.
++  enum class TargetClass : uint8_t {
++    EnemyUnit = 0, AllyUnit, BothUnit, AoE, PointSkillshot, PointUtility, TreeDestructable
++  };
+   struct AimCandidate {
+-    uint32_t unit_va = 0;     // CUnit* for live tracking (0 = static point / portrait)
++    uint32_t unit_va = 0;     // CUnit* or CDestructable* for live tracking (0 = static point / portrait)
+     float sx = 0.0f, sy = 0.0f;
+     float score = 0.0f;
+     uint8_t color = 0;        // 0=Red, 1=Green, 2=Cyan, 3=Yellow
+@@ -2159,7 +2161,7 @@ void PumpGamepadBridge() {
+   static uint8_t locked_color = 0;
+   static bool aim_overlay_was_active = false;
+   static bool was_in_target_now = false;
+-  static bool prev_aim_dpad[2] = {};     // [0]=D-Pad Left (prev), [1]=D-Pad Right (next)
++  static bool prev_aim_dpad[4] = {};     // [0]=Up, [1]=Down, [2]=Left, [3]=Right
+   struct HudClickState {
+     enum Phase : uint8_t { Idle = 0, DragMove, HoldDown, WaitRestore, QuickHoldDown };
+     Phase phase = Idle;
+@@ -2455,15 +2457,41 @@ void PumpGamepadBridge() {
+       }
+       return TargetClass::PointSkillshot;
+     }
+-    const bool en = (ab_targs & 0x00010000u) != 0;   // enemies
+-    const bool al = (ab_targs & 0x00006000u) != 0;   // allies | player (friend)
+-    const bool sf = (ab_targs & 0x00001000u) != 0;   // self
++    const bool en = (ab_targs & 0x00010000u) != 0;      // enemies
++    const bool al = (ab_targs & 0x00006000u) != 0;      // allies | player (friend)
++    const bool sf = (ab_targs & 0x00001000u) != 0;      // self
++    const bool is_tree = (ab_targs & 0x00000040u) != 0; // tree (verified game.dll 1.26a 0x6FA6F5E0)
++    if (!en && !al && !sf && is_tree) return TargetClass::TreeDestructable;
+     if (en && (al || sf)) return TargetClass::BothUnit;
+     if ((al || sf) && !en) return TargetClass::AllyUnit;
+     return TargetClass::EnemyUnit;
+   };
++  auto get_destructable_world_pos = [&](uint32_t d, float& wx, float& wy, float& wz) -> bool {
++    // Verified game.dll 1.26a: CDestructable+0x28 holds CSpriteMini_ (vt=0x6F954CD4, pos +0x88/+0x8C/+0x90)
++    // or CSpriteUber_ (vt=0x6F954D4C, pos +0xC0/+0xC4/+0xC8).
++    uint32_t spr = 0, svt = 0;
++    if (!safe_rd32(d + 0x28u, spr) || spr < 0x10000u) return false;
++    if (!safe_rd32(spr, svt)) return false;
++    if (svt == 0x6F954CD4u) {
++      return safe_rdf32_early(spr + 0x88u, wx) &&
++             safe_rdf32_early(spr + 0x8Cu, wy) &&
++             safe_rdf32_early(spr + 0x90u, wz);
++    }
++    if (svt == 0x6F954D4Cu) {
++      return safe_rdf32_early(spr + 0xC0u, wx) &&
++             safe_rdf32_early(spr + 0xC4u, wy) &&
++             safe_rdf32_early(spr + 0xC8u, wz);
++    }
++    return false;
++  };
+   auto get_unit_screen_pos = [&](uint32_t u, float& out_sx, float& out_sy) -> bool {
++    uint32_t vt = 0;
++    if (!safe_rd32(u, vt)) return false;
+     float wx = 0.0f, wy = 0.0f, wz = 0.0f;
++    if (vt == 0x6F92EAF4u) {
++      if (!get_destructable_world_pos(u, wx, wy, wz)) return false;
++      return gfx::ProjectWorldToScreen(wx, wy, wz + 50.0f, guest_w, guest_h, out_sx, out_sy);
++    }
+     if (!safe_rdf32_early(u + 0x284u, wx) ||
+         !safe_rdf32_early(u + 0x288u, wy) ||
+         !safe_rdf32_early(u + 0x28Cu, wz)) return false;
+@@ -2510,6 +2538,80 @@ void PumpGamepadBridge() {
+       has_hero_pos = true;
+     }
+ 
++    if (tcls == TargetClass::TreeDestructable) {
++      // Verified WC3 1.26a CDestructable: vtable=0x6F92EAF4, +0x20 flags (0x10 dead, 0x20 hidden/unselectable,
++      // 0x2000 untargetable), +0x64 float life (> 0.405f alive), +0x28 CSprite* world pos.
++      constexpr float kMaxTreeDist = 650.0f;
++      constexpr float kMaxTreeDistSq = kMaxTreeDist * kMaxTreeDist;
++      uint32_t dbg_d = 0, dbg_dalive = 0, dbg_dnear = 0, dbg_dfog = 0, dbg_dproj = 0;
++      for (int hi = 0; hi < 2; hi++) {
++        uint32_t limit = 0, arr = 0;
++        if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++            !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++        const uint32_t cap = std::min<uint32_t>(limit, 262144u);
++        for (uint32_t idx = 0; idx < cap; idx++) {
++          uint32_t sent = 0, obj = 0, sig = 0, d = 0, vt = 0;
++          if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++          if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++          if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++          if (!safe_rd32(obj + 0x54u, d) || d < 0x10000u) continue;
++          if (!safe_rd32(d, vt) || vt != 0x6F92EAF4u) continue;
++          dbg_d++;
++
++          uint32_t f20 = 0;
++          float life = 0.0f;
++          if (!safe_rd32(d + 0x20u, f20) || (f20 & 0x2030u) != 0) continue;
++          if (!safe_rdf32_early(d + 0x64u, life) || life <= 0.405f) continue;
++          dbg_dalive++;
++
++          float wx = 0.0f, wy = 0.0f, wz = 0.0f, sx = 0.0f, sy = 0.0f;
++          if (!get_destructable_world_pos(d, wx, wy, wz)) continue;
++
++          float dhero = 0.0f;
++          if (has_hero_pos) {
++            const float dx = wx - hero_wx;
++            const float dy = wy - hero_wy;
++            const float d2 = dx * dx + dy * dy;
++            if (d2 > kMaxTreeDistSq) continue;
++            dhero = std::sqrt(d2);
++          }
++          dbg_dnear++;
++
++          bool fog_vis = !has_fog;
++          if (has_fog) {
++            const int cx = std::clamp(int(std::floor(wx / 128.0f + float(fog_w - 1u) * 0.5f)),
++                                      0, int(fog_w) - 1);
++            const int cy = std::clamp(int(std::floor(wy / 128.0f + float(fog_h - 1u) * 0.5f)),
++                                      0, int(fog_h) - 1);
++            const uint32_t cell_va = fog_grid + (((uint32_t(cy) << fog_shift) + uint32_t(cx)) * 2u);
++            uint32_t word32 = 0;
++            if (safe_rd32(cell_va & ~3u, word32)) {
++              const uint16_t cell16 = uint16_t((cell_va & 2u) ? (word32 >> 16) : (word32 & 0xFFFFu));
++              if ((uint32_t(cell16) & local_bit) != 0) fog_vis = true;
++            }
++          }
++          if (!fog_vis) continue;
++          dbg_dfog++;
++
++          if (!gfx::ProjectWorldToScreen(wx, wy, wz + 50.0f, guest_w, guest_h, sx, sy)) continue;
++          dbg_dproj++;
++          if (sx < 16.0f || sx > float(guest_w - 16) || sy < 36.0f || sy > float(guest_h) * 0.74f) continue;
++
++          if (!has_hero_pos) {
++            dhero = std::hypot(sx - float(guest_w) * 0.5f, sy - float(guest_h) * 0.45f) * 4.0f;
++          }
++          out.push_back({d, sx, sy, dhero, 1, false, false});
++        }
++      }
++      std::sort(out.begin(), out.end(), [](const AimCandidate& a, const AimCandidate& b) {
++        return a.score < b.score;
++      });
++      std::fprintf(stderr, "auto-aim-trees: slot=%u fog=%d d=%u alive=%u near=%u fogv=%u proj=%u out=%zu\n",
++                   local_slot, int(has_fog), dbg_d, dbg_dalive, dbg_dnear, dbg_dfog, dbg_dproj, out.size());
++      std::fflush(stderr);
++      return;
++    }
++
+     uint32_t dbg_u = 0, dbg_alive = 0, dbg_fog = 0, dbg_proj = 0, dbg_scr = 0, dbg_en = 0;
+     for (int hi = 0; hi < 2; hi++) {
+       uint32_t limit = 0, arr = 0;
+@@ -3478,8 +3580,8 @@ void PumpGamepadBridge() {
+   slot_down[kSlotR3] = r3_down && !back_down;
+ 
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+-    slot_down[kSlotDpadUp] = dpad_down[0];
+-    slot_down[kSlotDpadDown] = dpad_down[1];
++    slot_down[kSlotDpadUp] = dpad_down[0] && !aim_dpad_cycle_active;
++    slot_down[kSlotDpadDown] = dpad_down[1] && !aim_dpad_cycle_active;
+     slot_down[kSlotDpadLeft] = dpad_down[2] && !aim_dpad_cycle_active;
+     slot_down[kSlotDpadRight] = dpad_down[3] && !aim_dpad_cycle_active;
+   }
+@@ -3567,31 +3669,29 @@ void PumpGamepadBridge() {
+   }
+ 
+   if (in_target_now) {
+-    // Context-Aware D-Pad Left/Right Target Cycling (Screen-X order, fresh scan each press;
+-    // L1/R1 stay free for modifier layers and D-Pad Up/Down stay free for skills/items).
+-    const bool cl = aim_dpad_cycle_active && dpad_down[2];
+-    const bool cr = aim_dpad_cycle_active && dpad_down[3];
+-    int step_dir = 0;
++    // Context-Aware D-Pad 4-Direction Spatial Target Selection (all TargetClasses, fresh scan each press;
++    // L1/R1/L2/R2/Select modifier layers remain completely free).
++    const bool cur_dpad[4] = {
++      aim_dpad_cycle_active && dpad_down[0],  // Up
++      aim_dpad_cycle_active && dpad_down[1],  // Down
++      aim_dpad_cycle_active && dpad_down[2],  // Left
++      aim_dpad_cycle_active && dpad_down[3],  // Right
++    };
++    int aim_dir = -1;
+     if (!was_in_target_now) {
+-      // Entry-edge latch: ignore D-Pad Left/Right still held from activating the skill.
+-      prev_aim_dpad[0] = cl;
+-      prev_aim_dpad[1] = cr;
++      // Entry-edge latch: ignore any D-Pad direction still held from activating the skill/item.
++      for (int i = 0; i < 4; i++) prev_aim_dpad[i] = cur_dpad[i];
+       was_in_target_now = true;
+     } else {
+-      step_dir = (cr && !prev_aim_dpad[1]) ? 1 : ((cl && !prev_aim_dpad[0]) ? -1 : 0);
+-      prev_aim_dpad[0] = cl;
+-      prev_aim_dpad[1] = cr;
++      for (int i = 0; i < 4; i++) {
++        if (cur_dpad[i] && !prev_aim_dpad[i] && aim_dir < 0) aim_dir = i;
++        prev_aim_dpad[i] = cur_dpad[i];
++      }
+     }
+-    if (step_dir != 0) {
++    if (aim_dir >= 0) {
+       aim_class = read_target_class();
+       build_aim_candidates(aim_class, aim_candidates);
+       if (!aim_candidates.empty()) {
+-        std::sort(aim_candidates.begin(), aim_candidates.end(),
+-                  [](const AimCandidate& a, const AimCandidate& b) {
+-                    if (std::fabs(a.sx - b.sx) > 0.5f) return a.sx < b.sx;
+-                    if (std::fabs(a.sy - b.sy) > 0.5f) return a.sy < b.sy;
+-                    return a.unit_va < b.unit_va;
+-                  });
+         const int n = int(aim_candidates.size());
+         int cur_i = -1;
+         if (locked_unit_va != 0) {
+@@ -3603,24 +3703,83 @@ void PumpGamepadBridge() {
+             if (aim_candidates[size_t(i)].is_portrait) { cur_i = i; break; }
+           }
+         }
+-        if (cur_i < 0) {
+-          const float cur_mx = float(g_mouse_x - win_ox);
+-          float best_dx = 1e9f;
+-          for (int i = 0; i < n; i++) {
+-            float dx = std::fabs(aim_candidates[size_t(i)].sx - cur_mx);
+-            if (dx < best_dx) { best_dx = dx; cur_i = i; }
++        float cx = float(g_mouse_x - win_ox);
++        float cy = float(g_mouse_y - win_oy);
++        if (cur_i >= 0) {
++          cx = aim_candidates[size_t(cur_i)].sx;
++          cy = aim_candidates[size_t(cur_i)].sy;
++        } else if (locked_unit_va != 0) {
++          get_unit_screen_pos(locked_unit_va, cx, cy);
++        }
++
++        // Spatial directional nearest in the pressed cardinal half-plane:
++        // score = dist + 1.5 * |perp_offset| so aligned targets along the pressed axis win.
++        constexpr float kPerpWeight = 1.5f;
++        int best_i = -1;
++        float best_score = 1e9f;
++        for (int i = 0; i < n; i++) {
++          if (i == cur_i) continue;
++          const float dx = aim_candidates[size_t(i)].sx - cx;
++          const float dy = aim_candidates[size_t(i)].sy - cy;
++          bool in_dir = false;
++          float perp = 0.0f;
++          if (aim_dir == 0) {         // Up
++            in_dir = (dy < -1.0f);
++            perp = std::fabs(dx);
++          } else if (aim_dir == 1) {  // Down
++            in_dir = (dy > 1.0f);
++            perp = std::fabs(dx);
++          } else if (aim_dir == 2) {  // Left
++            in_dir = (dx < -1.0f);
++            perp = std::fabs(dy);
++          } else {                    // Right
++            in_dir = (dx > 1.0f);
++            perp = std::fabs(dy);
++          }
++          if (!in_dir) continue;
++          const float sc = std::hypot(dx, dy) + kPerpWeight * perp;
++          if (sc < best_score) {
++            best_score = sc;
++            best_i = i;
++          }
++        }
++        // Fallback when no candidate lies in the pressed half-plane:
++        // if nothing was locked yet, pick closest to anchor; otherwise wrap to opposite edge along that axis.
++        if (best_i < 0) {
++          if (cur_i < 0) {
++            float best_d = 1e9f;
++            for (int i = 0; i < n; i++) {
++              const float d = std::hypot(aim_candidates[size_t(i)].sx - cx, aim_candidates[size_t(i)].sy - cy);
++              if (d < best_d) { best_d = d; best_i = i; }
++            }
++          } else if (n > 1) {
++            float best_wrap = 1e9f;
++            for (int i = 0; i < n; i++) {
++              if (i == cur_i) continue;
++              const auto& c = aim_candidates[size_t(i)];
++              float key = 0.0f;
++              if (aim_dir == 0) key = -c.sy;       // Up -> wrap to bottom-most (max sy)
++              else if (aim_dir == 1) key = c.sy;   // Down -> wrap to top-most (min sy)
++              else if (aim_dir == 2) key = -c.sx;  // Left -> wrap to right-most (max sx)
++              else key = c.sx;                     // Right -> wrap to left-most (min sx)
++              if (key < best_wrap) { best_wrap = key; best_i = i; }
++            }
++          } else {
++            best_i = cur_i;
+           }
+         }
+-        aim_idx = (cur_i + step_dir + n) % n;
+-        const auto& csel = aim_candidates[size_t(aim_idx)];
+-        locked_unit_va = csel.unit_va;
+-        locked_is_portrait = csel.is_portrait;
+-        locked_static_x = csel.sx;
+-        locked_static_y = csel.sy;
+-        locked_color = csel.color;
+-        float tx = csel.sx, ty = csel.sy;
+-        if (locked_unit_va != 0) get_unit_screen_pos(locked_unit_va, tx, ty);
+-        warp_cursor_to(tx, ty);
++        if (best_i >= 0) {
++          aim_idx = best_i;
++          const auto& csel = aim_candidates[size_t(aim_idx)];
++          locked_unit_va = csel.unit_va;
++          locked_is_portrait = csel.is_portrait;
++          locked_static_x = csel.sx;
++          locked_static_y = csel.sy;
++          locked_color = csel.color;
++          float tx = csel.sx, ty = csel.sy;
++          if (locked_unit_va != 0) get_unit_screen_pos(locked_unit_va, tx, ty);
++          warp_cursor_to(tx, ty);
++        }
+       }
+     }
+ 
+@@ -3648,8 +3807,7 @@ void PumpGamepadBridge() {
+     aim_overlay_was_active = true;
+   } else {
+     was_in_target_now = false;
+-    prev_aim_dpad[0] = false;
+-    prev_aim_dpad[1] = false;
++    for (int i = 0; i < 4; i++) prev_aim_dpad[i] = false;
+     if (!aim_candidates.empty()) aim_candidates.clear();
+     aim_idx = -1;
+     locked_unit_va = 0;
+@@ -3979,7 +4137,7 @@ void PumpGamepadBridge() {
+       }
+     } else if (profile.dpad_mode == DpadMode::Pan) {
+       for (int i = 0; i < 4; i++) {
+-        const bool want = dpad_down[i] && !(aim_dpad_cycle_active && (i == 2 || i == 3));
++        const bool want = dpad_down[i] && !aim_dpad_cycle_active;
+         if (want != prev_dpad_key[i]) {
+           prev_dpad_key[i] = want;
+           post_key(dpad_sc[i], want);
+@@ -3993,7 +4151,7 @@ void PumpGamepadBridge() {
+         }
+       }
+       float sx = aim_dpad_cycle_active ? 0.0f : ((dpad_down[3] ? 1.0f : 0.0f) - (dpad_down[2] ? 1.0f : 0.0f));
+-      float sy = (dpad_down[1] ? 1.0f : 0.0f) - (dpad_down[0] ? 1.0f : 0.0f);
++      float sy = aim_dpad_cycle_active ? 0.0f : ((dpad_down[1] ? 1.0f : 0.0f) - (dpad_down[0] ? 1.0f : 0.0f));
+       if (sx != 0.0f || sy != 0.0f) {
+         const float step = std::max(2.0f, cursor_speed * 0.016f * 0.65f);
+         float nx = std::clamp(cur_x + sx * step, 0.0f, float(guest_w - 1));
