@@ -58,3 +58,7 @@ WORKLOG.local.md
 .env
 .env.*
 !.env.example
+
+# Generated Thai/localization override artifacts (built from player's own war3.mpq)
+ports/lang/*/override/
+scripts/wc3_translate_config.json

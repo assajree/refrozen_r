@@ -65,6 +65,7 @@ SELF_CAST_WINDOW_MS="400"
 AUTO_SNAP_MENU="1"
 AUTO_SNAP_DIALOG_TARGET="first"
 RENDER_SCALE="1.0"
+LANGUAGE="en"
 REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
 if [ -r "$REFROZEN_CFG" ]; then
     if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
@@ -106,6 +107,72 @@ if [ -r "$REFROZEN_CFG" ]; then
     [ -n "$CFG_SNAP_TGT" ] && AUTO_SNAP_DIALOG_TARGET="$CFG_SNAP_TGT"
     CFG_SCALE=$(sed -nE 's/^\s*render_scale\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_SCALE" ] && RENDER_SCALE="$CFG_SCALE"
+    CFG_LANG=$(sed -nE 's/^\s*language\s*=\s*(en|th)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_LANG" ] && LANGUAGE="$CFG_LANG"
+fi
+
+LANGUAGE="${REFROZEN_LANGUAGE:-$LANGUAGE}"
+
+# Apply Allow Local Files registry flag and optional Thai language override view.
+REG_FILE="/home/ark/.local/share/refrozen/registry.txt"
+set_allow_local_files() {
+    local hexval="$1" tmp
+    [ -f "$REG_FILE" ] || return 0
+    tmp="${REG_FILE}.tmp.$$"
+    awk -F'\t' -v hv="$hexval" '
+        BEGIN { OFS="\t"; in_wc3=0; done_key=0 }
+        /^\[/ {
+            if (in_wc3 && !done_key) { print "allow local files", "4", hv; done_key=1 }
+            s = tolower($0); gsub(/\r$/, "", s)
+            in_wc3 = (s == "[hkcu\\software\\blizzard entertainment\\warcraft iii]")
+            print; next
+        }
+        in_wc3 && tolower($1) == "allow local files" {
+            print "allow local files", "4", hv; done_key=1; next
+        }
+        { print }
+        END {
+            if (in_wc3 && !done_key) { print "allow local files", "4", hv }
+        }
+    ' "$REG_FILE" > "$tmp" && mv -f "$tmp" "$REG_FILE"
+}
+
+if [ "$LANGUAGE" = "th" ] && [ -d "$PORT_DIR/lang/th" ]; then
+    TH_OVR="$PORT_DIR/lang/th/override"
+    if [ ! -f "$TH_OVR/Maps/Campaign/Prologue01.w3m" ] || [ ! -f "$TH_OVR/Fonts/FRIZQT__.ttf" ]; then
+        if [ -f "$PORT_DIR/lang/thai_pack.py" ] && command -v python3 >/dev/null 2>&1; then
+            python3 "$PORT_DIR/lang/thai_pack.py" \
+                --war3-mpq "$GAMEDATA_SRC/war3.mpq" \
+                --src "$PORT_DIR/lang/th/source" \
+                --font "$PORT_DIR/lang/th/Fonts/FRIZQT__.ttf" \
+                --out "$TH_OVR" >&2 || true
+        fi
+    fi
+    if [ -d "$TH_OVR" ]; then
+        set_allow_local_files "01000000"
+        [ -d "$TH_OVR/Fonts" ] && ln -sfn "$TH_OVR/Fonts" "$GAME_VIEW/Fonts"
+        [ -d "$TH_OVR/UI" ] && ln -sfn "$TH_OVR/UI" "$GAME_VIEW/UI"
+        if [ -d "$TH_OVR/Maps/Campaign" ]; then
+            rm -f "$GAME_VIEW/Maps"
+            mkdir -p "$GAME_VIEW/Maps/Campaign"
+            for mf in "$GAMEDATA_SRC/Maps"/*; do
+                [ -e "$mf" ] || continue
+                bn="$(basename "$mf")"
+                [ "$bn" = "Campaign" ] && continue
+                ln -s "$mf" "$GAME_VIEW/Maps/$bn"
+            done
+            if [ -d "$GAMEDATA_SRC/Maps/Campaign" ]; then
+                for cf in "$GAMEDATA_SRC/Maps/Campaign"/*; do
+                    [ -e "$cf" ] && ln -s "$cf" "$GAME_VIEW/Maps/Campaign/$(basename "$cf")"
+                done
+            fi
+            for tf in "$TH_OVR/Maps/Campaign"/*; do
+                [ -e "$tf" ] && ln -sf "$tf" "$GAME_VIEW/Maps/Campaign/$(basename "$tf")"
+            done
+        fi
+    fi
+else
+    set_allow_local_files "00000000"
 fi
 
 export LD_LIBRARY_PATH="$PORT_DIR:/usr/lib/aarch64-linux-gnu"

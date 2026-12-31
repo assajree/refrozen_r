@@ -185,6 +185,7 @@ auto_snap_menu=1
 auto_snap_dialog_target=first
 render_scale=1.0
 graphics_preset=story_high
+language=en
 EOF
 }
 
@@ -1275,23 +1276,47 @@ menu_customkeys() {
 }
 
 # ------------------------------------------------------------------------------
+# Sub-menu: Language (English / Thai PoC)
+# ------------------------------------------------------------------------------
+menu_language() {
+    local cur rc sel
+    while true; do
+        cur=$(cfg_get "$CFG_FILE" language "en")
+        dlg_menu_sub "Language" "Current language: $cur (Thai uses Allow Local Files override)" "$cur" \
+            "en" "English (Original Game Text)" \
+            "th" "Thai (RoC Prologue Ch.1 PoC)"
+        rc=$?
+        if [ "$rc" -eq 3 ]; then return; fi
+        if [ "$rc" -ne 0 ]; then exit 0; fi
+        sel=$(cat "$CHOICE_TMP")
+        cfg_set "$CFG_FILE" language "$sel"
+        case "$sel" in
+            en) dlg_msg "Language Updated" "Language set to English (original game text, Allow Local Files off)." ;;
+            th) dlg_msg "Language Updated" "Language set to Thai (RoC Prologue Ch.1 PoC enabled on next launch)." ;;
+        esac
+    done
+}
+
+# ------------------------------------------------------------------------------
 # Main Menu (2 buttons: Select, Exit)
 # ------------------------------------------------------------------------------
 LAST_MAIN="keymap"
 while true; do
     ACTIVE_PROF=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
     ACTIVE_CK=$(cfg_get "$CFG_FILE" wc3_customkeys "off")
+    ACTIVE_LANG=$(cfg_get "$CFG_FILE" language "en")
     dialog --clear --backtitle "reFrozen Config (R36H)" \
         --title "reFrozen Settings" \
         --ok-label "Select" --cancel-label "Exit" \
         --default-item "$LAST_MAIN" \
-        --menu "Active profile: $ACTIVE_PROF | CustomKeys: $ACTIVE_CK" 18 60 9 \
+        --menu "Profile: $ACTIVE_PROF | Keys: $ACTIVE_CK | Lang: $ACTIVE_LANG" 19 60 10 \
         "profiles" "Controller Profiles (rts / moba / custom)" \
         "keymap" "Key Mapping Editor ($ACTIVE_PROF)" \
         "customkeys" "WC3 CustomKeys.txt ($ACTIVE_CK)" \
         "cursor" "Cursor Speed, Deadzone & 60Hz Smoothing" \
         "autosnap" "Menu & Confirm Exit Auto-Snap" \
         "display" "Graphics Presets, Render Scale & FPS OSD" \
+        "language" "Language: English / Thai ($ACTIVE_LANG)" \
         "reset" "Reset All Settings to Defaults" \
         2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
     RC=$?
@@ -1307,6 +1332,7 @@ while true; do
         cursor) menu_cursor ;;
         autosnap) menu_autosnap ;;
         display) menu_display ;;
+        language) menu_language ;;
         reset)
             dialog --clear --backtitle "reFrozen Config (R36H)" \
                 --title "Confirm Reset" \
