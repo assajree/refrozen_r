@@ -66,6 +66,7 @@ AUTO_SNAP_MENU="1"
 AUTO_SNAP_DIALOG_TARGET="first"
 RENDER_SCALE="1.0"
 LANGUAGE="en"
+THAI_LINE_SPACING="1.25"
 REFROZEN_CFG="$PORT_DIR/refrozen.cfg"
 if [ -r "$REFROZEN_CFG" ]; then
     if grep -qE '^\s*fps_osd\s*=\s*(1|true|yes|TRUE|YES)\s*$' "$REFROZEN_CFG"; then
@@ -109,9 +110,14 @@ if [ -r "$REFROZEN_CFG" ]; then
     [ -n "$CFG_SCALE" ] && RENDER_SCALE="$CFG_SCALE"
     CFG_LANG=$(sed -nE 's/^\s*language\s*=\s*(en|th)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
     [ -n "$CFG_LANG" ] && LANGUAGE="$CFG_LANG"
+    CFG_TLS=$(sed -nE 's/^\s*thai_line_spacing\s*=\s*([0-9]*\.[0-9]+|[0-9]+)\s*$/\1/p' "$REFROZEN_CFG" | tail -n 1)
+    [ -n "$CFG_TLS" ] && THAI_LINE_SPACING="$CFG_TLS"
 fi
 
 LANGUAGE="${REFROZEN_LANGUAGE:-$LANGUAGE}"
+if [ "$LANGUAGE" = "th" ]; then
+    export REFROZEN_THAI_LINE_SPACING="${REFROZEN_THAI_LINE_SPACING:-$THAI_LINE_SPACING}"
+fi
 
 # Apply Allow Local Files registry flag and optional Thai language override view.
 REG_FILE="/home/ark/.local/share/refrozen/registry.txt"
@@ -139,7 +145,9 @@ set_allow_local_files() {
 
 if [ "$LANGUAGE" = "th" ] && [ -d "$PORT_DIR/lang/th" ]; then
     TH_OVR="$PORT_DIR/lang/th/override"
-    if [ ! -f "$TH_OVR/Maps/Campaign/Prologue01.w3m" ] || [ ! -f "$TH_OVR/Fonts/FRIZQT__.ttf" ]; then
+    if [ ! -f "$TH_OVR/Maps/Campaign/Prologue01.w3m" ] || \
+       [ ! -f "$TH_OVR/Maps/FrozenThrone/Campaign/NightElfX01.w3x" ] || \
+       [ ! -f "$TH_OVR/Fonts/FRIZQT__.ttf" ]; then
         if [ -f "$PORT_DIR/lang/thai_pack.py" ] && command -v python3 >/dev/null 2>&1; then
             python3 "$PORT_DIR/lang/thai_pack.py" \
                 --war3-mpq "$GAMEDATA_SRC/war3.mpq" \
@@ -152,23 +160,48 @@ if [ "$LANGUAGE" = "th" ] && [ -d "$PORT_DIR/lang/th" ]; then
         set_allow_local_files "01000000"
         [ -d "$TH_OVR/Fonts" ] && ln -sfn "$TH_OVR/Fonts" "$GAME_VIEW/Fonts"
         [ -d "$TH_OVR/UI" ] && ln -sfn "$TH_OVR/UI" "$GAME_VIEW/UI"
-        if [ -d "$TH_OVR/Maps/Campaign" ]; then
+        if [ -d "$TH_OVR/Maps/Campaign" ] || [ -d "$TH_OVR/Maps/FrozenThrone/Campaign" ]; then
             rm -f "$GAME_VIEW/Maps"
-            mkdir -p "$GAME_VIEW/Maps/Campaign"
+            mkdir -p "$GAME_VIEW/Maps"
             for mf in "$GAMEDATA_SRC/Maps"/*; do
                 [ -e "$mf" ] || continue
                 bn="$(basename "$mf")"
                 [ "$bn" = "Campaign" ] && continue
+                [ "$bn" = "FrozenThrone" ] && continue
                 ln -s "$mf" "$GAME_VIEW/Maps/$bn"
             done
+            # RoC Campaign maps
+            mkdir -p "$GAME_VIEW/Maps/Campaign"
             if [ -d "$GAMEDATA_SRC/Maps/Campaign" ]; then
                 for cf in "$GAMEDATA_SRC/Maps/Campaign"/*; do
                     [ -e "$cf" ] && ln -s "$cf" "$GAME_VIEW/Maps/Campaign/$(basename "$cf")"
                 done
             fi
-            for tf in "$TH_OVR/Maps/Campaign"/*; do
-                [ -e "$tf" ] && ln -sf "$tf" "$GAME_VIEW/Maps/Campaign/$(basename "$tf")"
-            done
+            if [ -d "$TH_OVR/Maps/Campaign" ]; then
+                for tf in "$TH_OVR/Maps/Campaign"/*; do
+                    [ -e "$tf" ] && ln -sf "$tf" "$GAME_VIEW/Maps/Campaign/$(basename "$tf")"
+                done
+            fi
+            # TFT FrozenThrone Campaign maps
+            mkdir -p "$GAME_VIEW/Maps/FrozenThrone/Campaign"
+            if [ -d "$GAMEDATA_SRC/Maps/FrozenThrone" ]; then
+                for ff in "$GAMEDATA_SRC/Maps/FrozenThrone"/*; do
+                    [ -e "$ff" ] || continue
+                    fbn="$(basename "$ff")"
+                    [ "$fbn" = "Campaign" ] && continue
+                    ln -s "$ff" "$GAME_VIEW/Maps/FrozenThrone/$fbn"
+                done
+                if [ -d "$GAMEDATA_SRC/Maps/FrozenThrone/Campaign" ]; then
+                    for fcf in "$GAMEDATA_SRC/Maps/FrozenThrone/Campaign"/*; do
+                        [ -e "$fcf" ] && ln -s "$fcf" "$GAME_VIEW/Maps/FrozenThrone/Campaign/$(basename "$fcf")"
+                    done
+                fi
+            fi
+            if [ -d "$TH_OVR/Maps/FrozenThrone/Campaign" ]; then
+                for ftf in "$TH_OVR/Maps/FrozenThrone/Campaign"/*; do
+                    [ -e "$ftf" ] && ln -sf "$ftf" "$GAME_VIEW/Maps/FrozenThrone/Campaign/$(basename "$ftf")"
+                done
+            fi
         fi
     fi
 else

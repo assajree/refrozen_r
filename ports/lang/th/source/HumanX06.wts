@@ -1,0 +1,687 @@
+STRING 2
+{
+กองกำลัง 1
+}
+
+STRING 3
+{
+กองกำลังของ Illidan
+}
+
+STRING 5
+{
+กองกำลังของ Magtheridon
+}
+
+STRING 6
+{
+กองกำลัง 2
+}
+
+STRING 7
+{
+กองกำลัง 3
+}
+
+STRING 8
+{
+HumanX06
+}
+
+STRING 9
+{
+1
+}
+
+STRING 10
+{
+บทที่หก: จ้าวแห่ง Outland
+}
+
+STRING 11
+{
+Blizzard Entertainment
+}
+
+STRING 12
+{
+ฉากภาพยนตร์หลังโคมไฟ
+}
+
+STRING 13
+{
+หอคอยเสริมเกราะ
+}
+
+STRING 14
+{
+หอคอยแห่งความพินาศ
+}
+
+STRING 15
+{
+หอคอยศิลาผุกร่อน
+}
+
+STRING 16
+{
+บทที่หก
+}
+
+STRING 17
+{
+จ้าวแห่ง Outland
+}
+
+STRING 18
+{
+ต่อมาในวันเดียวกัน ณ เชิงปราการทมิฬของ Magtheridon Illidan ได้จัดทัพเตรียมจู่โจมครั้งสุดท้าย
+}
+
+STRING 20
+{
+Fel Orc Warlock
+}
+
+STRING 22
+{
+Magtheridon
+}
+
+STRING 24
+{
+Illidan Stormrage
+}
+
+STRING 26
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 28
+{
+Illidan Stormrage
+}
+
+STRING 30
+{
+ท่านหญิง Vashj
+}
+
+STRING 32
+{
+Akama
+}
+
+STRING 34
+{
+Illidan Stormrage
+}
+
+STRING 36
+{
+พ่ายแพ้!
+}
+
+STRING 37
+{
+สังหาร Magtheridon
+}
+
+STRING 38
+{
+ประตูสู่ห้องบัลลังก์ของ Magtheridon ถูกเปิดกว้างออกแล้ว ทำให้ Pit Lord ตกอยู่ในสถานะที่โจมตีได้ง่าย จงกำจัด Magtheridon เสีย เพื่อที่ท่านลอร์ด Illidan จะได้ครอบครองอำนาจเหนือ Outland และยึดครองป้อมปราการแห่งนี้เป็นฐานที่มั่น
+}
+
+STRING 39
+{
+สังหาร Pit Lord ผู้ทรงพลัง Magtheridon
+}
+
+STRING 41
+{
+|cffffcc00ภารกิจหลัก|r
+สังหาร Magtheridon
+  - สังหาร Pit Lord ผู้ทรงพลัง Magtheridon
+
+}
+
+STRING 42
+{
+|cffffcc00สำเร็จภารกิจหลัก|r
+สังหาร Magtheridon
+}
+
+STRING 43
+{
+ป้อมปราการปิดล้อม
+}
+
+STRING 44
+{
+ภายในห้องโถงอันกว้างใหญ่ของ Black Citadel มีคลังแสงโบราณจากสงครามที่ถูกลืมเลือน จงค้นหาและยึดครอง Chaos Orc Demolishers โบราณเหล่านั้น เพื่อนำมาใช้ทะลวงแนวป้องกันของ Magtheridon
+}
+
+STRING 45
+{
+สังหารเหล่าทหารยามผู้คุ้มกัน Demolisher
+}
+
+STRING 47
+{
+|cffffcc00ภารกิจเสริม|r
+ป้อมปราการแห่งการทำลาย
+  - สังหารเหล่าทหารยามผู้คุ้มกัน Demolisher
+}
+
+STRING 61
+{
+|cff32cd32คำใบ้|r - ท่านหญิง Vashj และกองกำลัง Naga ของนางได้เข้าสู่ระบบอุโมงค์น้ำของ Black Citadel แล้ว จงใช้พวกมันโจมตีฐานที่มั่นของ Fel Orc ที่คุ้มกัน Mistress of Torment
+}
+
+STRING 68
+{
+Illidan Stormrage
+}
+
+STRING 70
+{
+Illidan Stormrage
+}
+
+STRING 76
+{
+Greater Doom Beast
+}
+
+STRING 77
+{
+Doom Beast
+}
+
+STRING 78
+{
+(Gate Version)
+}
+
+STRING 82
+{
+|cff32cd32คำใบ้|r - เมื่อเครื่องกำเนิดพลังงานถูกทำลาย หอคอยป้องกันของประตูเมืองจึงไม่สามารถยิงโจมตีได้อีกต่อไป
+}
+
+STRING 83
+{
+Draenei Elite Assassin
+}
+
+STRING 84
+{
+Draenei Saboteur
+}
+
+STRING 85
+{
+|cff32cd32คำใบ้|r - หากต้องการทำลายสิ่งป้องกันที่คุ้ม 1 ประตูนี้ จงค้นหาและทำลายเครื่องกำเนิดพลังงานที่หล่อเลี้ยงพวกมันเสีย
+}
+
+STRING 86
+{
+Skull GIANT NOPATHING
+}
+
+STRING 88
+{
+Wall Barred Small NOPATHING
+}
+
+STRING 89
+{
+Archway Stone REDVERSION
+}
+
+STRING 90
+{
+Archway Angled Stone REDVERSION
+}
+
+STRING 91
+{
+Butcher
+}
+
+STRING 93
+{
+Shadowkeys
+}
+
+STRING 94
+{
+จ้าวแห่งขุมนรก Magtheridon ปกครองด้วยอำนาจเบ็ดเสร็จแห่ง Black Citadel และกองทัพสมุนอสูร จงสังหารแม่ทัพแห่งความมืดทั้งสองของ Magtheridon ได้แก่ Master of Pain และ Mistress of Torment เพื่อแย่งชิง Shadowkeys ของพวกมันและเปิดทางสู่ห้องบัลลังก์
+}
+
+STRING 95
+{
+สังหาร Master of Pain
+}
+
+STRING 96
+{
+สังหาร Mistress of Torment
+}
+
+STRING 97
+{
+|cffffcc00ภารกิจหลัก|r
+Shadowkeys
+  - สังหาร Master of Pain
+  - สังหาร Mistress of Torment
+}
+
+STRING 101
+{
+Mistress of Torment
+}
+
+STRING 103
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+Shadowkeys
+  - |cff808080สังหาร Master of Pain (สำเร็จแล้ว)|r
+  - สังหาร Mistress of Torment
+}
+
+STRING 105
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+Shadowkeys
+  - สังหาร Master of Pain
+  - |cff808080สังหาร Mistress of Torment (สำเร็จแล้ว)|r
+}
+
+STRING 106
+{
+ประตูของ Magtheridon
+}
+
+STRING 107
+{
+พ่ายแพ้!
+}
+
+STRING 111
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+Shadowkeys
+}
+
+STRING 129
+{
+|cffffcc00ภารกิจล้มเหลว|r
+กองกำลังของ Illidan ถูกทำลายลงแล้ว
+}
+
+STRING 134
+{
+ยับยั้งไม่ให้ยูนิตเข้าโจมตีศัตรูอัตโนมัติ เปิดทางให้หลบซ่อนตัวเข้าสู่เงาดำและอำพรางกายอยู่ได้เป็นเวลานาน
+}
+
+STRING 135
+{
+ซ่อน
+}
+
+STRING 138
+{
+Fel Orc Grunt
+}
+
+STRING 139
+{
+Fel Orc Peon
+}
+
+STRING 140
+{
+Fel Orc Raider
+}
+
+STRING 141
+{
+Fel Orc Warchief
+}
+
+STRING 142
+{
+Fel Orc Juggernaught
+}
+
+STRING 143
+{
+Fel Orc Frigate
+}
+
+STRING 144
+{
+Fel Orc Transport Ship
+}
+
+STRING 145
+{
+Master of Pain
+}
+
+STRING 146
+{
+Blood Lodge
+}
+
+STRING 150
+{
+Fel Orc Kodo Beast
+}
+
+STRING 151
+{
+Cage of Discipline
+}
+
+STRING 152
+{
+Citadel Gate
+}
+
+STRING 153
+{
+Shard of Summoning
+}
+
+STRING 154
+{
+อัญเชิญสิ่งมีชีวิตปริศนาเนื้อหนังลึกลับมาช่วยต่อสู้
+}
+
+STRING 155
+{
+Item Flesh Golem Summon
+}
+
+STRING 156
+{
+Bloody Shadowkey
+}
+
+STRING 157
+{
+หนึ่งในสองกุญแจเงาที่จำเป็นสำหรับการเปิดประตูสู่ห้องบัลลังก์ของ Magtheridon
+}
+
+STRING 159
+{
+Ghostly Shadowkey
+}
+
+STRING 161
+{
+กุญแจเหล่านี้ใช้สำหรับเข้าสู่ห้องบัลลังก์ของ Magtheridon
+}
+
+STRING 162
+{
+ได้มาจากมือที่ยังคงกระตุกอยู่ของ Master of Pain และ Mistress of Torment กุญแจเหล่านี้มอบทางเข้าสู่ห้องบัลลังก์ของ Magtheridon
+}
+
+STRING 163
+{
+Cage of Agony
+}
+
+STRING 164
+{
+เชลย
+}
+
+STRING 167
+{
+ท่านหญิง Vashj
+}
+
+STRING 169
+{
+Magtheridon
+}
+
+STRING 171
+{
+Illidan Stormrage
+}
+
+STRING 173
+{
+Illidan Stormrage
+}
+
+STRING 177
+{
+Legion of Anguish
+}
+
+STRING 178
+{
+Horde of Pain
+}
+
+STRING 179
+{
+Legion of Torment
+}
+
+STRING 180
+{
+กองทัพแห่งความทรมาน
+}
+
+STRING 181
+{
+ทำลายระบบป้องกัน
+}
+
+STRING 182
+{
+ปราการทมิฬอันไร้เทียมทานของ Magtheridon ได้รับพลังงานจากเครื่องกำเนิดเวทมนตร์ หากมีผู้ใดสามารถลอบเร้นผ่านเหล่าผู้พิทักษ์และทำลายเครื่องกำเนิดเหล่านี้ลงได้ กำแพงป้องกันแต่ละชั้นก็จะไร้ผล เปิดทางให้เราบุกเข้าสู่ใจกลางป้อมปราการได้อย่างง่ายดาย บางที Akama และเหล่าสาวก Draenei ของเขาอาจรับมือภารกิจนี้ได้
+}
+
+STRING 183
+{
+ทำลายเครื่องกำเนิดพลังงาน (ทำลายแล้ว 0 จาก 4)
+}
+
+STRING 186
+{
+|cffffcc00เควสต์เสริม|r
+ทำลายระบบป้องกัน
+  - ทำลายเครื่องกำเนิดพลังงาน (ทำลายแล้ว 0 จาก 4)
+  - |cff32cd32คำใบ้|r - ใช้เหล่า Draenei ทำลายเครื่องกำเนิดพลังงาน
+}
+
+STRING 187
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+ทำลายระบบป้องกัน
+  - ทำลายเครื่องกำเนิดพลังงาน (ทำลายแล้ว 1 จาก 4)
+  - |cff32cd32คำใบ้|r - ใช้เหล่า Draenei ทำลายเครื่องกำเนิดพลังงาน
+}
+
+STRING 188
+{
+|cffffcc00เสร็จสิ้นเควสต์เสริม|r
+ทำลายระบบป้องกัน
+}
+
+STRING 189
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+ทำลายระบบป้องกัน
+  - ทำลายเครื่องกำเนิดพลังงาน (ทำลายแล้ว 2 จาก 4)
+  - |cff32cd32คำใบ้|r - ใช้เหล่า Draenei ทำลายเครื่องกำเนิดพลังงาน
+}
+
+STRING 190
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+ทำลายระบบป้องกัน
+  - ทำลายเครื่องกำเนิดพลังงาน (ทำลายแล้ว 3 จาก 4)
+  - |cff32cd32คำใบ้|r - ใช้เหล่า Draenei ทำลายเครื่องกำเนิดพลังงาน
+}
+
+STRING 193
+{
+ทำลายเครื่องกำเนิดพลังงาน
+}
+
+STRING 196
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Draenei - นักลอบเร้นและมือวางระเบิดผู้เชี่ยวชาญการเคลื่อนไหวในเงา พวกเขาล่องหนตลอดเวลา ยกเว้นขณะร่ายเวทหรือโจมตี
+
+}
+
+STRING 198
+{
+สิ่งก่อสร้างผลิตทหารหลัก ฝึกฝน Blood Elven Swordsmen และ Blood Elven Archers
+}
+
+STRING 199
+{
+|cff32cd32คำใบ้|r - หากต้องการทำลายสิ่งป้องกันที่คุ้มกันประตูนี้ ให้ค้นหาและทำลายเครื่องกำเนิดพลังงานที่หล่อเลี้ยงพวกมัน
+}
+
+STRING 200
+{
+|cff32cd32คำใบ้|r - หากต้องการทำลายสิ่งป้องกันที่คุ้มกันประตูนี้ ให้ค้นหาและทำลายเครื่องกำเนิดพลังงานที่หล่อเลี้ยงพวกมัน
+}
+
+STRING 201
+{
+|cff32cd32คำใบ้|r - หากต้องการทำลายสิ่งป้องกันที่คุ้มกันประตูนี้ ให้ค้นหาและทำลายเครื่องกำเนิดพลังงานที่หล่อเลี้ยงพวกมัน
+}
+
+STRING 202
+{
+Fel Orc Blademaster
+}
+
+STRING 203
+{
+Rend
+}
+
+STRING 204
+{
+Maim
+}
+
+STRING 205
+{
+Sagra'nel
+}
+
+STRING 206
+{
+Nera'thor
+}
+
+STRING 209
+{
+|cffff8c00ประกาศ|r - เวท Phoenix ของ Kael จะไม่สามารถใช้งานได้ในภารกิจนี้
+}
+
+STRING 210
+{
+Bonethirst
+}
+
+STRING 211
+{
+Bloodgrin
+}
+
+STRING 212
+{
+Butcher
+}
+
+STRING 214
+{
+|cff32cd32คำใบ้|r - เมื่อทำลายเครื่องกำเนิดพลังงานแล้ว ป้อมปราการป้องกันประตูจะไม่สามารถยิงตอบโต้ได้อีก
+}
+
+STRING 215
+{
+|cff32cd32คำใบ้|r - เมื่อทำลายเครื่องกำเนิดพลังงานแล้ว ป้อมปราการป้องกันประตูจะไม่สามารถยิงตอบโต้ได้อีก
+}
+
+STRING 216
+{
+|cff32cd32คำใบ้|r - เมื่อทำลายเครื่องกำเนิดพลังงานแล้ว ป้อมปราการป้องกันประตูจะไม่สามารถยิงตอบโต้ได้อีก
+}
+
+STRING 218
+{
+|cff32cd32คำใบ้|r - ค้นหาเหรียญทองเพื่อใช้เป็นทุนสนับสนุนกำลังเสริม คนงานของคุณไม่สามารถสร้างสิ่งก่อสร้างเพิ่มเติมภายในปราการทมิฬได้ ดังนั้นเหรียญทองใดๆ ที่ท่านหามาได้จึงเป็นรายได้เพียงทางเดียวของคุณ
+}
+
+STRING 223
+{
+เครื่องกำเนิดพลังงาน
+}
+
+STRING 224
+{
+|cffffcc00เสร็จสิ้นเควสต์เสริม|r
+Siege Bastion
+}
+
+STRING 225
+{
+กุญแจเงา (Shadowkey) ดอกนี้ชุ่มไปด้วยโลหิตของ Master of Pain เป็นหนึ่งในสองดอกที่จำเป็นต้องใช้เพื่อปลดผนึกประตูสู่ห้องบัลลังก์ของ Magtheridon
+}
+
+STRING 226
+{
+กุญแจภูตผีนี้ถูกพิทักษ์โดย Mistress of Torment จนกระทั่งนางสิ้นชีพลงเมื่อไม่นานมานี้ มันต้องมนตราอันชั่วร้าย และเป็นหนึ่งในสองกุญแจเงา (Shadowkey) ที่จำเป็นสำหรับการปลดผนึกประตูสู่ห้องบัลลังก์ของ Magtheridon
+}
+
+STRING 228
+{
+ทำลายเครื่องกำเนิดพลังงาน Power Generators (ทำลายแล้ว 1 จาก 4)
+}
+
+STRING 229
+{
+ทำลายเครื่องกำเนิดพลังงาน Power Generators (ทำลายแล้ว 2 จาก 4)
+}
+
+STRING 230
+{
+ทำลายเครื่องกำเนิดพลังงาน Power Generators (ทำลายแล้ว 3 จาก 4)
+}
+
+STRING 231
+{
+ทำลายเครื่องกำเนิดพลังงาน Power Generators
+}
+
+STRING 232
+{
+Fel Orc Demolisher
+}
+
+STRING 233
+{
+(ง่าย)
+}
+
+STRING 234
+{
+ (เป็นกลาง เป็นศัตรู ง่าย)
+}

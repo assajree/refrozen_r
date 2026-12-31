@@ -1,0 +1,374 @@
+STRING 1
+{
+ผู้เล่น 2
+}
+
+STRING 5
+{
+กองกำลัง 1
+}
+
+STRING 6
+{
+NightElfX08
+}
+
+STRING 7
+{
+1
+}
+
+STRING 8
+{
+บทที่แปด: สองพี่น้อง Stormrage
+}
+
+STRING 9
+{
+Blizzard Entertainment
+}
+
+STRING 11
+{
+พลธนูพรานป่าชั้นยอด
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของ Malfurion ถูกทำลายลงแล้ว
+}
+
+STRING 24
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Tyrande ถูกสังหารแล้ว
+}
+
+STRING 34
+{
+|cffff8c00ประกาศ|r - ท่านสามารถควบคุมฐานของทั้ง Malfurion และ Illidan ได้ โดยทั้งสองฐานจะแยกจากกันอย่างสิ้นเชิง รวมถึงทรัพยากรและระดับค่าบำรุงรักษาด้วย
+}
+
+STRING 35
+{
+Illidan และ Malfurion ต้องร่วมมือกันเพื่อช่วยเหลือสตรีที่พวกเขารักให้พ้นจากเงื้อมมือของพวก Undead โดย Malfurion ต้องต้านทานกองทัพ Undead เอาไว้ ในขณะที่ Illidan ต้องบดขยี้ฐานทัพมหึมาของ Undead ที่รายล้อม Tyrande อยู่ มีเพียงวิธีนี้เท่านั้นที่จะพาเธอกลับมาได้อย่างปลอดภัย
+}
+
+STRING 36
+{
+ใช้กองกำลังของ Illidan ทำลายฐานทัพสีแดงของพวก Undead
+}
+
+STRING 38
+{
+|cffffcc00ภารกิจหลัก|r
+ช่วยเหลือ Tyrande
+ - ใช้กองกำลังของ Illidan ทำลายฐานทัพสีแดงของพวก Undead
+ - ใช้กองกำลังของ Malfurion ป้องกันฐาน Night Elf เอาไว้
+}
+
+STRING 40
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ช่วยเหลือ Tyrande
+}
+
+STRING 43
+{
+นักบวชพงไพรแห่งกรงเล็บชั้นยอด (ร่างจำแลงหมี)
+}
+
+STRING 44
+{
+ร่างจำแลงหมีชั้นยอด
+}
+
+STRING 47
+{
+กองกำลัง 2
+}
+
+STRING 50
+{
+บทที่แปด
+}
+
+STRING 51
+{
+สองพี่น้อง Stormrage
+}
+
+STRING 52
+{
+หลายชั่วโมงต่อมา ริมฝั่งแม่น้ำ Arevass ทั้ง Malfurion และ Illidan ร่วมมือกันแกะรอย Tyrande ด้วยความรวดเร็วท่ามกลางผืนป่า ทักษะและประสาทสัมผัสของพวกเขากลับประสานสอดคล้องเป็นหนึ่งเดียว จิตใจทั้งสองดวงมุ่งมั่นที่จะตามหานักบวชหญิงอันเป็นที่รักให้พบก่อนที่จะสายเกินไป
+}
+
+STRING 53
+{
+พลธนูชั้นยอด
+}
+
+STRING 55
+{
+SentinelSpawner
+}
+
+STRING 56
+{
+FREESentinel
+}
+
+STRING 57
+{
+Sentinel
+}
+
+STRING 83
+{
+แล้วเราจะได้เห็นกัน
+}
+
+STRING 146
+{
+Illidan Stormrage
+}
+
+STRING 158
+{
+Tyrande Whisperwind
+}
+
+STRING 174
+{
+Malfurion Stormrage
+}
+
+STRING 188
+{
+Illidan Stormrage
+}
+
+STRING 190
+{
+Malfurion Stormrage
+}
+
+STRING 192
+{
+Illidan Stormrage
+}
+
+STRING 194
+{
+Naga Myrmidon
+}
+
+STRING 198
+{
+Tyrande Whisperwind
+}
+
+STRING 200
+{
+Naga Myrmidon
+}
+
+STRING 202
+{
+Illidan Stormrage
+}
+
+STRING 206
+{
+Malfurion Stormrage
+}
+
+STRING 208
+{
+Illidan Stormrage
+}
+
+STRING 210
+{
+Malfurion Stormrage
+}
+
+STRING 212
+{
+Illidan Stormrage
+}
+
+STRING 214
+{
+Malfurion Stormrage
+}
+
+STRING 216
+{
+Illidan Stormrage
+}
+
+STRING 218
+{
+Malfurion Stormrage
+}
+
+STRING 220
+{
+Waterfall FLAT
+}
+
+STRING 227
+{
+พวก Troll กั้นเขื่อน
+}
+
+STRING 228
+{
+พวก Troll ได้สร้างเขื่อนหลายแห่งและตั้งถิ่นฐานอยู่เหนือแม่น้ำ ซึ่งขัดขวางไม่ให้เจ้าเข้าโจมตีทัพ Undead ที่คุ้มกัน Tyrande ได้อย่างสะดวก จงสังหารพวก Troll และ Krag'jin หัวหน้าเผ่าของพวกมันเพื่อเปิดเส้นทางโจมตี Undead เพิ่มขึ้น
+}
+
+STRING 229
+{
+สังหารพวก Troll และหัวหน้าเผ่าของพวกมัน
+}
+
+STRING 231
+{
+|cffffcc00ภารกิจเสริม|r
+พวก Troll กั้นเขื่อน
+ - สังหารพวก Troll และหัวหน้าเผ่าของพวกมัน
+}
+
+STRING 232
+{
+|cffffcc00บรรลุภารกิจเสริม|r
+พวก Troll กั้นเขื่อน
+}
+
+STRING 237
+{
+Naga Myrmidon
+}
+
+STRING 239
+{
+(ของ Tyrande)
+}
+
+STRING 240
+{
+River Golem
+}
+
+STRING 242
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของ Illidan ถูกทำลายลงแล้ว
+}
+
+STRING 243
+{
+พ่ายแพ้!
+}
+
+STRING 244
+{
+พ่ายแพ้!
+}
+
+STRING 246
+{
+ใช้กำลังพลของ Malfurion เพื่อป้องกันฐานทัพ Night Elf
+}
+
+STRING 247
+{
+พ่ายแพ้!
+}
+
+STRING 248
+{
+Shadowglen Berserker
+}
+
+STRING 250
+{
+Shadowglen High Priest
+}
+
+STRING 251
+{
+Shadowglen Healer
+}
+
+STRING 252
+{
+ของ Tyrande
+}
+
+STRING 253
+{
+Krag'jin
+}
+
+STRING 255
+{
+Shadowglen Trolls
+}
+
+STRING 256
+{
+Naga ของ Illidan
+}
+
+STRING 259
+{
+การช่วยเหลือ Tyrande
+}
+
+STRING 260
+{
+กองกำลังของ Malfurion
+}
+
+STRING 261
+{
+|cff32cd32คำแนะนำ|r - Parasite เวทมนตร์ที่ร่ายโดย Naga Siren ของท่าน จะทำให้ Watery Minions ปรากฏกายขึ้นจากศัตรูที่สิ้นชีพ
+}
+
+STRING 264
+{
+นักบวชแห่งความมืด Shadowglen
+}
+
+STRING 265
+{
+ผู้เยียวยาแห่งความมืด Shadowglen
+}
+
+STRING 266
+{
+กองทัพ Undead Scourge
+}
+
+STRING 267
+{
+จ้าวแห่งสายน้ำ Murloc
+}
+
+STRING 268
+{
+Terrordar,Nerothos,Bleakill,Necros,Fearoth,Dethecus,Maldibion,Nochthitus,Rashgarroth,Aramachus,Zilfallon,Lorthiras,Zenedar,Mullioch,Algammon,Banehallow,Ven'Gyr
+}
+
+STRING 269
+{
+สร้าง Farms เพิ่มเพื่อผลิตยูนิตต่อไป,สร้าง Moon Wells เพิ่มเพื่อผลิตยูนิตต่อไป,อัญเชิญ Ziggurats เพิ่มเพื่อผลิตยูนิตต่อไป,สร้าง Coral Beds เพิ่มเพื่อผลิตยูนิตต่อไป
+}
+
+STRING 270
+{
+ต้องเล็งเป้าไปยังศาลาว่าการฝ่ายเดียวกัน,ต้องเล็งเป้าไปยัง Great Hall ฝ่ายเดียวกัน,ต้องเล็งเป้าไปยังศาลาว่าการฝ่ายเดียวกัน,ต้องเล็งเป้าไปยังศาลาว่าการฝ่ายเดียวกัน
+}

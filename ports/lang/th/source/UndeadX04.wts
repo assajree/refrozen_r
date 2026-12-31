@@ -1,0 +1,702 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 3
+{
+UndeadX04
+}
+
+STRING 4
+{
+1
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+ฉากที่สี่
+}
+
+STRING 10
+{
+พันธมิตรแห่ง Lordaeron
+}
+
+STRING 11
+{
+กองทัพ Scourge แห่งความตาย
+}
+
+STRING 12
+{
+ขุมสมบัติมังกร
+}
+
+STRING 13
+{
+มังกรโบราณ Sapphiron หลับใหลอยู่ภายในถ้ำใกล้เคียง เล่าขานกันว่ามันปกป้องขุมสมบัติอันทรงพลังเอาไว้ จงสังหารมังกรตัวนั้นเสียแล้วชิงสมบัติมาเป็นของตน
+}
+
+STRING 14
+{
+สังหารมังกร Sapphiron
+}
+
+STRING 16
+{
+|cffffcc00ภารกิจเสริม|r
+ขุมสมบัติมังกร
+  - สังหารมังกร Sapphiron
+}
+
+STRING 17
+{
+|cffffcc00สำเร็จภารกิจเสริม|r
+ขุมสมบัติมังกร
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของเจ้าถูกทำลายลงแล้ว
+}
+
+STRING 20
+{
+พ่ายแพ้!
+}
+
+STRING 22
+{
+|cff32cd32คำแนะนำ|r - ใช้เวทมนตร์ Holy Light ของ Arthas เพื่อรักษาเหล่าทหารของเจ้า
+}
+
+STRING 24
+{
+Kargin Ironknee
+}
+
+STRING 25
+{
+ซื้อตำราเครางาม
+}
+
+STRING 27
+{
+หนังสือเล่มหนึ่ง
+}
+
+STRING 28
+{
+หนังสือเล่มนี้เต็มไปด้วยรูปแบบเคราและเทคนิคการตกแต่ง
+}
+
+STRING 29
+{
+กษัตริย์ Arthas
+}
+
+STRING 34
+{
+|cff32cd32คำแนะนำ|r - บัดนี้ Crypt Fiends สามารถใช้ความสามารถมุดดินได้แล้ว
+}
+
+STRING 35
+{
+การขึ้นฝั่ง
+}
+
+STRING 36
+{
+พวก Blood Elf ตั้งค่ายมั่นหนาแน่นอยู่ตามชายฝั่งของ Northrend เจ้าต้องบุกโจมตีป้อมปราการบนเกาะของพวกมันที่อยู่ไกลออกไป และยึดทรัพยากรมาเป็นของตน
+}
+
+STRING 37
+{
+ทำลายป้อมปราการบนเกาะของพวก Blood Elf
+}
+
+STRING 39
+{
+|cffffcc00ภารกิจหลัก|r
+การขึ้นฝั่ง
+  - ทำลายป้อมปราการบนเกาะของพวก Blood Elf
+}
+
+STRING 40
+{
+|cffffcc00สำเร็จภารกิจหลัก|r
+การขึ้นฝั่ง
+}
+
+STRING 46
+{
+ตำราเครางาม
+}
+
+STRING 47
+{
+ด้วง
+}
+
+STRING 58
+{
+กษัตริย์ Arthas
+}
+
+STRING 59
+{
+พวกมนุษย์งู! พวกมันเป็นใครกัน? ข้าไม่เคยพบเห็นสิ่งมีชีวิตเช่นนี้ใน Northrend มาก่อนเลย
+}
+
+STRING 72
+{
+Anub'arak
+}
+
+STRING 76
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 78
+{
+กษัตริย์ Arthas
+}
+
+STRING 80
+{
+Blood Elf
+}
+
+STRING 82
+{
+กษัตริย์ Arthas
+}
+
+STRING 112
+{
+การกลับคืนสู่ Northrend
+}
+
+STRING 113
+{
+สามสัปดาห์ต่อมา กองเรือที่บอบช้ำของกษัตริย์ Arthas ทอดสมอลง ณ ชายฝั่งอันหนาวเหน็บทางใต้ของ Northrend
+}
+
+STRING 134
+{
+กษัตริย์ Arthas
+}
+
+STRING 135
+{
+แรงสั่นสะเทือนแผ่นดินไหว สิ่งใดกันที่กำลังทรมานผืนแผ่นดินนี้?
+}
+
+STRING 139
+{
+Zergling
+}
+
+STRING 140
+{
+Creature Attack Dragon
+}
+
+STRING 141
+{
+Improved Creature Attack Dragon
+}
+
+STRING 142
+{
+Advanced Creature Attack Dragon
+}
+
+STRING 148
+{
+กษัตริย์ Arthas
+}
+
+STRING 204
+{
+บทที่สี่: การกลับคืนสู่ Northrend
+}
+
+STRING 205
+{
+Fire Pit NOPATHING
+}
+
+STRING 206
+{
+Fire Pit Trashed NOPATHING
+}
+
+STRING 207
+{
+อู่ต่อเรืออันเดด
+}
+
+STRING 208
+{
+Skulls on Sticks NOPATHING
+}
+
+STRING 209
+{
+ (แข็งเป็นน้ำแข็ง)
+}
+
+STRING 210
+{
+Archway Icecrown Stone NOPATHING
+}
+
+STRING 211
+{
+ประตูสู่ Azjul-Nerub
+}
+
+STRING 213
+{
+ราชาเพนกวิน
+}
+
+STRING 214
+{
+นักรบเพนกวิน
+}
+
+STRING 216
+{
+องครักษ์เพนกวิน
+}
+
+STRING 217
+{
+Little Timmy
+}
+
+STRING 218
+{
+ถ้ำราชาเพนกวิน
+}
+
+STRING 235
+{
+ (อูเบอร์)
+}
+
+STRING 236
+{
+Sapphiron
+}
+
+STRING 238
+{
+Arthas
+}
+
+STRING 239
+{
+น่าเสียดายที่เราไม่มีเวลามานั่งสนทนา เจ้ามังกรโบราณเอ๋ย เรามาเพื่อสังหารเจ้าและชิงสมบัติโบราณทุกล้ำค่าที่เจ้าสะสมมาหลายศตวรรษ
+}
+
+STRING 240
+{
+Sapphiron
+}
+
+STRING 241
+{
+ช่างซื่อสัตย์เสียจริง น่าชื่นชมยิ่งนัก... ไม่มีผู้ใดท้าทาย Sapphiron แล้วรอดชีวิตไปได้หรอก!
+}
+
+STRING 242
+{
+กษัตริย์ Arthas
+}
+
+STRING 244
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 246
+{
+กษัตริย์ Arthas
+}
+
+STRING 248
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 250
+{
+กษัตริย์ Arthas
+}
+
+STRING 252
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 254
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 256
+{
+กษัตริย์ Arthas
+}
+
+STRING 258
+{
+Anub'arak
+}
+
+STRING 260
+{
+กษัตริย์ Arthas
+}
+
+STRING 282
+{
+กษัตริย์ Arthas
+}
+
+STRING 284
+{
+Anub'arak
+}
+
+STRING 286
+{
+กษัตริย์ Arthas
+}
+
+STRING 290
+{
+ทะลวงผ่าน
+}
+
+STRING 291
+{
+เมื่อเจ้ามีทรัพยากรเพียงพอแล้ว สิ่งที่ต้องทำก็คือการทะลวงผ่านช่องเขาไปยัง Azjol-Nerub เหล่าผู้พิทักษ์ของที่นั่นดุร้ายและกระหายเลือด จงสังหารพวกมันเสีย ทางผ่านก็จะเปิดออก
+}
+
+STRING 292
+{
+สังหารเหล่าผู้พิทักษ์
+}
+
+STRING 293
+{
+|cffffcc00ภารกิจหลัก|r
+ทะลวงผ่าน
+  - สังหารเหล่าผู้พิทักษ์
+}
+
+STRING 294
+{
+|cffffcc00เสร็จสิ้นภารกิจหลัก|r
+ทะลวงผ่าน
+}
+
+STRING 295
+{
+Lady Serpentra
+}
+
+STRING 296
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 297
+{
+แผ่นดินไหวได้ทำลายกำแพงน้ำแข็งจนพังทลาย และเปิดทางน้ำสายใหม่ขึ้นมา! บางทีทัพเรือของเราอาจใช้ประโยชน์จากสิ่งนี้ได้
+}
+
+STRING 303
+{
+|cffffcc00พบความลับ|r
+Little Timmy กลับมาแล้ว
+}
+
+STRING 304
+{
+ (เมฆ)
+}
+
+STRING 306
+{
+Archway Icy NOPATHING
+}
+
+STRING 307
+{
+เรือรบฟริเกต Blood Elf
+}
+
+STRING 308
+{
+เรือรบหลวง Blood Elf
+}
+
+STRING 331
+{
+กษัตริย์ Arthas
+}
+
+STRING 333
+{
+Anub'arak
+}
+
+STRING 335
+{
+กษัตริย์ Arthas
+}
+
+STRING 337
+{
+Anub'arak
+}
+
+STRING 339
+{
+กษัตริย์ Arthas
+}
+
+STRING 341
+{
+กษัตริย์ Arthas
+}
+
+STRING 347
+{
+Anub'arak
+}
+
+STRING 348
+{
+มีมังกรตัวหนึ่งอาศัยอยู่ตามเนินเขาแถบนี้ เจ้าอสุรกายตนนั้นอาจครอบครองสิ่งประดิษฐ์ที่จะปกป้องพวกเราในยามเดินทัพได้
+}
+
+STRING 349
+{
+กองกำลังของ Illidan
+}
+
+STRING 350
+{
+ (โจมตีเท่านั้น)
+}
+
+STRING 359
+{
+เพนกวินขนาดใหญ่
+}
+
+STRING 362
+{
+กษัตริย์ Arthas
+}
+
+STRING 364
+{
+ปลาตายสีเขียว
+}
+
+STRING 365
+{
+ปลาตายสีฟ้า
+}
+
+STRING 366
+{
+ปลาตายสีแดง
+}
+
+STRING 372
+{
+เหตุการณ์ทำงานแล้ว
+}
+
+STRING 373
+{
+ทดสอบสำเร็จ
+}
+
+STRING 374
+{
+ราชันย์ Arachnathid
+}
+
+STRING 375
+{
+กษัตริย์ Arthas
+}
+
+STRING 377
+{
+ราชันย์ลิช
+}
+
+STRING 379
+{
+Anub'arak
+}
+
+STRING 381
+{
+กษัตริย์ Arthas
+}
+
+STRING 383
+{
+กษัตริย์ Arthas
+}
+
+STRING 385
+{
+ลอร์ด Blue Dragonspawn
+}
+
+STRING 386
+{
+ตัวกีดขวางเส้นทาง (อากาศ) (ใหญ่) (ลานสายตา)
+}
+
+STRING 391
+{
+กษัตริย์ Arthas
+}
+
+STRING 392
+{
+แผ่นดินไหวอีกแล้ว รางร้ายเป็นแน่
+}
+
+STRING 395
+{
+กษัตริย์ Arthas
+}
+
+STRING 396
+{
+แรงสั่นสะเทือนจากพื้นพิภพ สิ่งใดกันที่กำลังแผดเผาดินแดนนี้?
+}
+
+STRING 402
+{
+ประตูสู่ Azjol-Nerub
+}
+
+STRING 404
+{
+ข้าหลงทาง ช่วยด้วย!
+}
+
+STRING 405
+{
+เส้นทางผ่าน Azjol-Nerub
+}
+
+STRING 406
+{
+พ่ายแพ้!
+}
+
+STRING 407
+{
+|cffffcc00ภารกิจล้มเหลว|r
+ยูนิตทั้งหมดของเจ้าเสียชีวิตแล้ว
+}
+
+STRING 409
+{
+|cffffcc00พบความลับ|r
+ราชันย์เพนกวิน
+}
+
+STRING 410
+{
+ 04
+}
+
+STRING 411
+{
+ 01
+}
+
+STRING 412
+{
+ 02
+}
+
+STRING 413
+{
+ 03
+}
+
+STRING 414
+{
+ 05
+}
+
+STRING 416
+{
+แมงมุม Nerubian
+}
+
+STRING 418
+{
+ (ยาก)
+}
+
+STRING 419
+{
+อัญเชิญแมงมุม Nerubian
+}
+
+STRING 420
+{
+อัญเชิญผู้หยั่งรู้ Nerubian (ยาก)
+}
+
+STRING 422
+{
+ 03a
+}
+
+STRING 423
+{
+ (ศัตรูเป็นกลาง) 02
+}
+
+STRING 424
+{
+ผู้พิทักษ์ Nerubian
+}
+
+STRING 425
+{
+ลอร์ด Nerubian
+}
+
+STRING 426
+{
+แมงมุมน้อย
+}

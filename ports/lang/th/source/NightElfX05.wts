@@ -1,0 +1,540 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 3
+{
+NightElfX05
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+บทที่ห้า: คานอำนาจ
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่ห้า
+}
+
+STRING 12
+{
+สมุนของ Illidan
+}
+
+STRING 13
+{
+กองกำลัง Naga ยังคงเตรียมพร้อมเข้าโจมตี จงทำลายพวกมันและส่งสมุนโง่เขลาของ Illidan กลับลงสู่ท้องทะเล เพื่อเจ้าจะได้จับกุม Illidan อีกครั้ง
+}
+
+STRING 14
+{
+ทำลายฐานที่มั่นของ Illidan
+}
+
+STRING 16
+{
+|cffffcc00ภารกิจหลัก|r
+สมุนของ Illidan
+  - ทำลายฐานที่มั่นของ Illidan
+}
+
+STRING 17
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+สมุนของ Illidan
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+ฐานที่มั่นของ Maiev ถูกทำลายลงแล้ว
+}
+
+STRING 29
+{
+Maiev Shadowsong
+}
+
+STRING 31
+{
+Tyrande Whisperwind
+}
+
+STRING 35
+{
+ความยากลำบากของ Maiev
+}
+
+STRING 36
+{
+Maiev และกองกำลัง Night Elf ของนางต้องต้านทานการโจมตีจาก Illidan และพวก Naga มาเป็นเวลาหลายสัปดาห์ ด้วยแนวป้องกันที่อ่อนล้าและทองคำที่หมดลง นางคงต้านไว้ได้อีกไม่นาน เจ้าต้องพา Malfurion และ Tyrande ไปยังฐานที่มั่นของ Maiev และบดขยี้ภัยคุกคามจาก Naga ที่ใกล้เข้ามา
+}
+
+STRING 37
+{
+ไปยังฐานที่มั่นของ Maiev
+}
+
+STRING 39
+{
+|cffffcc00ภารกิจหลัก|r
+ความยากลำบากของ Maiev
+  - ไปยังฐานที่มั่นของ Maiev
+  - Tyrande และ Malfurion ต้องรอดชีวิต
+}
+
+STRING 40
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ความยากลำบากของ Maiev
+}
+
+STRING 42
+{
+คานอำนาจ
+}
+
+STRING 43
+{
+วันต่อมา ณ ชายฝั่งของ Broken Isles, Maiev และเหล่าพัศดีผู้คุมวิญญาณของนางพยายามตรึงกำลังต้านทานการโจมตีระลอกสุดท้ายของ Illidan
+}
+
+STRING 44
+{
+หน่วยพรานป่า Night Elf
+}
+
+STRING 45
+{
+กองกำลัง Naga
+}
+
+STRING 50
+{
+Tyrande และ Malfurion ต้องรอดชีวิต
+}
+
+STRING 58
+{
+กองเรือ Night Elf
+}
+
+STRING 59
+{
+กองเรือ Night Elfพลัดหลงกันขณะข้ามมหาสมุทรอันตราย บัดนี้เรือสามลำที่เหลือติดอยู่กลางทะเล ไม่สามารถเทียบฝั่งได้อย่างปลอดภัย จงเดินทางไปยังเรือทุกลำและเปิดทางให้พวกมันเทียบท่า
+}
+
+STRING 60
+{
+ไปยังเรือลำแรก
+}
+
+STRING 61
+{
+|cffffcc00ภารกิจเสริม|r
+กองเรือ Night Elf
+  - ไปยังเรือลำแรก
+  - ไปยังเรือลำที่สอง
+  - ไปยังเรือลำที่สาม
+}
+
+STRING 62
+{
+พ่ายแพ้!
+}
+
+STRING 64
+{
+พ่ายแพ้!
+}
+
+STRING 65
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Tyrande ถูกสังหาร
+}
+
+STRING 66
+{
+พ่ายแพ้!
+}
+
+STRING 67
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Malfurion ถูกสังหาร
+}
+
+STRING 71
+{
+|cffffcc00บรรลุภารกิจเสริม|r
+กองเรือ Night Elf
+}
+
+STRING 73
+{
+Malfurion Stormrage
+}
+
+STRING 75
+{
+Tyrande Whisperwind
+}
+
+STRING 89
+{
+Tyrande Whisperwind
+}
+
+STRING 91
+{
+Malfurion Stormrage
+}
+
+STRING 93
+{
+Naga
+}
+
+STRING 94
+{
+พวก night elf ชั้นต่ำเอ๋ย! พวกเราคือ naga! พวกเราคืออนาคต
+}
+
+STRING 95
+{
+Maiev Shadowsong
+}
+
+STRING 97
+{
+Malfurion Stormrage
+}
+
+STRING 99
+{
+Maiev Shadowsong
+}
+
+STRING 101
+{
+Tyrande Whisperwind
+}
+
+STRING 103
+{
+Maiev Shadowsong
+}
+
+STRING 105
+{
+Malfurion Stormrage
+}
+
+STRING 107
+{
+Maiev Shadowsong
+}
+
+STRING 109
+{
+Malfurion Stormrage
+}
+
+STRING 111
+{
+Maiev Shadowsong
+}
+
+STRING 112
+{
+พวกเราเสียเวลาไปมากแล้ว ยิ่งรอนานเท่าไหร่ กองกำลังของ Illidan ก็ยิ่งแข็งแกร่งขึ้นเท่านั้น เราต้องโจมตีโดยเร็ว ท่าน Shan'do!
+}
+
+STRING 113
+{
+Maiev Shadowsong
+}
+
+STRING 115
+{
+Malfurion Stormrage
+}
+
+STRING 119
+{
+Illidan Stormrage
+}
+
+STRING 125
+{
+Malfurion Stormrage
+}
+
+STRING 157
+{
+|cffffcc00ภารกิจล้มเหลว|r
+ฐานทัพของเจ้าถูกทำลายแล้ว
+}
+
+STRING 158
+{
+Malfurion Stormrage
+}
+
+STRING 162
+{
+Malfurion Stormrage
+}
+
+STRING 164
+{
+Tyrande Whisperwind
+}
+
+STRING 170
+{
+Malfurion Stormrage
+}
+
+STRING 172
+{
+เดินทางไปถึงเรือลำที่สอง
+}
+
+STRING 173
+{
+เดินทางไปถึงเรือลำที่สาม
+}
+
+STRING 174
+{
+|cffffcc00อัปเดตภารกิจเสริม|r 
+กองเรือ Night Elf
+  - |cff808080เดินทางไปถึงเรือลำแรก (สำเร็จแล้ว)|r
+  - เดินทางไปถึงเรือลำที่สอง
+  - เดินทางไปถึงเรือลำที่สาม
+}
+
+STRING 178
+{
+|cffffcc00อัปเดตภารกิจเสริม|r 
+กองเรือแห่ง Night Elf
+  - |cff808080ไปยังเรือลำแรก (สำเร็จแล้ว)|r
+  - |cff808080ไปยังเรือลำที่สอง (สำเร็จแล้ว)|r
+  - ไปยังเรือลำที่สาม
+}
+
+STRING 189
+{
+Malfurion Stormrage
+}
+
+STRING 190
+{
+พวกเราต้องรีบไปช่วย Maiev แล้ว!
+}
+
+STRING 191
+{
+Malfurion Stormrage
+}
+
+STRING 192
+{
+เราต้องไปถึงฐานของพัศดีผู้คุมวิญญาณให้เร็วที่สุด!
+}
+
+STRING 193
+{
+Tyrande Whisperwind
+}
+
+STRING 194
+{
+กองกำลังของ Maiev จะต้านไว้ได้อีกไม่นานแล้ว!
+}
+
+STRING 197
+{
+Tyrande Whisperwind
+}
+
+STRING 198
+{
+เวลาของเราเหลือน้อยเต็มที เราต้องไปถึงตัว Maiev ให้ไว!
+}
+
+STRING 200
+{
+นั่นไง! สหายที่สูญหายไปของเรา—เหล่า Mountain Giant!
+}
+
+STRING 202
+{
+ด้วยนามแห่ง Elune... ข้าไม่ได้เห็นเผ่าพันธุ์เช่นนี้มาเนิ่นนานเหลือเกิน
+}
+
+STRING 204
+{
+การมาเยือนของ Legion ทำให้สหายเก่าแก่ของเราตื่นจากการหลับใหลอันยาวนาน เหล่าผู้ทรงพลังเหล่านี้จะช่วยเราได้มากทีเดียว
+}
+
+STRING 205
+{
+|cff87ceebช่วยเหลือยูนิตสำเร็จ|r
+  - ยูนิตจากกองเรือแห่ง Night Elf ได้เข้าร่วมกองทัพของท่านแล้ว
+}
+
+STRING 206
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Mountain Giant - ยูนิตประชิดตัวขนาดมหึมาที่เคลื่อน  ที่ช้า มีความสามารถ Taunt และ War Club
+}
+
+STRING 207
+{
+Malfurion Stormrage
+}
+
+STRING 209
+{
+Tyrande Whisperwind
+}
+
+STRING 211
+{
+|cff32cd32คำแนะนำ|r - เคลื่อน Tree of Ages ของท่านไปแล้วเริ่มขุดทองจากเหมืองนี้
+}
+
+STRING 212
+{
+|cff32cd32คำแนะนำ|r - เก็บเหรียญทองเพื่อมอบทองคำให้ Maiev ใช้สร้างกำลังเสริม
+}
+
+STRING 213
+{
+Illidan Stormrage
+}
+
+STRING 214
+{
+Tyrande! เจ้ามาทำอะไรที่นี่? ศึกนี้หาใช่เรื่องของเจ้าไม่
+}
+
+STRING 215
+{
+Tyrande Whisperwind
+}
+
+STRING 216
+{
+ข้าคิดผิดที่ปล่อยเจ้าไป Illidan ตอนนี้ข้าประจักษ์แล้ว เจ้ามันกลายร่างเป็นอสูรร้ายไปเสียแล้ว
+}
+
+STRING 217
+{
+Illidan Stormrage
+}
+
+STRING 218
+{
+อสูรร้ายงั้นรึ? นั่นคือสิ่งที่เจ้ามองข้าหรอ? ข้าคอย... ห่วงใยเจ้ามาตลอดนะ Tyrande สิ่งที่ข้าไขว่คว้ามีเพียงการพิสูจน์คุณค่า—พลังอำนาจของข้าเท่านั้น!
+}
+
+STRING 219
+{
+Tyrande Whisperwind
+}
+
+STRING 220
+{
+พลังอำนาจดิบเถื่อนหาใช่สิ่งทดแทนความแข็งแกร่งที่แท้จริงได้ไม่ Illidan นั่นคือเหตุผลที่ข้าเลือกพี่ชายของเจ้าแทนที่จะเป็นเจ้า
+}
+
+STRING 221
+{
+Illidan Stormrage
+}
+
+STRING 222
+{
+เจ้าก็ยังคงปฏิเสธที่จะมองตัวตนที่แท้จริงของข้า เจ้าคิดว่าข้าเป็นวายร้าย—เป็นศัตรูของเจ้า แต่ไม่ช้าไม่นานนี้ เจ้าจะเห็นเองว่าศัตรูของเราคือคนเดียวกัน!
+}
+
+STRING 239
+{
+Illidan Stormrage
+}
+
+STRING 240
+{
+ข้าแทบไม่เชื่อเลยว่าเจ้าจะรอดมาได้ เจ้ามีเล่ห์เหลี่ยมแพรวพราวเสียยิ่งกว่าที่ข้าคิดไว้เสียอีกนะ พัศดีตัวน้อย
+}
+
+STRING 241
+{
+Maiev Shadowsong
+}
+
+STRING 242
+{
+ข้าคือเงื้อมมือแห่งความยุติธรรม Illidan นานมาแล้วที่ข้าเคยให้สัตย์ปฏิญาณว่าจะล่ามโซ่เจ้าไว้ และต่อหน้าเหล่าทวยเทพทั้งมวล ข้าจะต้องทำมันให้ได้!
+}
+
+STRING 245
+{
+Malfurion Stormrage
+}
+
+STRING 247
+{
+Illidan Stormrage
+}
+
+STRING 249
+{
+ท่านหญิง Serpentra
+}
+
+STRING 250
+{
+จับกุมขั้นสูง
+}
+
+STRING 253
+{
+แหล่งอาศัยของสัตว์ทะเล
+}
+
+STRING 254
+{
+ที่ตั้งกองเรือ Night Elf
+}
+
+STRING 255
+{
+Naga ของ Illidan
+}
+
+STRING 256
+{
+แหล่งอาศัยของสัตว์บก
+}
+
+STRING 257
+{
+|cff32cd32คำแนะนำ|r - Tyrande Whisperwind และ Malfurion Stormrage สองฮีโร่ Night Elf ผู้ทรงพลังที่สุดต่างเลเวล 10 เต็มและพร้อมเผชิญหน้ากับทุกคนที่ขวางทาง
+}

@@ -491,16 +491,20 @@ def build_pack(war3_mpq: str, src_dir: str, font_path: str, out_dir: str) -> Non
     os.makedirs(fonts_out, exist_ok=True)
     shutil.copy2(font_path, os.path.join(fonts_out, "FRIZQT__.ttf"))
 
-    # 2. UI/CampaignStrings.txt (patched from original war3.mpq + PUA Thai overrides)
+    # 2. UI/CampaignStrings.txt (RoC) & UI/CampaignStrings_exp.txt (TFT)
     ui_out = os.path.join(out_dir, "UI")
     os.makedirs(ui_out, exist_ok=True)
-    camp_patch = os.path.join(src_dir, "CampaignStrings_patch.ini")
-    if os.path.isfile(camp_patch):
-        orig_camp = read_from_mpqs("UI\\CampaignStrings.txt")
-        if orig_camp is not None:
-            patched_camp = patch_campaign_strings(orig_camp, camp_patch)
-            with open(os.path.join(ui_out, "CampaignStrings.txt"), "wb") as f:
-                f.write(patched_camp)
+    for ini_name, mpq_rel, out_name in (
+        ("CampaignStrings_patch.ini", "UI\\CampaignStrings.txt", "CampaignStrings.txt"),
+        ("CampaignStrings_exp_patch.ini", "UI\\CampaignStrings_exp.txt", "CampaignStrings_exp.txt"),
+    ):
+        camp_patch = os.path.join(src_dir, ini_name)
+        if os.path.isfile(camp_patch):
+            orig_camp = read_from_mpqs(mpq_rel)
+            if orig_camp is not None:
+                patched_camp = patch_campaign_strings(orig_camp, camp_patch)
+                with open(os.path.join(ui_out, out_name), "wb") as f:
+                    f.write(patched_camp)
 
     # 3. UI/Captions/*.txt (Standard UTF-8 Thai — NO PUA! cinematic_player.cpp shapes natively)
     cap_out = os.path.join(ui_out, "Captions")

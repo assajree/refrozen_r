@@ -1,0 +1,511 @@
+STRING 1
+{
+NightElfX07
+}
+
+STRING 2
+{
+1
+}
+
+STRING 4
+{
+Blizzard Entertainment
+}
+
+STRING 6
+{
+กองกำลัง 1
+}
+
+STRING 11
+{
+Maiev Shadowsong
+}
+
+STRING 15
+{
+พ่ายแพ้!
+}
+
+STRING 21
+{
+ช่วยเหลืออัศวินศักดิ์สิทธิ์
+}
+
+STRING 22
+{
+มีอัศวินศักดิ์สิทธิ์ถูกคุมขังอยู่เบื้องหลังกองกำลัง Naga จงทำลายกรงเพื่อปล่อยเขาเป็นอิสระ เขาอาจช่วยเหลือพวกเราในการทำลายกองทัพของ Illidan ได้
+}
+
+STRING 23
+{
+ปล่อยตัวอัศวินศักดิ์สิทธิ์
+}
+
+STRING 25
+{
+|cffffcc00เควสต์เสริม|r
+ช่วยเหลืออัศวินศักดิ์สิทธิ์
+  - ปล่อยตัวอัศวินศักดิ์สิทธิ์
+}
+
+STRING 27
+{
+|cffffcc00ทำเควสต์เสริมสำเร็จ|r
+ช่วยเหลืออัศวินศักดิ์สิทธิ์
+}
+
+STRING 28
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของเจ้าถูกทำลายลงแล้ว
+}
+
+STRING 30
+{
+|cff87CEEBปลดล็อกยูนิตใหม่|r
+Faerie Dragons - เจ้าสามารถสร้าง Faerie Dragons ได้แล้วที่ Ancient of Wind พวกมันคือสิ่งมีชีวิตบินได้ขนาดเล็กที่มีความเชี่ยวชาญในการจัดการกับผู้ใช้เวทและหลบหลีกการโจมตี อีกทั้งยังใช้สกิล Mana Flare เพื่อสร้างความเสียหายแก่เหล่านักอัญเชิญของ Naga ได้อีกด้วย
+}
+
+STRING 33
+{
+พ่ายแพ้!
+}
+
+STRING 39
+{
+กองกำลัง 2
+}
+
+STRING 41
+{
+บทที่เจ็ด
+}
+
+STRING 42
+{
+ซากปรักหักพังแห่ง Dalaran
+}
+
+STRING 43
+{
+คาถาแห่งการทำลายล้าง
+}
+
+STRING 44
+{
+เหล่านักอัญเชิญของ Illidan เริ่มร่ายเวทมนตร์อันทรงพลังผ่าน Eye of Sargeras ซึ่งคุกคามที่จะฉีกกระชากผืนแผ่นดินให้พินาศ เวลาเหลือน้อยลงทุกทีในขณะที่พวกมันใกล้จะร่ายบทสวดอันชั่วร้ายนี้จนเสร็จสิ้น เจ้าต้องสังหารนักอัญเชิญทั้งสี่ก่อนที่เวลาจะหมดลง ทว่าพวกมันกลับกลายร่างเป็นกายทิพย์และจะได้รับความเสียหายจากเวทมนตร์เท่านั้น จงใช้สิ่งเหล่านี้เพื่อสร้างความเสียหายแก่นักอัญเชิญ
+Faerie Dragon - Mana Flare
+Chimaeras - โจมตีปกติ
+Druid of the Talon - โจมตีปกติ
+สกิล Fan of Knives หรือ Shadow Strike ของ Maiev
+สกิล Entangling Roots ของ Malfurion
+}
+
+STRING 45
+{
+ทำลายนักอัญเชิญก่อนที่เวลาจะหมดลง
+}
+
+STRING 46
+{
+|cffffcc00เควสต์หลัก|r
+คาถาแห่งการทำลายล้าง
+  - ทำลายนักอัญเชิญก่อนที่เวลาจะหมดลง
+  - ใช้เวทมนตร์และการโจมตีด้วยเวทเพื่อสังหารนักอัญเชิญ
+  - (ตัวอย่างเช่น - Chimaeras มีการโจมตีเป็นเวทมนตร์)
+}
+
+STRING 47
+{
+|cffffcc00ทำเควสต์หลักสำเร็จ|r
+คาถาแห่งการทำลายล้าง
+}
+
+STRING 50
+{
+Eye of Sargeras
+}
+
+STRING 53
+{
+Malfurion Stormrage
+}
+
+STRING 55
+{
+Malfurion Stormrage
+}
+
+STRING 57
+{
+Maiev Shadowsong
+}
+
+STRING 59
+{
+Maiev Shadowsong
+}
+
+STRING 61
+{
+Prince Kael'thas
+}
+
+STRING 63
+{
+Maiev Shadowsong
+}
+
+STRING 65
+{
+Malfurion Stormrage
+}
+
+STRING 87
+{
+Maiev Shadowsong
+}
+
+STRING 88
+{
+พวกเราฝ่าแนวป้องกันของพวกมันเข้ามาได้แล้ว! สู้ต่อไปเถอะสหายรัก! Illidan ไม่มีทางหนีพ้นเงื้อมมือพวกเราไปได้ตลอดหรอก!
+}
+
+STRING 89
+{
+Maiev Shadowsong
+}
+
+STRING 90
+{
+แนวป้องกันของพวกมันพังทลายแล้ว! Illidan ต้องตกเป็นของข้า!
+}
+
+STRING 125
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 141
+{
+Malfurion Stormrage
+}
+
+STRING 142
+{
+ข้ารู้สึกได้ว่ามนตราของพวกมันกำลังฉีกกระชากหลังคาโลก! เราต้องหยุดมันเดี๋ยวนี้! 
+}
+
+STRING 143
+{
+Malfurion Stormrage
+}
+
+STRING 144
+{
+อาร์ร็อกก์... ดวงตา... กำลังฉีกผืนแผ่นดินเป็นเสี่ยง! เจ็บปวดเหลือเกิน! 
+}
+
+STRING 145
+{
+Malfurion Stormrage
+}
+
+STRING 146
+{
+แผ่นดินสะเทือนเลื่อนลั่น แม้กระทั่งที่นี่! เราต้องหยุดยั้งมนตราของพวกมันให้จงได้!
+}
+
+STRING 149
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 150
+{
+พวกเราจะต้านพวก naga เอาไว้ให้นานที่สุดเท่าที่จะทำได้! เพื่อ Quel'Thalas!
+}
+
+STRING 155
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 156
+{
+ระวังตัวไว้! พวก naga จอมชั่วช้ากำลังรวมพลกันใหม่!
+}
+
+STRING 157
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 158
+{
+บุกเข้าไป! แนวรบของพวก naga กำลังอ่อนกำลังลงแล้ว!
+}
+
+STRING 159
+{
+Illidan Stormrage
+}
+
+STRING 160
+{
+ชัยชนะของข้าใกล้เข้ามาแล้ว!
+}
+
+STRING 162
+{
+อีกไม่นานศัตรูของข้าจะต้องมอดไหม้! 
+}
+
+STRING 164
+{
+ถอยกลับไป แล้วจัดการเรื่องของพวกเจ้าเองซะ! พวกเจ้าไม่อาจขัดขวางสิ่งที่หลีกเลี่ยงไม่ได้หรอก!
+}
+
+STRING 166
+{
+ข้าไม่มีทางยอมให้ขัดขวาง! พิธีกรรมนี้ต้องเสร็จสมบูรณ์!
+}
+
+STRING 173
+{
+อัศวินศักดิ์สิทธิ์
+}
+
+STRING 177
+{
+ในยามค่ำคืนต่อมา ณ ค่ายพักแรมของเหล่าไนท์เอลฟ์ Malfurion กลับมาเพื่อเตือน Maiev และ Tyrande ถึงเวทมนตร์อันตรายของน้องชายตน
+}
+
+STRING 179
+{
+กองกำลัง 3
+}
+
+STRING 180
+{
+เวลาที่เหลือ
+}
+
+STRING 181
+{
+พ่ายแพ้!
+}
+
+STRING 182
+{
+|cffffcc00ภารกิจล้มเหลว|r
+เจ้าหยุดยั้ง Illidan ได้ไม่เร็วพอ
+}
+
+STRING 183
+{
+กำแพงต้นไม้คุกใต้ดินขนาดเล็ก
+}
+
+STRING 195
+{
+กำแพงต้นไม้คุกใต้ดินขนาดใหญ่
+}
+
+STRING 196
+{
+ผู้ ัญชาการอัญเชิญ
+}
+
+STRING 198
+{
+|cff32cd32คำแนะนำ|r – ใช้ Mana Flare เพื่อสร้างความเสียหายแก่ Naga Summoners
+}
+
+STRING 199
+{
+ผู้ร่ายเวท Naga
+}
+
+STRING 200
+{
+ท่านหญิง Serpentra
+}
+
+STRING 201
+{
+|cffff0000คำเตือน|r - อีกสองนาทีพิธีอัญเชิญจะเสร็จสมบูรณ์
+
+}
+
+STRING 202
+{
+|cffff0000คำเตือน|r - อีกหนึ่งนาทีพิธีอัญเชิญจะเสร็จสมบูรณ์
+}
+
+STRING 231
+{
+|cff32cd32คำแนะนำ|r – ใช้ Mana Flare เพื่อทำลายเหล่านักเวทศัตรูให้สิ้นซาก Mana Flare สามารถใช้งานได้จาก Faerie Dragons
+}
+
+STRING 234
+{
+อัศวินศักดิ์สิทธิ์
+}
+
+STRING 236
+{
+บทที่เจ็ด: ซากปรักหักพังแห่ง Dalaran
+}
+
+STRING 239
+{
+Illidan Stormrage
+}
+
+STRING 242
+{
+Malfurion Stormrage
+}
+
+STRING 244
+{
+Maiev Shadowsong
+}
+
+STRING 246
+{
+Malfurion Stormrage
+}
+
+STRING 248
+{
+Maiev Shadowsong
+}
+
+STRING 252
+{
+Malfurion Stormrage
+}
+
+STRING 254
+{
+Illidan Stormrage
+}
+
+STRING 256
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 258
+{
+Maiev Shadowsong
+}
+
+STRING 260
+{
+Malfurion Stormrage
+}
+
+STRING 262
+{
+Maiev Shadowsong
+}
+
+STRING 264
+{
+Malfurion Stormrage
+}
+
+STRING 266
+{
+Illidan Stormrage
+}
+
+STRING 268
+{
+Malfurion Stormrage
+}
+
+STRING 270
+{
+Maiev Shadowsong
+}
+
+STRING 272
+{
+Malfurion Stormrage
+}
+
+STRING 274
+{
+Rock Chunks Trevor
+}
+
+STRING 275
+{
+Illidan (Evil) Trev
+}
+
+STRING 276
+{
+|cff32cd32คำแนะนำ|r – เหล่าผู้ร่ายเวท Naga มีร่างโปร่งใสไร้ตัวตนและจะได้รับความเสียหายจากเวทมนตร์และการโจมตีด้วยเวทเท่านั้น
+}
+
+STRING 277
+{
+Illidan Stormrage
+}
+
+STRING 284
+{
+ (ร่ายอัตโนมัติ) (เป็นกลางและเป็นศัตรู)naga)
+}
+
+STRING 285
+{
+กองกำลังพันธมิตรที่เหลือรอด
+}
+
+STRING 286
+{
+Sentinels
+}
+
+STRING 287
+{
+Naga ของ Illidan
+}
+
+STRING 288
+{
+กองทัพ Undead Scourge
+}
+
+STRING 295
+{
+แท่นวางเนตรมาร 2
+}
+
+STRING 296
+{
+แท่นวางเนตรมาร
+}
+
+STRING 297
+{
+ใช้คาถาและเวทมนตร์โจมตีเพื่อสังหารพวก Summoner
+}
+
+STRING 299
+{
+ฟื้นฟูพลังชีวิตและมานาให้แก่ยูนิตที่ไม่ใช่เครื่องจักรในบริเวณใกล้เคียง
+}
+
+STRING 300
+{
+Fountain of Restoration
+}

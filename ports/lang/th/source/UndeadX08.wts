@@ -1,0 +1,463 @@
+STRING 3
+{
+UndeadX08
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+บทที่แปด: บทเพลงแห่งน้ำแข็งและเปลวเพลิง
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 9
+{
+กษัตริย์ Arthas
+}
+
+STRING 11
+{
+Anub'arak
+}
+
+STRING 13
+{
+พ่ายแพ้!
+}
+
+STRING 14
+{
+บัลลังก์น้ำแข็ง
+}
+
+STRING 15
+{
+กุญแจสู่หลุมศพของ Ner’zhul คือการควบคุมเสาโบราณ Obelisk ทั้งสี่รอบธารน้ำแข็ง Icecrown กองทัพของ Illidan กำลังแย่งชิงการควบคุมพวกมันอยู่ จงทำลายกองกำลังที่คุ้มกันเสา Obelisk และพา Arthas ไปยังวงแหวน Obelisk ใกล้เคียงเพื่อยึดครองพวกมัน
+}
+
+STRING 16
+{
+ยึดครองเสา Obelisk ทั้งสี่
+}
+
+STRING 17
+{
+|cffffcc00ภารกิจหลัก|r
+บัลลังก์น้ำแข็ง
+  - ยึดครองเสา Obelisk ทั้งสี่
+  - ขัดขวางไม่ให้ Illidan ยึดเสา Obelisk ทั้งสี่ได้
+}
+
+STRING 18
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+บัลลังก์น้ำแข็ง
+}
+
+STRING 26
+{
+|cffffcc00ภารกิจล้มเหลว|r
+บัลลังก์น้ำแข็ง
+}
+
+STRING 27
+{
+|cff32cd32คำแนะนำ|r - ใช้ Sacrificial Skull เพื่อสร้างแผ่นดินอัปมงคล Blight ซึ่งช่วยให้เจ้าสามารถสร้างสิ่งก่อสร้างป้องกันได้ สามารถหาซื้อ Sacrificial Skull เพิ่มเติมได้ที่ Tomb of Relics
+}
+
+STRING 30
+{
+พ่ายแพ้!
+}
+
+STRING 34
+{
+กองทัพอันเดด
+}
+
+STRING 35
+{
+นักล่าปีศาจ
+}
+
+STRING 36
+{
+Anub'arak
+}
+
+STRING 38
+{
+Anub'arak
+}
+
+STRING 40
+{
+ท่านหญิง Vashj
+}
+
+STRING 42
+{
+Illidan Stormrage
+}
+
+STRING 46
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 48
+{
+กษัตริย์ Arthas
+}
+
+STRING 51
+{
+การควบคุม Obelisk
+}
+
+STRING 52
+{
+กษัตริย์ Arthas
+}
+
+STRING 54
+{
+กษัตริย์ Arthas
+}
+
+STRING 57
+{
+กษัตริย์ Arthas
+}
+
+STRING 59
+{
+ควบคุมเสา Obelisk แล้ว
+}
+
+STRING 60
+{
+Arthas
+}
+
+STRING 68
+{
+บทที่แปด
+}
+
+STRING 69
+{
+บทเพลงแห่งน้ำแข็งและเปลวเพลิง
+}
+
+STRING 70
+{
+ครู่ต่อมา ณ ป้อมปราการแห่ง Scourge กษัตริย์ Arthas และ Anub'arak ได้วางแผนขั้นสุดท้ายเพื่อปกป้องห้องโถงบัลลังก์ของราชันย์ลิช
+}
+
+STRING 129
+{
+การอัญเชิญ Illidan
+}
+
+STRING 136
+{
+Illidan
+}
+
+STRING 138
+{
+พ่ายแพ้!
+}
+
+STRING 150
+{
+AI COP 01 Dead
+}
+
+STRING 151
+{
+AI COP 02 Dead
+}
+
+STRING 152
+{
+AI COP 03 Dead
+}
+
+STRING 153
+{
+AI COP 04 Dead
+}
+
+STRING 154
+{
+AI COP 01 Lost
+}
+
+STRING 155
+{
+AI COP 02 Lost
+}
+
+STRING 156
+{
+AI COP 03 Lost
+}
+
+STRING 158
+{
+AI COP 01 Gained
+}
+
+STRING 159
+{
+AI COP 02 Gained
+}
+
+STRING 160
+{
+AI COP 03 Gained
+}
+
+STRING 161
+{
+AI COP 04 Gained
+}
+
+STRING 162
+{
+|cffffcc00ภารกิจล้มเหลว|r
+กองทัพของเจ้าถูกทำลายสิ้น
+}
+
+STRING 163
+{
+AI COP 04 Lost
+}
+
+STRING 172
+{
+ถูกยึดครอง
+}
+
+STRING 173
+{
+ว่างเปล่า
+}
+
+STRING 182
+{
+Illidan Stormrage
+}
+
+STRING 184
+{
+Illidan Stormrage
+}
+
+STRING 188
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 192
+{
+Illidan Stormrage
+}
+
+STRING 196
+{
+Illidan Stormrage
+}
+
+STRING 200
+{
+Illidan Stormrage
+}
+
+STRING 204
+{
+Illidan Stormrage
+}
+
+STRING 208
+{
+กษัตริย์ Arthas
+}
+
+STRING 212
+{
+กษัตริย์ Arthas
+}
+
+STRING 216
+{
+กองทัพ Undead Scourge
+}
+
+STRING 217
+{
+กองกำลังของ Illidan
+}
+
+STRING 218
+{
+Naga
+}
+
+STRING 219
+{
+Blood Elves
+}
+
+STRING 220
+{
+การควบคุมโอเบลิสก์
+}
+
+STRING 221
+{
+การควบคุมโอเบลิสก์
+}
+
+STRING 222
+{
+การควบคุมโอเบลิสก์
+}
+
+STRING 223
+{
+หัวลูกศรเหล็กกล้า
+}
+
+STRING 224
+{
+หัวลูกศรเหล็กกล้าพัฒนา
+}
+
+STRING 225
+{
+หัวลูกศรเหล็กกล้าขั้นสูง
+}
+
+STRING 226
+{
+กษัตริย์ Arthas
+}
+
+STRING 228
+{
+Illidan Stormrage
+
+}
+
+STRING 232
+{
+กษัตริย์ Arthas
+}
+
+STRING 234
+{
+กษัตริย์ Arthas
+}
+
+STRING 237
+{
+พ่ายแพ้!
+}
+
+STRING 238
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Arthas ถูกสังหารและไม่สามารถคืนชีพได้อีก
+}
+
+STRING 239
+{
+พ่ายแพ้!
+}
+
+STRING 240
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของเจ้าถูกทำลายลงแล้ว
+}
+
+STRING 242
+{
+|cff32cd32คำใบ้|r - Acolyte คนใหม่มาถึงแล้ว
+}
+
+STRING 243
+{
+วงแหวนโอเบลิสก์
+}
+
+STRING 248
+{
+กษัตริย์ Arthas
+}
+
+STRING 250
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 256
+{
+กษัตริย์ Arthas
+}
+
+STRING 258
+{
+กษัตริย์ Arthas
+}
+
+STRING 262
+{
+Illidan Stormrage
+}
+
+STRING 266
+{
+Anub'arak
+}
+
+STRING 268
+{
+ขัดขวางไม่ให้ Illidan ยึดครองโอเบลิสก์ทั้งสี่แห่ง
+}
+
+STRING 269
+{
+|cffff0000คำเตือน|r - Illidan ได้ยึดครองโอเบลิสก์ไปแล้ว
+}
+
+STRING 273
+{
+สิ่งก่อสร้าง COP 01
+}
+
+STRING 274
+{
+สิ่งก่อสร้าง COP 02
+}
+
+STRING 275
+{
+สิ่งก่อสร้าง COP 03
+}
+
+STRING 276
+{
+สิ่งก่อสร้าง COP 04
+}

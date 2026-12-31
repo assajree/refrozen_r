@@ -1,0 +1,388 @@
+STRING 0
+{
+NightElf03
+}
+
+STRING 1
+{
+1
+}
+
+STRING 2
+{
+บทที่สาม: การตื่นขึ้นของ Stormrage
+}
+
+STRING 3
+{
+Blizzard Entertainment
+}
+
+STRING 4
+{
+ในวันถัดมา ณ บริเวณรอบนอกของ Moonglade อันศักดิ์สิทธิ์...
+}
+
+STRING 5
+{
+บทที่สาม
+}
+
+STRING 6
+{
+การตื่นขึ้นของ Stormrage
+}
+
+STRING 7
+{
+กองทัพออร์ค
+}
+
+STRING 10
+{
+Tyrande Whisperwind
+}
+
+STRING 11
+{
+เมื่อ Cenarius สิ้นชีพลง ภาระการปลุกเหล่าดรูอิดจึงตกเป็นของเรา เราต้องชิงเขาแห่งเทพกึ่งมนุษย์คืนมาจากเกาะ Moonglade อันศักดิ์สิทธิ์ มีเพียงเสียงก้องกังวานของมันเท่านั้นที่จะปลุกเหล่าดรูอิดให้ตื่นจากการหลับใหล
+}
+
+STRING 12
+{
+แต่มหานักบวชหญิง พวกออร์คได้สร้างค่ายพักแรมดิบเถื่อนขึ้นบนเกาะนั้นแล้ว เราจำเป็นต้องฝ่าพวกมันไปเพื่อให้ถึงเขาของ Cenarius!
+}
+
+STRING 13
+{
+พลธนู
+}
+
+STRING 32
+{
+กองทัพอสูรไร้ชีวิต
+}
+
+STRING 50
+{
+Tyrande Whisperwind
+}
+
+STRING 51
+{
+ในที่สุด! เขาของ Cenarius! บัดนี้เราปลุก Furion ได้แล้ว!
+}
+
+STRING 53
+{
+Dryad
+}
+
+STRING 54
+{
+มหานักบวชหญิง พวกอันเดดบุกทะลวงเข้ามาแล้ว! Barrow Den แตกแล้ว!
+}
+
+STRING 55
+{
+Tyrande Whisperwind
+}
+
+STRING 56
+{
+Furion ที่รักของข้า ข้าไปช่วยท่านไม่ทัน ข้าทำให้พวกเราทุกคนต้องล้มเหลว 
+}
+
+STRING 58
+{
+Furion Stormrage
+}
+
+STRING 59
+{
+เสียงแตรได้ดังขึ้น และข้าก็มาตามสัญญาแล้ว! ข้าได้กลิ่นอายแห่งความเสื่อมสลายและเน่าเฟะบนผืนแผ่นดินของเรา นั่นทำให้ข้าโกรธเกรี้ยวยิ่งนัก
+}
+
+STRING 60
+{
+Furion Stormrage
+}
+
+STRING 61
+{
+จงออกมา เหล่าผู้พิทักษ์แห่งกาลเก่า! บดขยี้พวกผู้รุกรานเหล่านี้เสียเหมือนดั่งในกาลก่อน!
+}
+
+STRING 77
+{
+พา Tyrande ไปยังเขาของ Cenarius
+}
+
+STRING 119
+{
+พ่ายแพ้!
+}
+
+STRING 120
+{
+พ่ายแพ้!
+}
+
+STRING 121
+{
+พ่ายแพ้!
+}
+
+STRING 122
+{
+|cffffcc00ภารกิจหลักล้มเหลว|r
+Furion Stormrage
+}
+
+STRING 166
+{
+Furion Stormrage
+}
+
+STRING 167
+{
+พวกอันเดดกำลังจะบุกรุกเข้าไปถึง Barrow Den ของ Furion Stormrage ผู้กำลังหลับใหล Tyrande ไม่สามารถเข้าถึงพวกอันเดดเพื่อหยุดยั้งพวกมันได้ นางจะต้องผ่านฐานทัพของพวกออร์คและไปเอาเขาของ Cenarius จากเหล่าผู้พิทักษ์ดั้งเดิมมาเพื่อปลุกมหาดรูอิดให้ตื่นขึ้น
+}
+
+STRING 169
+{
+ผู้พิทักษ์สายฟ้า
+}
+
+STRING 171
+{
+ผู้พิทักษ์อัคคี
+}
+
+STRING 174
+{
+ผู้พิทักษ์เหมันต์
+}
+
+STRING 177
+{
+พรานสาว
+}
+
+STRING 178
+{
+นักบวชหญิง Tyrande ขอบคุณองค์ Elune ที่เราพบท่าน พวก undead กำลังรุกคืบเข้าสู่ถ้ำ Barrow Den ใกล้ๆ นี้! ดูเหมือนพวกมันจะร้างผู้คน แต่ว่า--
+}
+
+STRING 179
+{
+Tyrande Whisperwind
+}
+
+STRING 180
+{
+มี druid ผู้หนึ่งหลับใหลอยู่ภายในนั้น พี่น้องของข้า... Furion Stormrage เขาคือผู้ที่ปราชญ์เปรื่องและทรงพลังที่สุดในบรรดา druid ทั้งปวง เราต้องเตือนเขาว่า Legion กลับมาแล้ว!
+}
+
+STRING 181
+{
+พรานสาว
+}
+
+STRING 182
+{
+เช่นนั้นเราคงต้องรีบแล้ว หากพวก undead บุกถึงถ้ำของเขาก่อนที่จะปลุกเขาให้ตื่น...
+}
+
+STRING 183
+{
+Tyrande Whisperwind
+}
+
+STRING 184
+{
+รีบเร่งกันเถอะ เหล่าพี่น้องของข้า! ความหวังทั้งมวลของเราฝากไว้กับการตื่นขึ้นของ Furion!
+}
+
+STRING 185
+{
+Dryad
+}
+
+STRING 186
+{
+นักบวชหญิง พวก undead เข้าใกล้ Barrow Den แล้ว! Shan'do Stormrage จะไร้ซึ่งการป้องกัน!
+}
+
+STRING 187
+{
+Dryad
+}
+
+STRING 188
+{
+นักบวชหญิง พวก undead เกือบจะถึง Barrow Den แล้ว ท่านต้องรีบไปเอาเขาเดี๋ยวนี้!
+}
+
+STRING 189
+{
+|cffffcc00ภารกิจหลักล้มเหลว|r
+Furion Stormrage
+}
+
+STRING 192
+{
+สังหาร Primal Guardian
+}
+
+STRING 193
+{
+Furion Stormrage ผู้หลับใหลต้องรอดชีวิต
+}
+
+STRING 194
+{
+Guardian
+}
+
+STRING 196
+{
+|cff87ceebยูนิตใหม่ให้ใช้งาน|r
+Dryad - เจ้าสามารถสร้าง Dryad ได้จาก Ancient of Lore แล้ว Dryad เป็นยูนิตโจมตีระยะไกลที่มีภูมิคุ้มกันต่อเวทมนตร์ทุกชนิด และมีพิษโจมตีที่ช่วยลดความเร็วของยูนิตศัตรู
+}
+
+STRING 198
+{
+|cffffcc00ภารกิจหลัก|r
+Furion Stormrage
+  - ไปให้ถึง Moonglade Isle ด้านหลังฐานทัพ Orc
+  - สังหาร Primal Guardian
+  - พา Tyrande ไปยัง Horn of Cenarius
+  - Furion Stormrage ผู้หลับใหลต้องรอดชีวิต
+}
+
+STRING 201
+{
+ต้นไม้คุ้มกัน Furion
+}
+
+STRING 202
+{
+ต้นไม้ที่เหลือ:
+}
+
+STRING 205
+{
+|cff32cd32คำแนะนำ|r - ความสามารถ Abolish Magic และความต้านทานเวทของ Dryad มีประโยชน์อย่างยิ่งในการรับมือกับจอมเวทของศัตรู
+}
+
+STRING 210
+{
+Raider
+}
+
+STRING 211
+{
+โจมตีให้เร็ว! พันธนาการพวกมันทั้งหมดก่อนที่พวกมันจะรวมพลได้!
+}
+
+STRING 230
+{
+Horn of Cenarius
+}
+
+STRING 231
+{
+Ancient Guardian
+}
+
+STRING 232
+{
+Ancient Guardian
+}
+
+STRING 235
+{
+|cffffcc00สำเร็จภารกิจหลัก|r
+Furion Stormrage
+}
+
+STRING 252
+{
+Grunt
+}
+
+STRING 253
+{
+Lok-Tar Ogar! เพื่อท่านจอมทัพ Thrall!
+}
+
+STRING 270
+{
+Grunt
+}
+
+STRING 271
+{
+พวก... เอลฟ์เหล่านี้แข็งแกร่งกว่าที่เราคิดไว้!
+}
+
+STRING 305
+{
+Sentinels
+}
+
+STRING 306
+{
+Primal Guardians
+}
+
+STRING 307
+{
+Shadowleaves
+}
+
+STRING 334
+{
+|cff32cd32คำแนะนำ|r - เจ้าต้องสังหาร Primal Guardians ทั้งหมดเสียก่อน จึงจะชิงเอา Horn of Cenarius มาได้
+}
+
+STRING 337
+{
+|cffffcc00ภารกิจหลักอัปเดต|r
+Furion Stormrage
+  - |cff808080เดินทางถึงเกาะ Moonglade เบื้องหลังฐานทัพของพวก Orc (สำเร็จแล้ว)|r
+  - |cff808080สังหาร Primal Guardians (สำเร็จแล้ว)|r
+  - พาตัว Tyrande ไปยัง Horn of Cenarius
+  - Furion Stormrage ผู้กำลังหลับใหลจะต้องรอดชีวิต
+}
+
+STRING 338
+{
+พ่ายแพ้!
+}
+
+STRING 339
+{
+เดินทางถึงเกาะ Moonglade เบื้องหลังฐานทัพของพวก Orc
+}
+
+STRING 340
+{
+|cffffcc00ภารกิจหลักอัปเดต|r
+Furion Stormrage
+  - |cff808080เดินทางถึงเกาะ Moonglade เบื้องหลังฐานทัพของพวก Orc (สำเร็จแล้ว)|r
+  - สังหาร Primal Guardians
+  - พาตัว Tyrande ไปยัง Horn of Cenarius
+  - Furion Stormrage ผู้กำลังหลับใหลจะต้องรอดชีวิต
+}
+
+STRING 341
+{
+ท่านนักบวชหญิง พวก undead โหมบุกเข้ามาแล้ว! Barrow Den แตกแล้ว!
+}
+
+STRING 342
+{
+Dryad
+}

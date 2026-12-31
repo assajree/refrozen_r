@@ -1,0 +1,563 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 2
+{
+DEBUG Dwarf
+}
+
+STRING 3
+{
+UndeadX06
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+บทที่หก: พลังอำนาจใหม่ใน Lordaeron
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่หก
+}
+
+STRING 10
+{
+Alliance แห่ง Lordaeron
+}
+
+STRING 11
+{
+Undead Scourge
+}
+
+STRING 12
+{
+ชาวเผ่า Ironforge Dwarves
+}
+
+STRING 13
+{
+ต่างจากกองทัพส่วนอื่นของ Garithos กองกำลังคนแคระดูเหมือนจะพลัดหลงระหว่างเดินทัพมายัง Lordaeron หากพบตัวพวกเขากลุ่มนี้ ความช่วยเหลือในการปิดล้อมนครย่อมมีค่ายิ่งนัก
+}
+
+STRING 14
+{
+ตามหาคนแคระที่พลัดหลง
+}
+
+STRING 16
+{
+|cffffcc00ภารกิจเสริม|r
+Ironforge Dwarves
+  - ตามหาคนแคระที่พลัดหลง
+}
+
+STRING 17
+{
+|cffffcc00บรรลุภารกิจเสริม|r
+Ironforge Dwarves
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของคุณถูกทำลายลงแล้ว
+}
+
+STRING 20
+{
+พ่ายแพ้!
+}
+
+STRING 22
+{
+|cff32cd32คำแนะนำ|r - เจ้าสามารถควบคุม Garithos และกองทัพมนุษย์ของเขาได้
+}
+
+STRING 24
+{
+Kargin Ironknee
+}
+
+STRING 25
+{
+ซื้อตำราการแต่งหนวดเครา
+}
+
+STRING 27
+{
+ตำราเล่มหนึ่ง
+}
+
+STRING 28
+{
+ตำราเล่มนี้เต็มไปด้วยรูปแบบและเทคนิคการตัดแต่งหนวดเครา
+}
+
+STRING 35
+{
+Balnazzar
+}
+
+STRING 36
+{
+Balnazzar จ้าวแห่งความสยดสยองผู้ทรงพลังที่สุด กุมอำนาจเหนือ Lordaeron ไว้ด้วยกำמתรอันแข็งแกร่ง มีเพียงความช่วยเหลือจากกองทัพของ Garithos เท่านั้นที่ทำให้ Sylvanas วาดหวังจะโค่นล้มการปกครองของจ้าวแห่งความสยดสยองผู้ทรงอำนาจผู้นี้ และสยบเขาลงแทบเท้า เพื่อสถาปัตย์อิสรภาพของนางให้พ้นจาก Scourge ไปชั่วกาล
+}
+
+STRING 37
+{
+ทำลายฐานทัพสีม่วงของ Balnazzar
+}
+
+STRING 39
+{
+|cffffcc00ภารกิจหลัก|r
+Balnazzar
+  - ทำลายฐานทัพสีม่วงของ Balnazzar 
+}
+
+STRING 40
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+Balnazzar
+}
+
+STRING 44
+{
+พลังอำนาจใหม่ใน Lordaeron
+}
+
+STRING 45
+{
+ในวันถัดมา ณ ชานนครหลวงแห่ง Lordaeron Sylvanas และผองพันธมิตรเตรียมพร้อมเพื่อเข้าปิดล้อมแนวป้องกันอันแข็งแกร่งของ Balnazzar
+}
+
+STRING 46
+{
+มุมมองบัลลังก์กษัตริย์
+}
+
+STRING 47
+{
+คลังสมบัติแห่งนคร Lordaeron
+}
+
+STRING 179
+{
+กองกำลังกบฏจ้าวแห่งความสยดสยอง
+}
+
+STRING 180
+{
+กองกำลังของ Sylvanas
+}
+
+STRING 181
+{
+Alliance
+}
+
+STRING 184
+{
+ตำบันทึกเครา
+}
+
+STRING 185
+{
+Varimathras
+}
+
+STRING 187
+{
+แกรนด์จอมพล Garithos
+}
+
+STRING 189
+{
+Varimathras
+}
+
+STRING 191
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 193
+{
+แกรนด์จอมพล Garithos
+}
+
+STRING 195
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 197
+{
+Footman
+}
+
+STRING 199
+{
+แกรนด์จอมพล Garithos
+}
+
+STRING 213
+{
+แกรนด์จอมพล Garithos
+}
+
+STRING 215
+{
+Rifleman
+}
+
+STRING 217
+{
+Rifleman
+}
+
+STRING 219
+{
+|cff87ceeb ยูนิตพร้อมใช้งานแล้ว|r
+Dwarves - บัดนี้เจ้าสามารถสร้าง Workshop ได้แล้ว สิ่งก่อสร้างนี้ใช้ฝึกฝนและอัปเกรด Riflemen, Mortar Teams และ Siege Engines
+}
+
+STRING 220
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 222
+{
+Varimathras
+}
+
+STRING 224
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 226
+{
+Varimathras
+}
+
+STRING 228
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 230
+{
+Balnazzar
+}
+
+STRING 232
+{
+แกรนด์จอมพล Garithos
+}
+
+STRING 234
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 236
+{
+Varimathras
+}
+
+STRING 238
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 240
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 274
+{
+ท่านหญิง Sylvanas Windrunner
+}
+
+STRING 275
+{
+มาดูกันเถอะ ข้าทำให้พี่น้องของเจ้ากลายเป็นทาส และฉีกร่างของอีกคนจนแหลเหลว... อยากรู้จริง ๆ ว่าชะตากรรมของเจ้าจะเป็นอย่างไร, Balnazzar?
+}
+
+STRING 276
+{
+Balnazzar
+}
+
+STRING 277
+{
+ข้าจะตัดลิ้นเจ้าเสีย!
+}
+
+STRING 282
+{
+Balnazzar
+}
+
+STRING 283
+{
+อ๋อ เจ้าสัตว์เลี้ยงหัวดื้อของข้า Garithos ดูท่าเจ้าจะมีกระดูกสันหลังขึ้นมาบ้างตั้งแต่พบกันครั้งก่อนนะ
+}
+
+STRING 284
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 285
+{
+พลังจิตของเจ้าอาจหลอกข้าได้ในคราวก่อน แต่วันนี้ไม่มีวันนั้นอีกแล้ว! ข้ากับเจ้ามีบัญชีแค้นที่ต้องชำระกันให้สะสาง
+}
+
+STRING 290
+{
+Balnazzar
+}
+
+STRING 291
+{
+เจ้าทำให้ข้าผิดหวังเสียจริง น้องชาย Detheroc ผู้แสนน่าสงสัยคงถูกการทรยศของเจ้าเล่นงานเข้าแล้ว กล้าดียังไงถึงเรียกตัวเองว่า Nathrezim!
+}
+
+STRING 338
+{
+Varimathras
+}
+
+STRING 346
+{
+Varimathras
+}
+
+STRING 348
+{
+Varimathras
+}
+
+STRING 350
+{
+Varimathras
+}
+
+STRING 360
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 368
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 370
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 372
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 380
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 386
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 388
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 396
+{
+Sylvanas Windrunner
+}
+
+STRING 402
+{
+Sylvanas Windrunner
+}
+
+STRING 404
+{
+Sylvanas Windrunner
+}
+
+STRING 412
+{
+Varimathras
+}
+
+STRING 418
+{
+Varimathras
+}
+
+STRING 420
+{
+Varimathras
+}
+
+STRING 434
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 440
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 442
+{
+แกรนด์มาแชล Garithos
+}
+
+STRING 444
+{
+อสุรกายแห่งนคร Lordaeron
+}
+
+STRING 445
+{
+เศษซากของ Jacobs
+}
+
+STRING 462
+{
+Sylvanas Windrunner
+}
+
+STRING 472
+{
+Banshee
+}
+
+STRING 482
+{
+Banshee
+}
+
+STRING 484
+{
+Balnazzar
+}
+
+STRING 492
+{
+Balnazzar
+}
+
+STRING 494
+{
+Balnazzar
+}
+
+STRING 496
+{
+Balnazzar
+}
+
+STRING 506
+{
+Balnazzar
+}
+
+STRING 514
+{
+Balnazzar
+}
+
+STRING 516
+{
+Balnazzar
+}
+
+STRING 518
+{
+Balnazzar
+}
+
+STRING 520
+{
+ภูตผี
+}
+
+STRING 521
+{
+กระท่อมโคบอลต์
+}
+
+STRING 522
+{
+พลปืนเล็กยาวคนแคระ
+}
+
+STRING 524
+{
+พลปืนเล็กยาวคนแคระ
+}
+
+STRING 526
+{
+กองกำลังของ Balnazzar
+}
+
+STRING 527
+{
+Morbent Fell
+}
+
+STRING 528
+{
+Ras Splinterspine
+}
+
+STRING 529
+{
+กองกำลังภักดีต่อจ้าวแห่งความสยดสยอง
+}
+
+STRING 530
+{
+|cffffcc00ภารกิจเสริมล้มเหลว|r
+คนแคระแห่ง Ironforge
+}
+
+STRING 531
+{
+|cff32cd32คำใบ้|r - ช่วยเหลือเหล่าคนแคระเพื่อรับการป้องกันการโจมตีทางอากาศที่แข็งแกร่งยิ่งขึ้น
+}
+
+STRING 532
+{
+|cff32cd32คำใบ้|r - เครื่องยิงหินของ Garithos มีการอัปเกรด Barrage ซึ่งช่วยเพิ่มอานุภาพการยิงต่อต้านยูนิตบินของศัตรูได้อย่างมีประสิทธิภาพ
+}

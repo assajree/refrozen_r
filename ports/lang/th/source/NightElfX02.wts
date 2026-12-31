@@ -1,0 +1,510 @@
+STRING 1
+{
+NightElfX02
+}
+
+STRING 2
+{
+1
+}
+
+STRING 3
+{
+ฉากที่สอง: หมู่เกาะแห่งความพินาศ
+}
+
+STRING 4
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+กองกำลัง 1
+}
+
+STRING 8
+{
+ฉากที่สอง
+}
+
+STRING 9
+{
+หมู่เกาะแห่งความพินาศ
+}
+
+STRING 10
+{
+ในวันรุ่งขึ้น ณ ชายฝั่งของหมู่เกาะลึกลับ Maiev และเหล่าผู้คุมกฎของนางได้ตรวจตราซากโบราณสถานที่เก่าแก่ ทว่าช่างคุ้นเคยอย่างประหลาด
+}
+
+STRING 11
+{
+กองกำลัง 2
+}
+
+STRING 13
+{
+Maiev Shadowsong
+}
+
+STRING 17
+{
+พ่ายแพ้!
+}
+
+STRING 18
+{
+ตามหา Illidan
+}
+
+STRING 19
+{
+Illidan และกองกำลังของมันตั้งมั่นอยู่ ณ ที่ใดที่หนึ่งบนหมู่เกาะแห่งนี้ จงตามล่ามันและยุติการไล่ล่านี้เสียที
+}
+
+STRING 20
+{
+ตามหา Illidan
+}
+
+STRING 21
+{
+|cffffcc00ภารกิจหลัก|r
+ตามหา Illidan
+  - ตามหา Illidan
+}
+
+STRING 22
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ตามหา Illidan
+}
+
+STRING 23
+{
+สงบวิญญาณหลอน
+}
+
+STRING 24
+{
+Drak'thul กำลังถูกหลอนหลอกด้วยดวงวิญญาณของสหายร่วมรบที่ถูกเขาหักหลัง เจ้าต้องค้นหาและทำลายหลุมอัญเชิญที่เหล่าวิญญาณผุดขึ้นมา ภายในหลุมแห่งหนึ่งมีโบราณวัตถุที่เคยชุบชีวิตซากออร์คขึ้นมา จงนำโบราณวัตถุนั้นกลับไปให้ Drak'thul เพื่อแสดงให้เห็นว่าคำสาปได้สิ้นสุดลงแล้ว
+}
+
+STRING 25
+{
+ทำลายหลุมอัญเชิญทั้งสามแห่ง
+}
+
+STRING 26
+{
+นำโบราณวัตถุกระดูกกลับไปให้ Drak'thul
+}
+
+STRING 27
+{
+|cffffcc00ภารกิจเสริม|r
+สงบวิญญาณหลอน
+  - ทำลายหลุมอัญเชิญทั้งสามแห่ง
+  - นำโบราณวัตถุกระดูกกลับไปให้ Drak'thul
+}
+
+STRING 28
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+สงบวิญญาณหลอน
+  - |cff808080ทำลายหลุมอัญเชิญทั้งสามแห่ง (สำเร็จแล้ว)|r
+  - นำโบราณวัตถุกระดูกกลับไปให้ Drak'thul
+}
+
+STRING 29
+{
+|cffffcc00บรรลุภารกิจเสริม|r
+สงบวิญญาณหลอน
+}
+
+STRING 30
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของเจ้าถูกทำลายลงแล้ว
+}
+
+STRING 32
+{
+|cff32cd32คำแนะนำ|r - จงอย่าใช้สิ่งเสพติด
+}
+
+STRING 34
+{
+พ่ายแพ้!
+}
+
+STRING 36
+{
+ฤๅษี
+}
+
+STRING 37
+{
+กองกำลัง 3
+}
+
+STRING 42
+{
+Maiev Shadowsong
+}
+
+STRING 44
+{
+Maiev Shadowsong
+}
+
+STRING 48
+{
+Maiev Shadowsong
+}
+
+STRING 57
+{
+Naisha
+}
+
+STRING 59
+{
+Naisha
+}
+
+STRING 61
+{
+Naisha
+}
+
+STRING 63
+{
+Drak'thul
+}
+
+STRING 65
+{
+Maiev Shadowsong
+}
+
+STRING 67
+{
+Maiev Shadowsong
+}
+
+STRING 69
+{
+Drak'thul
+}
+
+STRING 71
+{
+Maiev Shadowsong
+}
+
+STRING 74
+{
+อสูรป่าดงดิบ
+}
+
+STRING 75
+{
+อัญเชิญอสูรป่าดงดิบ
+}
+
+STRING 76
+{
+ยูนิตประชิดระดับกลาง |n|n|cffffcc00โจมตีูนิตภาคพื้นดิน|r
+}
+
+STRING 77
+{
+|cff32cd32คำแนะนำ|r - สามารถซื้อเรือรบได้จากอู่ต่อเรือ Goblin
+}
+
+STRING 78
+{
+ผู้พิทักษ์ Naga
+}
+
+STRING 79
+{
+ผู้ทรยศได้หลบหนีเข้าไปใน Tomb of Sargeras แล้ว และพวกเราต้องตามไป การจะเข้าไปได้นั้น เจ้าต้องกำจัดสมุน Naga ของ Illidan ที่หน้าทางเข้าสุสานเสียก่อน
+}
+
+STRING 80
+{
+สังหาร Naga ที่เฝ้าทางเข้า Tomb of Sargeras
+}
+
+STRING 81
+{
+|cffffcc00ภารกิจหลัก|r
+ผู้พิทักษ์ Naga
+  - สังหาร Naga ที่เฝ้าทางเข้า Tomb of Sargeras
+}
+
+STRING 97
+{
+Maiev Shadowsong
+}
+
+STRING 98
+{
+ครั้งหนึ่งเคยมีต้นไม้ใหญ่ตั้งตระหง่าน ณ ที่แห่งนี้ ต้นแอสเพนคู่ที่เรียกว่า Boughs of Azshara การได้มองดูพวกมันคือการได้พบกับความสงบสุขและความอิ่มเอมใจอย่างแท้จริง บัดนี้พวกมันได้สูญสิ้นไปแล้ว พร้อมกับความหวังและและความฝันของผู้คนทั้งรุ่น
+}
+
+STRING 99
+{
+Maiev Shadowsong
+}
+
+STRING 100
+{
+ข้าจำที่นี่ได้ ที่นี่เคยเป็นหอสมุดอันยิ่งใหญ่แห่ง Izal-Shurah บัดนี้ไม่มีความรู้ใดหลงเหลืออยู่อีกแล้ว มีเพียงความฝันร้ายและเงาแห่งความเสียใจเท่านั้น
+}
+
+STRING 107
+{
+Maiev Shadowsong
+}
+
+STRING 108
+{
+Naga! ระวังตัวด้วยพี่น้องทั้งหลาย ไม่มีทางรู้เลยว่าพวกอสุรกายเหล่านี้เตรียมแผนการอะไรไว้ต้อนรับพวกเรา
+}
+
+STRING 109
+{
+Maiev Shadowsong
+}
+
+STRING 110
+{
+Naga อีกแล้ว! จงสังหารพวกมันให้สิ้นซาก เหล่าพี่น้อง!
+}
+
+STRING 113
+{
+Maiev Shadowsong
+}
+
+STRING 114
+{
+Naga! การปรากฏตัวของพวกมันที่นี่ถือเป็นการลบหลู่ธรรมชาติอย่างมหันต์!
+}
+
+STRING 115
+{
+Naga Myrmidon
+}
+
+STRING 116
+{
+พวก Night elf! จงฆ่าพวกมันให้หมดในนามแห่งองค์ราชินี!
+}
+
+STRING 117
+{
+Naga Myrmidon
+}
+
+STRING 119
+{
+Maiev Shadowsong
+}
+
+STRING 120
+{
+พวกอสรพิษชั่วช้ายังมีอีก! อย่าให้เหลือรอดไปได้แม้แต่ตัวเดียว!
+}
+
+STRING 121
+{
+Naga
+}
+
+STRING 122
+{
+Ash-thero-sauguine! Ba'anthalso-dorei!
+}
+
+STRING 123
+{
+Maiev Shadowsong
+}
+
+STRING 124
+{
+นั่นไง—พวกมันต้องเป็นภูตผีที่ออร์คเฒ่าคนนั้นกล่าวถึงแน่! พวกมันยังคงหวนคืนสู่สมรภูมิสุดท้ายราวกับยามมีชีวิตอยู่ช่างโหดเหี้ยมและกระหายเลือดไม่เปลี่ยนเลย
+}
+
+STRING 129
+{
+Maiev Shadowsong
+}
+
+STRING 131
+{
+Drak'thul
+}
+
+STRING 133
+{
+Maiev Shadowsong
+}
+
+STRING 135
+{
+Drak'thul
+}
+
+STRING 137
+{
+Maiev Shadowsong
+}
+
+STRING 139
+{
+Drak'thul
+}
+
+STRING 163
+{
+Illidan Stormrage
+}
+
+STRING 167
+{
+Illidan Stormrage
+}
+
+STRING 169
+{
+Naisha
+}
+
+STRING 171
+{
+Maiev Shadowsong
+}
+
+STRING 173
+{
+Maiev Shadowsong
+}
+
+STRING 175
+{
+หลุมอัญเชิญ
+}
+
+STRING 176
+{
+หลุมสีดำสนิทที่ให้กำเนิดนักรบโครงกระดูกออร์ค
+}
+
+STRING 177
+{
+สร้างหลุมอัญเชิญ
+}
+
+STRING 178
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ผู้พิทักษ์ Naga
+}
+
+STRING 180
+{
+กองกำลัง 4
+}
+
+STRING 216
+{
+กระท่อมของ Drak'thul
+}
+
+STRING 217
+{
+สร้างกระท่อม Mur'gul
+}
+
+STRING 218
+{
+กระท่อม Mur'gul
+}
+
+STRING 219
+{
+|cffffcc00พบความลับ|r
+คัมภีร์โบราณที่ซ่อนอยู่
+}
+
+STRING 228
+{
+|cff87ceebสิ่งก่อสร้างใหม่ใช้งานได้แล้ว|r
+Ancient of Wonders - เจ้าสามารถซื้อไอเทมจาก Ancient of Wonders ได้แล้ว
+}
+
+STRING 229
+{
+|cff32cd32คำแนะนำ|r - ยูนิตใดก็ได้สามารถจ้างกองกำลังจากค่ายทหารรับจ้างและอู่ต่อเรือ Goblin
+}
+
+STRING 230
+{
+|cff87ceebได้รับไอเทมใหม่|r - Robe of the Magi
+}
+
+STRING 231
+{
+Naga ของ Illidan
+}
+
+STRING 232
+{
+Watchers
+}
+
+STRING 233
+{
+Blackrock Clan
+}
+
+STRING 234
+{
+เผ่า Stormreaver
+}
+
+STRING 235
+{
+เผ่า Twilight's Hammer
+}
+
+STRING 236
+{
+|cff32cd32คำแนะนำ|r - ท่านสามารถซื้อเรือรบได้จากอู่ต่อเรือ Goblin Shipyard
+}
+
+STRING 237
+{
+|cff32cd32คำแนะนำ|r - ท่านสามารถซื้อเรือรบได้จากอู่ต่อเรือ Goblin Shipyard
+}
+
+STRING 238
+{
+กองกำลังจู่โจม Naga
+}
+
+STRING 239
+{
+กองคุ้มกันของ Illidan
+}
+
+STRING 240
+{
+(Diagonal 2 WITH PATHING)
+}

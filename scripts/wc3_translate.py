@@ -28,6 +28,9 @@ import re
 import signal
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -416,7 +419,7 @@ def load_config(config_file: Path = DEFAULT_CONFIG_JSON) -> dict:
         config["keys"] = keys
         config_file.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    model = config.get("model", "gemini-2.5-flash")
+    model = config.get("model", "gemini-3.8-flash")
     models = config.get("models") or [model]
     return {
         "model": model,
@@ -439,14 +442,12 @@ def _persist_day_limit(config_file: Path, index: int, val):
 
 
 class KeyRotator:
-    """Multi-key Gemini API rotator with 429 cooldown and daily quota tracking."""
+    """Multi-key Gemini API rotator with 429 cooldown and daily quota tracking (pure stdlib)."""
 
     def __init__(self, key_entries: list[dict], config_file: Path):
-        from google import genai
         self.config_file = config_file
         self.key_entries = key_entries
         self.keys = [e["key"] for e in key_entries]
-        self.clients = [genai.Client(api_key=k) for k in self.keys]
         self.current_index = 0
         self.cooldowns: dict[int, float] = {}
         self.fail_counts: dict[int, int] = {}
@@ -497,10 +498,10 @@ class KeyRotator:
             _persist_day_limit(self.config_file, idx, None)
         print(f"  [MODEL ROTATE] Reset key limits for fallback model: {model_name}")
 
-    def get_client(self):
+    def get_key(self):
         if self.all_day_limited():
             return None, -1
-        n = len(self.clients)
+        n = len(self.keys)
         now = time.time()
         for _ in range(n):
             idx = self.current_index % n
@@ -508,7 +509,7 @@ class KeyRotator:
                 self.current_index = (self.current_index + 1) % n
                 continue
             if now >= self.cooldowns.get(idx, 0):
-                return self.clients[idx], idx
+                return self.keys[idx], idx
             self.current_index = (self.current_index + 1) % n
         avail = [i for i in range(n) if i not in self.day_limited]
         if not avail:
@@ -519,14 +520,48 @@ class KeyRotator:
             print(f"  [WAIT] All keys cooling down; waiting {wait_s:.0f}s for {self.name(earliest)}...")
             time.sleep(wait_s)
         self.current_index = earliest
-        return self.clients[earliest], earliest
+        return self.keys[earliest], earliest
 
 
-def translate_batch(rotator: KeyRotator, model_name: str, batch: dict[str, str], context_note: str) -> dict[str, str]:
-    from google.genai.types import HarmBlockThreshold, HarmCategory, SafetySetting
+def _gemini_generate_json(api_key: str, model_name: str, prompt: str) -> str:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{urllib.parse.quote(model_name, safe='')}:generateContent"
+        f"?key={urllib.parse.quote(api_key, safe='')}"
+    )
+    payload = {
+        "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.35,
+        },
+        "safetySettings": [
+            {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE"},
+            {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    cands = body.get("candidates") or []
+    if not cands:
+        raise RuntimeError(f"Empty candidates: {str(body)[:200]}")
+    parts = cands[0].get("content", {}).get("parts") or []
+    return "".join(p.get("text", "") for p in parts).strip()
 
+
+def translate_batch(rotator: KeyRotator, model_name: str, batch: dict[str, str], context_note: str) -> tuple[dict[str, str], bool]:
+    """Returns (translated_dict, model_overloaded_503)."""
     if rotator.all_day_limited():
-        return {}
+        return {}, False
 
     prompt = (
         f"Context: {context_note}\n"
@@ -535,41 +570,49 @@ def translate_batch(rotator: KeyRotator, model_name: str, batch: dict[str, str],
         + json.dumps(batch, ensure_ascii=False, indent=2)
     )
 
-    safety = [
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_HARASSMENT, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold=HarmBlockThreshold.BLOCK_NONE),
-    ]
-
+    consec_503 = 0
     for _ in range(len(rotator.keys) + 2):
-        client, kidx = rotator.get_client()
-        if client is None:
-            return {}
+        api_key, kidx = rotator.get_key()
+        if api_key is None:
+            return {}, False
         try:
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config={
-                    "system_instruction": SYSTEM_INSTRUCTION,
-                    "response_mime_type": "application/json",
-                    "temperature": 0.35,
-                    "safety_settings": safety,
-                },
-            )
-            raw = (resp.text or "").strip()
+            raw = _gemini_generate_json(api_key, model_name, prompt)
             if raw.startswith("```"):
                 raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL)
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
                 rotator.mark_success(kidx)
-                return {str(k): str(v) for k, v in parsed.items() if k in batch}
+                return {str(k): str(v) for k, v in parsed.items() if k in batch}, False
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")[:200]
+            except Exception:
+                pass
+            print(f"  [HTTP {e.code}] {rotator.name(kidx)} ({model_name}): {err_body}")
+            if e.code in (402, 403):
+                rotator.mark_day_limit(kidx)
+                rotator.current_index = (kidx + 1) % len(rotator.keys)
+                continue
+            if e.code == 503:
+                consec_503 += 1
+                rotator.mark_failed(kidx, is_rate_limit=False, cooldown_s=10)
+                if consec_503 >= 2:
+                    return {}, True
+                continue
+            is_429 = (e.code == 429) or ("RESOURCE_EXHAUSTED" in err_body) or ("quota" in err_body.lower())
+            rotator.mark_failed(kidx, is_rate_limit=is_429, cooldown_s=60 if is_429 else 15)
         except Exception as e:
             msg = str(e)
             is_429 = "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower()
-            print(f"  [ERR] {rotator.name(kidx)} ({model_name}): {msg[:160]}")
-            rotator.mark_failed(kidx, is_rate_limit=is_429, cooldown_s=60 if is_429 else 15)
-    return {}
+            is_timeout = "timed out" in msg.lower() or "timeout" in msg.lower()
+            print(f"  [ERR] {rotator.name(kidx)} ({model_name}): {msg[:180]}")
+            rotator.mark_failed(kidx, is_rate_limit=is_429, cooldown_s=60 if is_429 else 10)
+            if is_timeout:
+                consec_503 += 1
+                if consec_503 >= 2:
+                    return {}, True
+    return {}, consec_503 >= 2
 
 
 # ---- Cache Helpers & Commands -----------------------------------------------
@@ -675,23 +718,30 @@ def cmd_translate(args):
             camp_name = chunk[0][1]["campaign"]
             ctx_note = f"Campaign={camp_name}, Map/File={map_id} (ordered dialogue/quests)"
 
-            model_name = models[model_idx]
-            print(f"\n[BATCH {done_batches + 1}] {camp_name}/{map_id} ({len(chunk)} entries) using {model_name}...")
-            res = translate_batch(rotator, model_name, batch_dict, ctx_note)
-
-            # Model rotation if all keys hit daily limit
-            if not res and rotator.all_day_limited() and cfg["model_rotate"]:
-                if model_idx + 1 < len(models):
-                    model_idx += 1
-                    rotator.reset_for_model(models[model_idx])
-                    res = translate_batch(rotator, models[model_idx], batch_dict, ctx_note)
-                else:
-                    print("[STOP] All models and API keys exhausted for today.")
-                    return
+            res = {}
+            while not res:
+                model_name = models[model_idx]
+                print(f"\n[BATCH {done_batches + 1}] {camp_name}/{map_id} ({len(chunk)} entries) using {model_name}...")
+                res, overloaded_503 = translate_batch(rotator, model_name, batch_dict, ctx_note)
+                if res:
+                    break
+                if cfg["model_rotate"] and model_idx + 1 < len(models):
+                    if overloaded_503:
+                        model_idx += 1
+                        print(f"  [503 FALLBACK] Switching overloaded model -> {models[model_idx]}")
+                        continue
+                    if rotator.all_day_limited():
+                        model_idx += 1
+                        rotator.reset_for_model(models[model_idx])
+                        continue
+                break
 
             if not res:
-                print("[WARN] Empty batch result; stopping to avoid skipping entries.")
-                return
+                if rotator.all_day_limited():
+                    print("[STOP] All models and API keys exhausted daily quota.")
+                    sys.exit(3)
+                print("[WARN] All models temporarily overloaded (503/timeout); stopping batch for retry.")
+                sys.exit(2)
 
             saved = 0
             for k, v in chunk:

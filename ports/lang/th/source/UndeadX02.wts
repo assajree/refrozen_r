@@ -1,0 +1,354 @@
+STRING 1
+{
+UndeadX02
+}
+
+STRING 2
+{
+1
+}
+
+STRING 3
+{
+ฉากที่สอง: หลบหนีจาก Lordaeron
+}
+
+STRING 4
+{
+Blizzard Entertainment
+}
+
+STRING 12
+{
+พ่ายแพ้!
+}
+
+STRING 13
+{
+ทางหนีของกษัตริย์
+}
+
+STRING 14
+{
+เมื่อกองกำลังของพวก จ้าวแห่งความสยดสยอง ใกล้เข้ามา Arthas จำต้องรีบถอยทัพออกจากเมืองโดยพลัน
+}
+
+STRING 15
+{
+พา Arthas ไปยังจุดออกจากเมือง
+}
+
+STRING 16
+{
+|cffffcc00ภารกิจหลัก|r
+ทางหนีของกษัตริย์
+  - พา Arthas ไปยังจุดออกจากเมือง
+  - Arthas ต้องรอดชีวิต
+}
+
+STRING 17
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ทางหนีของกษัตริย์
+}
+
+STRING 25
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Arthas ถูกสังหารแล้ว
+}
+
+STRING 27
+{
+|cff32cd32คำใบ้|r - จงอย่าเสพยา
+}
+
+STRING 29
+{
+พ่ายแพ้!
+}
+
+STRING 33
+{
+ฉากที่สอง
+}
+
+STRING 36
+{
+หลบหนีจาก Lordaeron
+}
+
+STRING 38
+{
+Zombie Master
+}
+
+STRING 39
+{
+Lesser Zombie
+}
+
+STRING 40
+{
+Kel'Thuzad
+}
+
+STRING 42
+{
+Wall Fountain NO PATHING
+}
+
+STRING 46
+{
+Archway (City) NO PATHING
+}
+
+STRING 49
+{
+Fence Long TILTING
+}
+
+STRING 50
+{
+Bloodfeast
+}
+
+STRING 52
+{
+King Arthas
+}
+
+STRING 56
+{
+Detheroc
+}
+
+STRING 60
+{
+Balnazzar
+}
+
+STRING 88
+{
+Shade
+}
+
+STRING 89
+{
+ข้ามีชีวิตอยู่เพื่อรับใช้ท่านเท่านั้น องค์กษัตริย์ Arthas
+}
+
+STRING 124
+{
+Crypt Fiend
+}
+
+STRING 151
+{
+Arthas ต้องรอดชีวิต
+}
+
+STRING 162
+{
+เซอร์ไพรส์ Meat Wagon
+}
+
+STRING 163
+{
+หอคอยพวกนั้นยากที่จะฝ่าไปได้โดยไม่สูญเสียกำลังพลมหาศาล จงบุกเข้าไปในคลังแสงและยึด Meat Wagon ที่นั่นเพื่อเร่งทำลายหอคอยเสีย
+}
+
+STRING 164
+{
+สังหารทหารยามแห่งคลังแสง
+}
+
+STRING 165
+{
+ช่วยเหลือ Meat Wagons
+}
+
+STRING 166
+{
+|cffffcc00ภารกิจเสริม|r
+ความลับแห่ง Meat Wagon
+  - สังหารทหารยามแห่งคลังแสง
+  - ช่วยเหลือ Meat Wagons
+}
+
+STRING 167
+{
+|cffffcc00เสร็จสิ้นภารกิจเสริม|r
+ความลับแห่ง Meat Wagon
+}
+
+STRING 168
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+ความลับแห่ง Meat Wagon
+  - |cff808080สังหารทหารยามแห่งคลังแสง (เสร็จสิ้น)|r
+  - ช่วยเหลือ Meat Wagons
+}
+
+STRING 182
+{
+เช้าวันต่อมา ณ บริเวณเขตพระราชวัง กษัตริย์ Arthas และพ่อบ้านคู่ใจ Kel'Thuzad ร่วมหารือถึงคำเตือนอันเร่งด่วนจากราชันย์ลิช
+}
+
+STRING 192
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 194
+{
+กษัตริย์ Arthas
+}
+
+STRING 197
+{
+กำแพงเตี้ย (แนวตั้ง) เดินผ่านได้
+}
+
+STRING 199
+{
+|cffffcc00พบความลับ|r
+}
+
+STRING 200
+{
+กองทัพ Scourge
+}
+
+STRING 201
+{
+กองกำลังของ Sylvanas
+}
+
+STRING 202
+{
+กองกำลังกบฏแห่ง Dreadlord
+}
+
+STRING 203
+{
+กองกำลัง 1
+}
+
+STRING 204
+{
+กองกำลัง 2
+}
+
+STRING 207
+{
+กษัตริย์ Arthas
+}
+
+STRING 209
+{
+กษัตริย์ Arthas
+}
+
+STRING 211
+{
+Rune of the Revenant
+}
+
+STRING 212
+{
+ซื้อ Rune of the Revenant
+}
+
+STRING 237
+{
+Lesser Flesh Golem
+}
+
+STRING 238
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+ความลับแห่ง Meat Wagon
+  - สังหารทหารยามแห่งคลังแสง
+  - |cff808080ช่วยเหลือ Meat Wagons (เสร็จสิ้น)|r
+}
+
+STRING 239
+{
+กษัตริย์ Arthas
+}
+
+STRING 241
+{
+(กำหนดเอง)
+}
+
+STRING 242
+{
+(กำหนดเอง)
+}
+
+STRING 243
+{
+มหาจอมขมังเวทแห่งความตาย
+}
+
+STRING 244
+{
+(กำหนดเส้นทางเอง)
+}
+
+STRING 245
+{
+(กำหนดเองได้)
+}
+
+STRING 246
+{
+ประตูเมือง
+}
+
+STRING 247
+{
+กษัตริย์ Arthas
+}
+
+STRING 249
+{
+กษัตริย์ Arthas
+}
+
+STRING 251
+{
+Banshee
+}
+
+STRING 261
+{
+งานเลี้ยงโลหิต
+}
+
+STRING 263
+{
+(แนวนอน) ไม่มีเส้นทาง
+}
+
+STRING 264
+{
+ทางออกเมือง
+}
+
+STRING 269
+{
+กษัตริย์ Arthas
+}
+
+STRING 273
+{
+กษัตริย์ Arthas
+}
+
+STRING 276
+{
+แท่นหิน
+}

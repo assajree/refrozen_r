@@ -1284,7 +1284,7 @@ menu_language() {
         cur=$(cfg_get "$CFG_FILE" language "en")
         dlg_menu_sub "Language" "Current language: $cur (Thai uses Allow Local Files override)" "$cur" \
             "en" "English (Original Game Text)" \
-            "th" "Thai (RoC Prologue Ch.1 PoC)"
+            "th" "Thai (Full RoC + TFT Campaigns)"
         rc=$?
         if [ "$rc" -eq 3 ]; then return; fi
         if [ "$rc" -ne 0 ]; then exit 0; fi
@@ -1292,7 +1292,7 @@ menu_language() {
         cfg_set "$CFG_FILE" language "$sel"
         case "$sel" in
             en) dlg_msg "Language Updated" "Language set to English (original game text, Allow Local Files off)." ;;
-            th) dlg_msg "Language Updated" "Language set to Thai (RoC Prologue Ch.1 PoC enabled on next launch)." ;;
+            th) dlg_msg "Language Updated" "Language set to Thai (Full RoC + TFT Campaigns enabled on next launch)." ;;
         esac
     done
 }

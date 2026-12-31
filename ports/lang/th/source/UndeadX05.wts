@@ -1,0 +1,566 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 3
+{
+UndeadX05
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+บทที่ห้า: ความร่วงหล่นของจ้าวแห่งความสยดสยอง
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่ห้า
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งก่อสร้างทั้งหมดของเจ้าถูกทำลายลงแล้ว
+}
+
+STRING 20
+{
+พ่ายแพ้!
+}
+
+STRING 29
+{
+Sylvanas Windrunner
+}
+
+STRING 31
+{
+Varimathras
+}
+
+STRING 35
+{
+Detheroc
+}
+
+STRING 36
+{
+Detheroc ซ่อนตัวอยู่ภายในกำแพงเมือง โดยหลงเชื่อว่ามนุษย์ผู้รับใช้ของมันอย่าง Garithos จะปกป้องมันได้ จงแสดงให้มันเห็นถึงความโง่เขลาในการฝากชีวิตไว้กับผู้อื่น ด้วยการบดขยี้พวกมันทั้งคู่เสีย
+}
+
+STRING 37
+{
+ทำลายฐานของ Detheroc
+}
+
+STRING 39
+{
+|cffffcc00ภารกิจหลัก|r
+Detheroc
+  - ทำลายฐานของ Detheroc
+  - ทำลายฐานของ Garithos
+}
+
+STRING 40
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+Detheroc
+}
+
+STRING 49
+{
+ความร่วงหล่นของจ้าวแห่งความสยดสยอง
+}
+
+STRING 53
+{
+Varimathras
+}
+
+STRING 55
+{
+Sylvanas Windrunner
+}
+
+STRING 57
+{
+Varimathras
+}
+
+STRING 59
+{
+Sylvanas Windrunner
+}
+
+STRING 61
+{
+Varimathras
+}
+
+STRING 63
+{
+Sylvanas Windrunner
+}
+
+STRING 65
+{
+Varimathras
+}
+
+STRING 67
+{
+Sylvanas Windrunner
+}
+
+STRING 69
+{
+Sylvanas Windrunner
+}
+
+STRING 73
+{
+เวลาที่เหลือ
+}
+
+STRING 74
+{
+Varimathras
+}
+
+STRING 76
+{
+ณ ช่วงเวลาเดียวกันนั้น กลับไปยัง Plaguelands ทาง Sylvanas และเหล่าบริวารผู้จงรักภักดีกำลังวางแผนจู่โจมสายฟ้าแลบเพื่อโค่นอำนาจของเหล่าจ้าวแห่งความสยดสยอง
+}
+
+STRING 77
+{
+น้ำพุ (เล็ก)
+}
+
+STRING 78
+{
+น้ำพุ (ใหญ่)
+}
+
+STRING 79
+{
+พุ่มไม้ (ดำ)
+}
+
+STRING 80
+{
+กำแพงเตี้ย (แนวนอน ไม่มีเส้นทางเดิน)
+}
+
+STRING 81
+{
+Banshee
+}
+
+STRING 83
+{
+Footman
+}
+
+STRING 85
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 87
+{
+Sylvanas Windrunner
+}
+
+STRING 89
+{
+Sylvanas Windrunner
+}
+
+STRING 91
+{
+Varimathras
+}
+
+STRING 93
+{
+Varimathras
+}
+
+STRING 95
+{
+|cff32cd32คำแนะนำ|r - ใช้ Banshee เข้าสิงร่าง Mortar Team
+
+}
+
+STRING 96
+{
+ท่านแม่ทัพใหญ่ Garithos
+}
+
+STRING 98
+{
+Sylvanas Windrunner
+}
+
+STRING 100
+{
+ท่านแม่ทัพใหญ่ Garithos
+}
+
+STRING 104
+{
+Sylvanas Windrunner
+}
+
+STRING 106
+{
+ท่านแม่ทัพใหญ่ Garithos
+}
+
+STRING 110
+{
+Sylvanas Windrunner
+}
+
+STRING 112
+{
+ท่านแม่ทัพใหญ่ Garithos
+}
+
+STRING 114
+{
+Varimathras
+}
+
+STRING 116
+{
+Sylvanas Windrunner
+}
+
+STRING 118
+{
+Varimathras
+}
+
+STRING 120
+{
+Sylvanas Windrunner
+}
+
+STRING 124
+{
+Footman
+}
+
+STRING 125
+{
+ฆ่าพวกมันเพื่อเจ้านาย!
+}
+
+STRING 126
+{
+Footman
+}
+
+STRING 127
+{
+เอ่อ... ตกลงว่าพวกเราต้องสู้กับใครนะ?
+}
+
+STRING 128
+{
+Footman
+}
+
+STRING 129
+{
+เพื่อท่านลอร์ด Garith--ท่านลอร์ด Detheroc!
+}
+
+STRING 130
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 131
+{
+กำจัดพวกอวดดีในนามของ Detheroc!
+}
+
+STRING 132
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 133
+{
+สตรีแห่งความมืดอยู่ที่นี่แล้ว! เราต้องผลักดันกองทัพของนางกลับไป!
+}
+
+STRING 134
+{
+จอมขมังเวทแห่งความตาย
+}
+
+STRING 135
+{
+พวกเราถูกโจมตี!
+}
+
+STRING 136
+{
+Sylvanas Windrunner
+}
+
+STRING 138
+{
+Sylvanas Windrunner
+}
+
+STRING 140
+{
+Sylvanas Windrunner
+}
+
+STRING 142
+{
+Sylvanas Windrunner
+}
+
+STRING 144
+{
+Detheroc
+}
+
+STRING 146
+{
+Detheroc
+}
+
+STRING 148
+{
+Detheroc
+}
+
+STRING 150
+{
+Detheroc
+}
+
+STRING 152
+{
+Grand Marshal Garithos
+}
+
+STRING 154
+{
+Grand Marshal Garithos
+}
+
+STRING 156
+{
+Grand Marshal Garithos
+}
+
+STRING 158
+{
+Grand Marshal Garithos
+}
+
+STRING 160
+{
+Sylvanas Windrunner
+}
+
+STRING 161
+{
+การพินาศของพวกมนุษย์ทำให้ข้าสะใจไม่น้อย แต่ Detheroc ต่างหากคือภัยคุกคามที่แท้จริง เรื่องนี้ยังไม่จบจนกว่ามันจะนอนตายอยู่แทบเท้าของข้า
+}
+
+STRING 166
+{
+Sylvanas Windrunner
+}
+
+STRING 176
+{
+หลับใหลชั่วนิรันดร์ (พิเศษ)
+}
+
+STRING 177
+{
+Footman
+}
+
+STRING 203
+{
+Sylvanas Windrunner
+}
+
+STRING 204
+{
+เจ้าคงเป็นมนุษย์ที่คุมกองทัพสวะพวกนี้สินะ
+}
+
+STRING 207
+{
+Grand Marshal Garithos
+}
+
+STRING 208
+{
+ข้าคือ Garithos ผู้ปฏิญาณว่าจะปกป้องนายเหนือหัวด้วยชีวิต!
+}
+
+STRING 211
+{
+Sylvanas Windrunner
+}
+
+STRING 212
+{
+เจ้ามันช่างน่าเวทนาและสับสนสิ้นดี
+}
+
+STRING 213
+{
+Detheroc
+}
+
+STRING 214
+{
+คนทรยศ! เจ้าหักหลังพวกเราได้อย่างไร? เราน่าจะได้ปกครองดินแดนนี้ด้วยกันแท้ๆ!
+}
+
+STRING 215
+{
+Varimathras
+}
+
+STRING 216
+{
+Sylvanas มีพลังมากกว่าที่เจ้าจะรู้ พี่ชาย ข้าขอเลือกเสี่ยงไปกับนางดีกว่า
+}
+
+STRING 217
+{
+Footman
+}
+
+STRING 218
+{
+แด่ท่านลอร์ด Detheroc!
+}
+
+STRING 219
+{
+(Detheroc)
+}
+
+STRING 220
+{
+ทำลายฐานทัพของ Garithos
+}
+
+STRING 221
+{
+|cffffcc00อัปเดตเควสต์หลัก|r
+Detheroc
+  - |cff808080ทำลายฐานทัพของ Detheroc (สำเร็จแล้ว)|r
+  - ทำลายฐานทัพของ Garithos
+}
+
+STRING 222
+{
+|cffffcc00อัปเดตเควสต์หลัก|r
+Detheroc
+  - ทำลายฐานทัพของ Detheroc
+  - |cff808080ทำลายฐานทัพของ Garithos (สำเร็จแล้ว)|r
+}
+
+STRING 223
+{
+|cff32cd32คำแนะนำ|r - สร้างยูนิตเพิ่มเติมเพื่อเสริมกำลังในการโจมตี
+
+}
+
+STRING 224
+{
+|cff32cd32คำแนะนำ|r - ใช้ Banshee เข้าสิงร่าง Mortar Team
+
+}
+
+STRING 280
+{
+|cff32cd32คำแนะนำ|r - ใช้ Scroll of Town Portal ของ Varimathras เพื่อเทเลพอร์ตกองทัพกลับสู่ฐาน
+}
+
+STRING 281
+{
+กองกำลังศัตรูกำลังหลับใหล
+}
+
+STRING 282
+{
+|cffff0000กองกำลังศัตรูตื่นแล้ว!|r
+}
+
+STRING 283
+{
+การโจมตีสายฟ้าแลบ
+}
+
+STRING 284
+{
+กองกำลังของ Detheroc และ Garithos กำลังหลับใหล เปิดโอกาสให้เจ้าบุกจู่โจมฐานทัพได้โดยไม่ต้องห่วงเรื่องกำลังเสริม จงลงมือให้รวดเร็วและทำลายล้างศัตรูให้ได้มากที่สุดก่อนที่ฐานทั้งหมดจะรู้ตัว
+}
+
+STRING 285
+{
+ทำลายกองกำลังศัตรูที่กำลังหลับใหล
+}
+
+STRING 286
+{
+|cffffcc00เควสต์หลัก|r
+การโจมตีสายฟ้าแลบ
+  - ทำลายกองกำลังศัตรูที่กำลังหลับใหล
+}
+
+STRING 287
+{
+|cffffcc00เควสต์หลักสำเร็จ|r
+การโจมตีสายฟ้าแลบ
+}
+
+STRING 288
+{
+Alliance
+}
+
+STRING 289
+{
+กองกำลังของ Sylvanas
+}
+
+STRING 290
+{
+กองกำลังของ Detheroc
+}
+
+STRING 291
+{
+Sylvanas
+}

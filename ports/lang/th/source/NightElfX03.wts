@@ -1,0 +1,813 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 3
+{
+NightElfX03
+}
+
+STRING 4
+{
+1
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่สาม
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Maiev ถูกสังหารแล้ว
+}
+
+STRING 22
+{
+|cff32cd32คำแนะนำ|r - ใช้ความสามารถ Blink ของ Maiev เพื่อข้ามผ่านหลุมลึกและสิ่งกีดขวาง
+}
+
+STRING 29
+{
+Naisha
+}
+
+STRING 31
+{
+Maiev Shadowsong
+}
+
+STRING 35
+{
+ตามล่า Illidan
+}
+
+STRING 36
+{
+แผนการชั่วร้ายของ Illidan นำพาเขาดำดิ่งสู่สุสานแห่ง Sargeras เจ้าต้องตามหาผู้ทรยศและเปิดโปงจุดประสงค์ของมัน
+}
+
+STRING 37
+{
+ค้นหา Illidan
+}
+
+STRING 39
+{
+|cffffcc00ภารกิจหลัก|r
+ตามล่า Illidan
+  - ค้นหา Illidan
+  - Maiev ต้องรอดชีวิต
+}
+
+STRING 40
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+ตามล่า Illidan
+}
+
+STRING 42
+{
+สุสานแห่ง Sargeras
+}
+
+STRING 44
+{
+ผู้พิทักษ์สุสาน
+}
+
+STRING 45
+{
+สุสานแห่ง Sargeras
+}
+
+STRING 46
+{
+เมื่อผนังสุสานเริ่มพังทลาย เวลาจึงเหลือน้อยเต็มที Maiev ต้องใช้ความสามารถ Blink เพื่อไปยังปากทางออกและหลบหนี ก่อนที่สุสานที่กำลังถล่มจะกลายเป็นหลุมศพของนางเอง
+}
+
+STRING 47
+{
+พา Maiev ไปยังทางเข้าสุสาน
+}
+
+STRING 48
+{
+Maiev ต้องรอดชีวิต
+}
+
+STRING 49
+{
+Maiev ต้องรอดชีวิต
+}
+
+STRING 50
+{
+|cffffcc00ภารกิจหลัก|r
+หลบหนีจากสุสาน
+  - พา Maiev ไปยังทางเข้าสุสาน
+  - Maiev ต้องรอดชีวิต
+}
+
+STRING 51
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+หลบหนีจากสุสาน
+}
+
+STRING 81
+{
+Maiev Shadowsong
+}
+
+STRING 83
+{
+Naisha
+}
+
+STRING 85
+{
+Maiev Shadowsong
+}
+
+STRING 87
+{
+Maiev Shadowsong
+}
+
+STRING 89
+{
+Gul'dan
+}
+
+STRING 91
+{
+Gul'dan
+}
+
+STRING 93
+{
+Gul'dan
+}
+
+STRING 98
+{
+|cffffcc00ภารกิจหลักล้มเหลว|r
+หลบหนีจากสุสาน
+}
+
+STRING 101
+{
+Coral Elemental
+}
+
+STRING 102
+{
+ผู้ซัดเมือก
+}
+
+STRING 103
+{
+จอมซัดเมือก
+}
+
+STRING 107
+{
+ผู้พิทักษ์โครงกระดูก
+}
+
+STRING 115
+{
+สิ่งกีดขวาง
+}
+
+STRING 116
+{
+พี่น้อง Night Elf ของเจ้าได้ค้นพบเส้นทางหลายสายที่มุ่งสู่ Tomb of Sargeras ยังเหลือแนวหินกีดขวางอีกเพียงไม่กี่แห่งระหว่าง Maiev และเหล่านักรบของนาง จงทำลายสิ่งกีดขวางเหล่านั้นเสีย นางจะได้ไปสมทบกับกองทหารของตนได้
+}
+
+STRING 117
+{
+ทำลายแนวหินกีดขวาง
+}
+
+STRING 119
+{
+|cffffcc00เควสต์เสริม|r
+สิ่งกีดขวาง
+  - ทำลายแนวหินกีดขวาง
+}
+
+STRING 120
+{
+|cffffcc00บรรลุเควสต์เสริม|r
+สิ่งกีดขวาง
+}
+
+STRING 126
+{
+พลธนูโครงกระดูก Orc
+}
+
+STRING 137
+{
+เจ้าแห่งมหามืด
+}
+
+STRING 138
+{
+Maiev Shadowsong
+}
+
+STRING 140
+{
+Illidan Stormrage
+}
+
+STRING 142
+{
+Illidan Stormrage
+}
+
+STRING 144
+{
+Maiev Shadowsong
+}
+
+STRING 146
+{
+Illidan Stormrage
+}
+
+STRING 148
+{
+Illidan Stormrage
+}
+
+STRING 150
+{
+Maiev Shadowsong
+}
+
+STRING 152
+{
+Illidan Stormrage
+}
+
+STRING 154
+{
+Maiev Shadowsong
+}
+
+STRING 156
+{
+Naisha
+}
+
+STRING 160
+{
+Maiev Shadowsong
+}
+
+STRING 162
+{
+Maiev Shadowsong
+}
+
+STRING 164
+{
+Maiev Shadowsong
+}
+
+STRING 166
+{
+ท่านหญิง Vashj
+}
+
+STRING 168
+{
+ท่านหญิง Vashj
+}
+
+STRING 170
+{
+Maiev Shadowsong
+}
+
+STRING 172
+{
+ท่านหญิง Vashj
+}
+
+STRING 174
+{
+Maiev Shadowsong
+}
+
+STRING 176
+{
+ท่านหญิง Vashj
+}
+
+STRING 178
+{
+Maiev Shadowsong
+}
+
+STRING 180
+{
+Gul'dan
+}
+
+STRING 182
+{
+Gul'dan
+}
+
+STRING 184
+{
+Gul'dan
+}
+
+STRING 186
+{
+Naisha
+}
+
+STRING 188
+{
+Maiev Shadowsong
+}
+
+STRING 192
+{
+Maiev Shadowsong
+}
+
+STRING 194
+{
+Naisha
+}
+
+STRING 198
+{
+Gul'dan
+}
+
+STRING 202
+{
+Maiev Shadowsong
+}
+
+STRING 220
+{
+Maiev Shadowsong
+}
+
+STRING 222
+{
+Naisha
+}
+
+STRING 223
+{
+นางดูคล้ายเผ่า Naga เสียมากกว่าพวกเรา... พวกลงทัณฑ์อสรพิษโสมมเหล่านั้นจะมีเหตุผลอันใดที่จะบูชาองค์ราชินีของพวกเรา?
+}
+
+STRING 226
+{
+Maiev Shadowsong
+}
+
+STRING 230
+{
+Maiev Shadowsong
+}
+
+STRING 232
+{
+Pit Lord
+}
+
+STRING 233
+{
+|cff32cd32คำแนะนำ|r - ใช้ความสามารถ Blink ของ Maiev เพื่อหลบหลีกอันตรายและหนีเอาตัวรอดให้เร็วขึ้น
+}
+
+STRING 237
+{
+|cffffcc00ภารกิจเสริมล้มเหลว|r
+สิ่งกีดขวาง
+}
+
+STRING 243
+{
+พวก Orc กลายพันธุ์แห่งความตายอีกแล้ว!
+}
+
+STRING 245
+{
+Gul'dan นำพาพวกมันไปสู่ความตายอย่างมืดบอด แต่กระนั้น พวกมันก็ยังกระหายการแก้แค้น
+}
+
+STRING 327
+{
+The Shadow Orb
+}
+
+STRING 328
+{
+เมื่อร่างอันน่าสังเวชของ Gul'dan ถูกฉีกกระชากเป็นชิ้น ๆ โดยเหล่าผู้พิทักษ์ปีศาจแห่งสุสาน โบวัตถุอันเป็นที่ปรารถนาที่สุดของมันก็ได้แตกสลาย The Shadow Orb โบวัตถุที่ถูกหล่อหลอมโดยสภา Shadow Council เอง ได้แตกออกเป็น 10 ชิ้นส่วน จงตามหาชิ้นส่วนที่หายไปและประกอบมันขึ้นมาใหม่ ทุกครั้งที่พบชิ้นส่วน พลังของ Orb จะยิ่งเพิ่มทวีคูณ
+}
+
+STRING 329
+{
+ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 1 จาก 10)
+}
+
+STRING 330
+{
+|cffffcc00ภารกิจเสริม|r
+The Shadow Orb
+  - ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 1 จาก 10)
+}
+
+STRING 331
+{
+|cffffcc00ภารกิจเสริมสำเร็จ|r
+The Shadow Orb
+}
+
+STRING 333
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+The Shadow Orb
+  - ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 2 จาก 10)
+}
+
+STRING 334
+{
+ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 2 จาก 10)
+}
+
+STRING 335
+{
+ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 3 จาก 10)
+}
+
+STRING 336
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+The Shadow Orb
+  - ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 3 จาก 10)
+}
+
+STRING 337
+{
+ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 4 จาก 10)
+}
+
+STRING 338
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+The Shadow Orb
+  - ค้นหาชิ้นส่วน The Shadow Orb (พบแล้ว 4 จาก 10)
+}
+
+STRING 339
+{
+ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 5 จาก 10 ชิ้น)
+}
+
+STRING 340
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+Shadow Orb
+  - ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 5 จาก 10 ชิ้น)
+}
+
+STRING 341
+{
+ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 6 จาก 10 ชิ้น)
+}
+
+STRING 342
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+Shadow Orb
+  - ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 6 จาก 10 ชิ้น)
+}
+
+STRING 343
+{
+ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 7 จาก 10 ชิ้น)
+}
+
+STRING 344
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+Shadow Orb
+  - ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 7 จาก 10 ชิ้น)
+}
+
+STRING 345
+{
+ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 8 จาก 10 ชิ้น)
+}
+
+STRING 346
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+Shadow Orb
+  - ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 8 จาก 10 ชิ้น)
+}
+
+STRING 347
+{
+ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 9 จาก 10 ชิ้น)
+}
+
+STRING 348
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+Shadow Orb
+  - ค้นหาชิ้นส่วน Shadow Orb (พบแล้ว 9 จาก 10 ชิ้น)
+}
+
+STRING 349
+{
+ค้นหาชิ้นส่วน Shadow Orb
+}
+
+STRING 354
+{
+Maiev Shadowsong
+}
+
+STRING 387
+{
+ท่านหญิง Vashj
+}
+
+STRING 401
+{
+ซุ้มประตู (เมือง) เปิดทางเดินใหม่
+}
+
+STRING 402
+{
+ซุ้มประตู (เมือง) ปิดทางเดิน
+}
+
+STRING 403
+{
+อัญเชิญ Overlord
+}
+
+STRING 404
+{
+ครู่ต่อมา ณ เบื้องลึกทางเข้าสุสานอันมืดมิด Maiev และเหล่าพัศดีผู้คุมวิญญาณเตรียมพร้อมรับมือกับการซุ่มโจมตี
+}
+
+STRING 407
+{
+Naisha
+}
+
+STRING 408
+{
+Maiev Shadowsong
+}
+
+STRING 410
+{
+
+}
+
+STRING 411
+{
+พบชิ้นส่วนแล้ว  |cffffffff1/10|r
+}
+
+STRING 413
+{
+พบชิ้นส่วนแล้ว  |cffffffff2/10|r
+}
+
+STRING 414
+{
+พบชิ้นส่วนแล้ว  |cffffffff3/10|r
+}
+
+STRING 415
+{
+พบชิ้นส่วนแล้ว  |cffffffff4/10|r
+}
+
+STRING 418
+{
+พบชิ้นส่วนแล้ว  |cffffffff5/10|r
+}
+
+STRING 419
+{
+พบชิ้นส่วนแล้ว  |cffffffff6/10|r
+}
+
+STRING 420
+{
+พบชิ้นส่วนแล้ว  |cffffffff7/10|r
+}
+
+STRING 421
+{
+พบชิ้นส่วนแล้ว  |cffffffff8/10|r
+}
+
+STRING 422
+{
+พบชิ้นส่วนแล้ว  |cffffffff9/10|r
+}
+
+STRING 423
+{
+พบชิ้นส่วนแล้ว  |cffffffff10/10|r
+}
+
+STRING 424
+{
+บทที่สาม: สุสานแห่ง Sargeras
+}
+
+STRING 425
+{
+Wall Stone (Horizontal)CINEMATIC
+}
+
+STRING 426
+{
+Wall Stone (Diagonal 2)CINEMATIC
+}
+
+STRING 427
+{
+Wall Stone (Diagonal 1)CINEMATIC
+}
+
+STRING 428
+{
+Viny Plant NO PATHING
+}
+
+STRING 430
+{
+|cff32cd32คำแนะนำ|r - Maiev สามารถใช้สกิล Blink ข้ามแม่น้ำนี้ไปได้
+}
+
+STRING 431
+{
+Watchers
+}
+
+STRING 432
+{
+Illidan's Naga
+}
+
+STRING 433
+{
+Force 1
+}
+
+STRING 434
+{
+Force 2
+}
+
+STRING 435
+{
+Force 3
+}
+
+STRING 436
+{
+Wall Stone NO PATHING
+}
+
+STRING 437
+{
+Death Guard Epic
+}
+
+STRING 442
+{
+GuldanStaggerUnit
+}
+
+STRING 443
+{
+Gul'dan
+}
+
+STRING 445
+{
+Gul'dan
+}
+
+STRING 449
+{
+Maiev Shadowsong
+}
+
+STRING 450
+{
+ข้าไม่รู้เหมือนกัน Naisha แต่ภาพนั้นทำให้ข้าหนטาวสะท้านไปถึงขั้วหัวใจ
+}
+
+STRING 451
+{
+Eye of Sargeras
+}
+
+STRING 452
+{
+ฝึกฝน |cffffcc00e|rye of Sargeras
+}
+
+STRING 453
+{
+E
+}
+
+STRING 454
+{
+นั่นมัน Eye!
+}
+
+STRING 457
+{
+|cff87ceebได้รับไอเทมใหม่|r - The Shadow Orb
+วัตถุโบราณชิ้นนี้จะมีพลังแกร่งกล้าขึ้นเมื่อท่านค้นพบชิ้นส่วน Fragment ที่ซ่อนอยู่ภายในสุสานแห่งนี้
+}
+
+STRING 458
+{
+อัญเชิญ Furbolg ออกมา
+}
+
+STRING 459
+{
+Rune of the Wild
+}
+
+STRING 460
+{
+ซื้อ Rune of the |cffffcc00W|rild
+}
+
+STRING 461
+{
+อัญเชิญ Furbolg Warrior Furbolg จะอยู่เป็นเวลา <AIuw,Dur1> วินาที
+}
+
+STRING 462
+{
+Maiev Shadowsong
+}
+
+STRING 464
+{
+Archway Stone NOPATHING
+}
+
+STRING 468
+{
+เวลาที่เหลือ
+}
+
+STRING 472
+{
+พ่ายแพ้!
+}
+
+STRING 473
+{
+Maiev Shadowsong
+}
+
+STRING 474
+{
+ในที่สุด ชิ้นส่วนสุดท้ายของ Shadow Orb ก็อยู่ในมือ! บัดนี้ เราจะใช้สิ่งประดิษฐ์ของ Gul'dan เองเพื่อค้นหาสิ่งที่เขาไม่มีวันไขว่คว้าได้
+}
+
+STRING 475
+{
+Coral (CUSTOM)
+}

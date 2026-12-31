@@ -1,0 +1,675 @@
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 3
+{
+NightElfX06
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+บทที่หก: เศษเสี้ยวแห่ง Alliance
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่หก
+}
+
+STRING 10
+{
+Alliance แห่ง Lordaeron
+}
+
+STRING 11
+{
+Undead Scourge
+}
+
+STRING 19
+{
+|cffffcc00ภารกิจล้มเหลว|r
+เกวียนเสบียงสูญหายมากเกินไป
+}
+
+STRING 20
+{
+พ่ายแพ้!
+}
+
+STRING 29
+{
+Maiev Shadowsong
+}
+
+STRING 31
+{
+Malfurion Stormrage
+}
+
+STRING 42
+{
+คุ้มกัน Kael'thas และกองเกวียนเสบียง
+}
+
+STRING 43
+{
+คุ้มกัน Kael'thas และกองเกวียนเสบียงของเขาข้ามแม่น้ำ Arevass
+}
+
+STRING 44
+{
+นำกองเกวียนข้ามแม่น้ำ
+}
+
+STRING 45
+{
+เกวียนเสบียงต้องรอดชีวิตอย่างน้อยสองคัน
+}
+
+STRING 46
+{
+Tyrande, Maiev และ Kael ต้องรอดชีวิต
+}
+
+STRING 48
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+คุ้มกัน Kael'thas และกองเกวียนเสบียง
+}
+
+STRING 52
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Kael ถูกสังหาร
+}
+
+STRING 53
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Tyrande ถูกสังหาร
+}
+
+STRING 54
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Maiev ถูกสังหาร
+}
+
+STRING 71
+{
+เก็บกู้เสบียง
+}
+
+STRING 72
+{
+Kael'thas ซ่อนทองคำและไม้เอาไว้ใกล้ๆ นี้ เก็บกู้ทรัพยากรที่ซ่อนอยู่เพื่อใช้จ้างทหารรับจ้างและจัดหาเสบียงเพิ่มเติม
+}
+
+STRING 73
+{
+เก็บกู้คลังทองคำ (พบแล้ว 0 จาก 3)
+}
+
+STRING 78
+{
+พ่ายแพ้!
+}
+
+STRING 79
+{
+พ่ายแพ้!
+}
+
+STRING 82
+{
+Malfurion Stormrage
+}
+
+STRING 84
+{
+Maiev Shadowsong
+}
+
+STRING 86
+{
+Malfurion Stormrage
+}
+
+STRING 88
+{
+Maiev Shadowsong
+}
+
+STRING 90
+{
+Tyrande Whisperwind
+}
+
+STRING 92
+{
+นักดาบเอลฟ์โลหิต
+}
+
+STRING 94
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 96
+{
+Maiev Shadowsong
+}
+
+STRING 98
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 102
+{
+Tyrande Whisperwind
+}
+
+STRING 106
+{
+Maiev Shadowsong
+}
+
+STRING 108
+{
+Tyrande Whisperwind
+}
+
+STRING 110
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 112
+{
+เศษซากแห่ง Alliance
+}
+
+STRING 113
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 117
+{
+|cffffcc00ภารกิจหลัก|r
+คุ้มกัน Kael'thas และขบวนคาราวาน
+  - นำขบวนคาราวานข้ามแม่น้ำ
+  - เกวียนเสบียงต้องรอดชีวิตอย่างน้อยสองคัน
+  - Tyrande, Maiev และ Kael ต้องรอดชีวิต
+}
+
+STRING 120
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 132
+{
+|cffffcc00ภารกิจเสริม|r
+เก็บกู้เสบียง
+  - ค้นหาคลังทองคำ (พบแล้ว 0 จาก 3)
+}
+
+STRING 133
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 135
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 137
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 139
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 141
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 143
+{
+Maiev Shadowsong
+}
+
+STRING 145
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 147
+{
+Tyrande Whisperwind
+}
+
+STRING 149
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 151
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 153
+{
+Maiev Shadowsong
+}
+
+STRING 157
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 159
+{
+Maiev Shadowsong
+}
+
+STRING 161
+{
+Maiev Shadowsong
+}
+
+STRING 163
+{
+สิ่งกีดขวางทางเดิน 2x2
+}
+
+STRING 164
+{
+สิ่งกีดขวางทางเดิน
+}
+
+STRING 169
+{
+ทางอ้อม (ซ้าย)
+}
+
+STRING 170
+{
+ฝ่าค่ายป้อมปราการ Undead (ขวา)
+}
+
+STRING 171
+{
+เลือกเส้นทางของกองคาราวาน
+}
+
+STRING 176
+{
+ (หมู่บ้าน) C
+}
+
+STRING 177
+{
+ (หมู่บ้าน) A
+}
+
+STRING 178
+{
+ (หมู่บ้าน) B
+}
+
+STRING 181
+{
+Maiev Shadowsong
+}
+
+STRING 183
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 185
+{
+Maiev Shadowsong
+}
+
+STRING 187
+{
+Tyrande Whisperwind
+}
+
+STRING 189
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 191
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+เก็บกู้เสบียง
+  - เก็บกู้คลังทองคำ (พบแล้ว 1 จาก 3)
+}
+
+STRING 193
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+เก็บกู้เสบียง
+  - เก็บกู้คลังทองคำ (พบแล้ว 2 จาก 3)
+}
+
+STRING 194
+{
+Maiev Shadowsong
+}
+
+STRING 197
+{
+|cffffcc00เสร็จสิ้นเควสต์เสริม|r
+เก็บกู้เสบียง
+}
+
+STRING 200
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 202
+{
+Tyrande Whisperwind
+}
+
+STRING 204
+{
+Tyrande Whisperwind
+}
+
+STRING 207
+{
+Maiev Shadowsong
+}
+
+STRING 209
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 211
+{
+Tyrande Whisperwind
+}
+
+STRING 213
+{
+Maiev Shadowsong
+}
+
+STRING 215
+{
+Tyrande Whisperwind
+}
+
+STRING 219
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 221
+{
+Tyrande Whisperwind
+}
+
+STRING 223
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 225
+{
+Maiev Shadowsong
+}
+
+STRING 227
+{
+Maiev Shadowsong
+}
+
+STRING 229
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 230
+{
+หมู่บ้านกำลังถูกโจมตี! เราเสี่ยงเคลื่อนย้ายกองคาราวานไม่ได้จนกว่าจะขับไล่พวก undead กลับไป
+}
+
+STRING 231
+{
+สามวันต่อมา ณ ชายฝั่งตะวันตกของ Lordaeron เหล่าไนท์เอลฟ์ย่างกรายอย่างระแวดระวังเข้าสู่เงาดำอันแปรเปลี่ยนของ Silverpine Forest
+}
+
+STRING 232
+{
+|cff32cd32คำแนะนำ|r - ใช้ความสามารถ Taunt ของ Mountain Giant เพื่อบังคับให้ยูนิตศัตรูรอบข้างหันมาโจมตี Mountain Giant
+}
+
+STRING 233
+{
+|cff32cd32คำแนะนำ|r - ใช้ความสามารถ War Club ของ Mountain Giant เพื่อถอนต้นไม้มาถือโจมตี จะทำให้การโจมตีเปลี่ยนเป็นความเสียหายแบบทำลายสิ่งก่อสร้างและเพิ่มระยะโจมตี
+}
+
+STRING 236
+{
+กำลังร่าย FLAMESTRIKE
+}
+
+STRING 237
+{
+กำลังร่าย SIPHON MANA
+}
+
+STRING 238
+{
+|cffff8c00แจ้งเตือน|r - เจ้าได้เลือกเส้นทางที่ยาวกว่าทางด้านซ้าย
+}
+
+STRING 239
+{
+|cffff8c00แจ้งเตือน|r - เจ้าได้เลือกเส้นทางด้านขวา ซึ่งอยู่ใกล้กับฐานที่มั่นของพวก Undead
+}
+
+STRING 241
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 243
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 245
+{
+กองกำลัง Alliance ที่เหลือรอด
+}
+
+STRING 246
+{
+Sentinels
+}
+
+STRING 247
+{
+คลังทองคำ
+}
+
+STRING 248
+{
+|cffff8c00แจ้งเตือน|r - เวทมนตร์ Scout ของ Tyrande ไม่สามารถใช้งานได้ในขณะนี้
+}
+
+STRING 257
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 259
+{
+Maiev Shadowsong
+}
+
+STRING 261
+{
+Tyrande Whisperwind
+}
+
+STRING 267
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 269
+{
+(นักบวช)
+}
+
+STRING 274
+{
+ตำแหน่งคลังทองคำ
+}
+
+STRING 275
+{
+หัวลูกศรเหล็กกล้า
+}
+
+STRING 276
+{
+หัวลูกศรเหล็กกล้าชั้นยอด
+}
+
+STRING 277
+{
+หัวลูกศรเหล็กกล้าขั้นสูง
+}
+
+STRING 278
+{
+เพิ่มพลังโจมตีให้แก่เหล่า Archers
+}
+
+STRING 279
+{
+เพิ่มพลังโจมตีให้แก่เหล่า Archers มากยิ่งขึ้น
+}
+
+STRING 280
+{
+Swordsman
+}
+
+STRING 281
+{
+ฝึกฝน |cffffcc00S|rwordsman
+}
+
+STRING 282
+{
+Archer
+}
+
+STRING 284
+{
+ฝึกฝน A|cffffcc00r|rcher
+}
+
+STRING 285
+{
+เก็บกู้คลังทองคำ (พบแล้ว 1 จาก 3 แห่ง)
+}
+
+STRING 286
+{
+เก็บกู้คลังทองคำ (พบแล้ว 2 จาก 3 แห่ง)
+}
+
+STRING 287
+{
+เก็บกู้คลังทองคำ
+}
+
+STRING 288
+{
+พ่ายแพ้!
+}
+
+STRING 289
+{
+Tyrande Whisperwind
+}
+
+STRING 290
+{
+คนเหล่านี้ต้องการความช่วยเหลือจากเรา Maiev! เหล่าพี่น้องของพวกเขาเคยช่วยเหลือเราในการต่อสู้กับ Legion บัดนี้เราจักต้องทดแทนหนี้บุญคุณนั้น
+}
+
+STRING 291
+{
+Maiev Shadowsong
+}
+
+STRING 292
+{
+อย่าได้กังวลไปเลย Kael พวก Mountain Giant ของเรามีความสามารถเหลือเฟือที่จะจัดการสุนัขน่าสมเพชเหล่านี้ ผิวศิลาของพวกมันแทบจะไร้รอยขีดข่วนจากการโจมตีอันเงอะงะนั่น
+}
+
+STRING 293
+{
+Maiev Shadowsong
+}
+
+STRING 294
+{
+เจ้าซ่อนทองคำของพวกเจ้าไว้หรือ?
+}
+
+STRING 295
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 296
+{
+พวกเรากำลังทำศึกที่ไม่มีวันชนะ ณ ที่นี้ ท่านหญิง เหล่าอันดายด์ต่างรุกคืบเข้ามาใกล้พวกเราทุกวัน มันจึงเป็นสิ่งจำเป็นที่ต้องซ่อนทรัพย์สินของเราไว้ แต่ก็ยังต้องหยิบฉวยได้ง่าย เรามีคลังสมบัติซุกซ่อนอยู่ทั่วผืนป่าแห่งนี้
+}
+
+STRING 297
+{
+Maiev Shadowsong
+}
+
+STRING 298
+{
+เช่นนั้นพวกเราจักไปเก็บกู้มันมาให้เจ้าเอง
+}

@@ -1,0 +1,2348 @@
+STRING 0
+{
+Rexxar
+}
+
+STRING 1
+{
+พ่ายแพ้!
+}
+
+STRING 2
+{
+โรงทหารด่านตรวจ
+}
+
+STRING 3
+{
+OrcX01
+}
+
+STRING 4
+{
+1
+}
+
+STRING 5
+{
+คลังสรรพาวุธ Orgrimmar
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+องก์ที่หนึ่ง
+}
+
+STRING 8
+{
+กองกำลังมนุษย์
+}
+
+STRING 9
+{
+ด่านหน้าของ Neeloc
+}
+
+STRING 10
+{
+โรงเก็บของ Goblin
+}
+
+STRING 11
+{
+ตลาดของ Aicila
+}
+
+STRING 12
+{
+Loading Wall
+}
+
+STRING 13
+{
+มนุษย์
+}
+
+STRING 14
+{
+บาทหลวง
+}
+
+STRING 15
+{
+นักเวทวารี
+}
+
+STRING 16
+{
+Drek'Thar
+}
+
+STRING 18
+{
+Chen Stormstout
+}
+
+STRING 20
+{
+Drek'Thar
+}
+
+STRING 21
+{
+|cff32cd32คำแนะนำ|r - เมื่อ Hero ของเจ้าตาย เขาจะฟื้นคืนชีพโดยอัตโนมัติที่ Resurrection Stone เช่นนี้ แม้จะมี Resurrection Stone อยู่หลายแห่ง แต่จะมีเพียงแห่งเดียวเท่านั้นที่ทำงานได้ในคราวเดียว หากต้องการเปิดใช้งาน Resurrection Stone เพียงแค่เดินเข้าไปใกล้จนกว่าอักขระเวทมนตร์จะเริ่มเรืองแสง
+}
+
+STRING 22
+{
+Zeppelin สู่ Echo Isles
+}
+
+STRING 23
+{
+สัตว์บรรทุกสัมภาระ
+}
+
+STRING 24
+{
+Centaur ผู้เรียกความตาย
+}
+
+STRING 25
+{
+Rexxar
+}
+
+STRING 27
+{
+ทูต
+}
+
+STRING 29
+{
+Thrall
+}
+
+STRING 31
+{
+Thrall
+}
+
+STRING 33
+{
+Rexxar
+}
+
+STRING 35
+{
+Thrall
+}
+
+STRING 37
+{
+Thrall
+}
+
+STRING 39
+{
+Chen Stormstout
+}
+
+STRING 41
+{
+Rexxar
+}
+
+STRING 43
+{
+Thrall
+}
+
+STRING 44
+{
+Orcish Horde
+}
+
+STRING 46
+{
+Rexxar
+}
+
+STRING 48
+{
+Rexxar
+}
+
+STRING 50
+{
+Rexxar
+}
+
+STRING 52
+{
+ราชทูต
+}
+
+STRING 54
+{
+Drek'Thar
+}
+
+STRING 55
+{
+ช่วยให้เจ้าจ้างกองกำลังต่างๆ ได้
+}
+
+STRING 57
+{
+วิศวกร Gazlowe
+}
+
+STRING 59
+{
+วิศวกร Gazlowe
+}
+
+STRING 62
+{
+คำขอสุดท้าย
+}
+
+STRING 63
+{
+Rexxar
+}
+
+STRING 64
+{
+วิศวกร Gazlowe
+}
+
+STRING 65
+{
+ป้อมปราการ Orgrimmar
+}
+
+STRING 66
+{
+หอคอยเฝ้าระวัง Orgrimmar
+}
+
+STRING 67
+{
+โรงทหาร Orgrimmar
+}
+
+STRING 69
+{
+สยบปฐพีเถื่อน
+}
+
+STRING 70
+{
+Morg Wolfsong
+}
+
+STRING 71
+{
+Thunder Phoenix
+}
+
+STRING 72
+{
+จ้าง Centaur Deathcaller
+}
+
+STRING 73
+{
+Lesser Thunder Phoenix
+}
+
+STRING 74
+{
+Greater Thunder Phoenix
+}
+
+STRING 75
+{
+จ้าง |cffffcc00T|rroll Berserker
+}
+
+STRING 76
+{
+จ้าง |cffffcc00G|rrunt
+}
+
+STRING 77
+{
+Goblin Observatory
+}
+
+STRING 78
+{
+N
+}
+
+STRING 79
+{
+จ้าง Stormreaver |cffffcc00N|recrolyte
+}
+
+STRING 80
+{
+J
+}
+
+STRING 81
+{
+ซื้อ |cffffcc00J|rade Ring
+}
+
+STRING 82
+{
+R
+}
+
+STRING 83
+{
+ซื้อ Ring of |cffffcc00R|regeneration
+}
+
+STRING 84
+{
+M
+}
+
+STRING 85
+{
+ซื้อ |cffffcc00M|rana Stone
+}
+
+STRING 86
+{
+ซื้อ S|cffffcc00c|rroll of Speed
+}
+
+STRING 87
+{
+ซื้อ |cffffcc00M|raul of Strength
+}
+
+STRING 88
+{
+T
+}
+
+STRING 89
+{
+ซื้อ Minds|cffffcc00t|raff
+}
+
+STRING 90
+{
+S
+}
+
+STRING 91
+{
+ซื้อ |cffffcc00S|rkull Shield
+}
+
+STRING 92
+{
+G
+}
+
+STRING 93
+{
+ซื้อ |cffffcc00G|rauntlets of Ogre Strength +3
+}
+
+STRING 94
+{
+C
+}
+
+STRING 95
+{
+|cff32cd32คำแนะนำ|r - Thrall ได้จัดเตรียมสถานที่เก็บไอเทมส่วนเกินไว้ให้ Rexxar หีบของ Rexxar สามารถเก็บไอเทมได้สูงสุดหقชิ้น และจะพกติดตัวไปยังภารกิจในอนาคตได้
+}
+
+STRING 96
+{
+H
+}
+
+STRING 97
+{
+|cffffcc00โปรดติดตามตอนต่อไป...
+
+
+|r
+}
+
+STRING 98
+{
+ซื้อ |cffffcc00H|rood of Cunning
+}
+
+STRING 99
+{
+จ้าง |cffffcc00P|rack Beast
+}
+
+STRING 100
+{
+P
+}
+
+STRING 101
+{
+Centaur Marauder
+}
+
+STRING 102
+{
+วิศวกร Gazlowe
+}
+
+STRING 104
+{
+Mine Cart Empty NOPATHING
+}
+
+STRING 105
+{
+Rexxar
+}
+
+STRING 107
+{
+วิศวกร Gazlowe
+}
+
+STRING 108
+{
+เพื่อเห็นแก่เกียรติยศ เจ้าต้องทำภารกิจสุดท้ายของ Mogrin ให้ลุล่วง จงเดินทางไปยังนคร Orgrimmar และส่งมอบรายงานของ Mogrin ให้แก่จอมทัพแห่งออร์ค Thrall
+}
+
+STRING 109
+{
+ส่งมอบรายงานของ Mogrin แก่ Thrall
+}
+
+STRING 111
+{
+Drek'Thar
+}
+
+STRING 113
+{
+Drek'Thar
+}
+
+STRING 115
+{
+Nazgrel
+}
+
+STRING 117
+{
+Nazgrel
+}
+
+STRING 119
+{
+อีกไม่นานตำนานบทนี้จะดำเนินต่อด้วยสองตอนใหม่ฟรี--
+|cffffcc00Act II - Old Hatreds|r
+|cffffcc00Act III - A Blaze of Glory|r
+เมื่อเปิดให้เล่น สามารถเข้าสู่ระบบ Battle.net หรือเยี่ยมชม |cffffcc00www.blizzard.com|r
+}
+
+STRING 120
+{
+นักขว้างหอกอเนกประสงค์ มีประสิทธิภาพสูงในการโจมตีเป้าหมายทางอากาศ มีความสามารถ Berserk ที่ช่วยเพิ่มความรุนแรงในการโจมตี แต่จะทำให้ได้รับความเสียหายเพิ่มขึ้นเมื่อถูกโจมตี |n|n|cffffcc00ไม่สามารถออกจาก Durotar ได้|r |n|cffffcc00โจมตีเป้าหมายภาคพื้นดินและอากาศ|r
+}
+
+STRING 121
+{
+Centaur Firecaller
+}
+
+STRING 122
+{
+จ้าง Centaur Firecaller
+}
+
+STRING 123
+{
+Razormane Spirit Chanter
+}
+
+STRING 124
+{
+Murloc Ritualist
+}
+
+STRING 125
+{
+Wildkin Earthcaster
+}
+
+STRING 126
+{
+นักรบ orc ผู้กำยำ |n|n|cffffcc00ไม่สามารถออกจาก Durotar ได้|r |n|cffffcc00โจมตีเป้าหมายภาคพื้นดิน|r
+}
+
+STRING 127
+{
+|cffffcc00ภารกิจหลัก|r
+คำขอสุดท้าย
+  - ส่งมอบรายงานของ Mogrin แก่ Thrall
+}
+
+STRING 128
+{
+|cffffcc00บรรลุภารกิจหลัก|r
+คำขอสุดท้าย
+}
+
+STRING 129
+{
+ซื้อ Ring of |cffffcc00P|rrotection +3
+}
+
+STRING 130
+{
+ซื้อ |cffffcc00T|ralisman of Evasion
+}
+
+STRING 133
+{
+ทูต
+}
+
+STRING 134
+{
+Rexxar
+}
+
+STRING 136
+{
+Rexxar
+}
+
+STRING 137
+{
+Thrall
+}
+
+STRING 139
+{
+Thrall
+}
+
+STRING 141
+{
+Peon
+}
+
+STRING 142
+{
+ฟาร์มหมู Orc
+}
+
+STRING 144
+{
+โรงทหาร Orc
+}
+
+STRING 145
+{
+แท่นบูชา Orc
+}
+
+STRING 146
+{
+โรงงานอาวุธ Orc
+}
+
+STRING 147
+{
+หอคอยสังเกตการณ์ Orc
+}
+
+STRING 148
+{
+ถังไม้ 03
+}
+
+STRING 149
+{
+ถังไม้ 01
+}
+
+STRING 150
+{
+ถังไม้ 02
+}
+
+STRING 151
+{
+กำลังโหลดรูน
+}
+
+STRING 152
+{
+สำนักวิญญาณ Orc
+}
+
+STRING 153
+{
+Noggrin Onetooth
+}
+
+STRING 154
+{
+ในบรรดาเดือนอันยาวนานหลังมหาสงครามที่ Mount Hyjal จอมทัพ Thrall ได้นำพา Horde กลับสู่ดินแดน Barrens ตอนกลางแห่ง Kalimdor เหล่า orc หลุดพ้นจากพันธนาการแห่งคำสาปปีศาจที่ตกทอดมาหลายชั่วอายุคน และต่างมุ่งหวังที่จะสร้างบ้านเกิดเมืองนอนขึ้นใหม่ในดินแดน Kalimdor พวกเขาตั้งรกรากในผืนแผ่นดินอันแห้งแล้งและทุรกันดารใกล้ชายฝั่งตะวันออกของ Barrens โดยที่ Thrall ได้ขนานนามดินแดนใหม่นี้ว่า Durotar เพื่อเป็นเกียรติแก่บิดาผู้กล้าหาญของตน
+}
+
+STRING 155
+{
+วิศวกรก็อบลิน
+}
+
+STRING 156
+{
+Rexxar
+}
+
+STRING 158
+{
+Thrall
+}
+
+STRING 160
+{
+Rexxar
+}
+
+STRING 162
+{
+Thrall
+}
+
+STRING 164
+{
+Rexxar
+}
+
+STRING 166
+{
+Thrall
+}
+
+STRING 168
+{
+Rexxar
+}
+
+STRING 170
+{
+Thrall
+}
+
+STRING 172
+{
+Nazgrel
+}
+
+STRING 174
+{
+รูนเปิดใช้งานเขต
+}
+
+STRING 175
+{
+รูนปิดใช้งานเขต
+}
+
+STRING 176
+{
+องก์ที่หนึ่ง: สยบดินแดนเถื่อน
+}
+
+STRING 177
+{
+Nazgrel
+}
+
+STRING 179
+{
+ซื้อ |cffffcc00H|realth Stone
+}
+
+STRING 180
+{
+I
+}
+
+STRING 181
+{
+Nazgrel
+}
+
+STRING 183
+{
+ซื้อ Tome of |cffffcc00I|rntelligence
+}
+
+STRING 184
+{
+(ภาพยนตร์คัทซีน)
+}
+
+STRING 185
+{
+อยู่ใกล้ข้าไว้ Misha
+}
+
+STRING 186
+{
+Grunt
+}
+
+STRING 188
+{
+Rexxar
+}
+
+STRING 189
+{
+ข้ามีสสารสำคัญต้องส่งถึงจอมทัพของพวกเจ้า จะอยู่ไม่นานหรอก
+}
+
+STRING 190
+{
+Gar'thok
+}
+
+STRING 192
+{
+Rexxar
+}
+
+STRING 194
+{
+Rexxar
+}
+
+STRING 196
+{
+Bloodfeather
+}
+
+STRING 198
+{
+Rexxar
+}
+
+STRING 199
+{
+ข้าหาได้ต้องการขับไล่พวกเจ้าไม่... ข้าตั้งใจจะฝังพวกเจ้าไว้ที่นี่ต่างหาก
+}
+
+STRING 200
+{
+เลือก |cffffcc00F|rirehand Gauntlets
+}
+
+STRING 201
+{
+|cff00ff00รางวัลภารกิจ|r|nเพิ่มเกราะ <AId5,DataA1> และความเร็วในการโจมตี <AIs2,DataA1,%>% เมื่อสวมใส่
+}
+
+STRING 202
+{
+Rexxar
+}
+
+STRING 204
+{
+Thrall
+}
+
+STRING 206
+{
+Nazgrel
+}
+
+STRING 208
+{
+Thrall
+}
+
+STRING 210
+{
+Nazgrel
+}
+
+STRING 211
+{
+Rexxar
+}
+
+STRING 213
+{
+Rexxar
+}
+
+STRING 215
+{
+Rexxar
+}
+
+STRING 217
+{
+Rexxar
+}
+
+STRING 219
+{
+Mogrin
+}
+
+STRING 221
+{
+Rexxar
+}
+
+STRING 223
+{
+Mogrin
+}
+
+STRING 225
+{
+Rexxar
+}
+
+STRING 227
+{
+Mogrin
+}
+
+STRING 229
+{
+Rexxar
+}
+
+STRING 231
+{
+Mogrin
+}
+
+STRING 233
+{
+Mogrin
+}
+
+STRING 235
+{
+Rexxar
+}
+
+STRING 237
+{
+Mogrin
+}
+
+STRING 239
+{
+Rexxar
+}
+
+STRING 241
+{
+Rexxar
+}
+
+STRING 244
+{
+Thrall
+}
+
+STRING 246
+{
+Rexxar
+}
+
+STRING 247
+{
+Thrall
+}
+
+STRING 249
+{
+Rexxar
+}
+
+STRING 251
+{
+ไปที่คลังแสงเพื่อรับรางวัลของเจ้า
+}
+
+STRING 252
+{
+สะกดรอยพวก Humans กลับไปยังฐานทัพ
+}
+
+STRING 253
+{
+ตอบแทนบุญคุณ
+}
+
+STRING 254
+{
+เพื่อตอบแทนไมตรีจิตของ Thrall เจ้าจึงเสนอตัวช่วยเหลือท่านจอมทัพ และโชคดีที่มีงานมากมายเหมาะกับความสามารถของเจ้า จงไปพูดคุยกับ Nazgrel, Drek'Thar และ Gazlowe แล้วช่วยพวกเขาทำภารกิจให้ลุล่วง
+}
+
+STRING 255
+{
+กวาดล้างค่ายพักแรมของพวก Humans
+}
+
+STRING 256
+{
+กลับไปหา Thrall
+}
+
+STRING 257
+{
+สังหารมือสังหารของพวกมนุษย์
+}
+
+STRING 258
+{
+กลับไปรายงานข่าวเรื่องการทรยศต่อ Thrall
+}
+
+STRING 259
+{
+กำจัด Thunder Lizards ที่คลุ้มคลั่ง
+}
+
+STRING 260
+{
+รายงานการพบเห็นมนุษย์ให้ Thrall ทราบ
+}
+
+STRING 261
+{
+เดินทางไปถึงหอดูดาว
+}
+
+STRING 262
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สำรวจแนวชายแดน
+  - |cff808080พูดคุยกับ Gar'thok ที่ป้อมสังเกตการณ์ (สำเร็จแล้ว)|r
+  - |cff808080เดินทางผ่านอุโมงค์ผ่านถ้ำอสูร (สำเร็จแล้ว)|r
+  - เดินทางไปถึงหอดูดาว
+  - กลับไปหา Thrall
+}
+
+STRING 264
+{
+Footman
+}
+
+STRING 267
+{
+Thrall
+}
+
+STRING 268
+{
+Nazgrel
+}
+
+STRING 269
+{
+เข้ามาเลยพวกสุนัขมนุษย์! จงลิ้มรสความกริ้วโกรธของ Horde ซะ!
+}
+
+STRING 271
+{
+Thrall
+}
+
+STRING 273
+{
+ศิลาคืนชีพ
+}
+
+STRING 274
+{
+Thrall
+}
+
+STRING 276
+{
+Thrall
+}
+
+STRING 278
+{
+Rokhan
+}
+
+STRING 280
+{
+Thrall
+}
+
+STRING 282
+{
+Rexxar
+}
+
+STRING 283
+{
+ไม่ต้องสงสัยเลย: นั่นคือเรือลำเดียวกันกับที่ข้าเห็นจากหอดูดาว
+}
+
+STRING 284
+{
+Thrall
+}
+
+STRING 286
+{
+Thrall
+}
+
+STRING 287
+{
+แก้ไขปัญหาให้ Gazlowe
+}
+
+STRING 289
+{
+Rokhan
+}
+
+STRING 291
+{
+B
+}
+
+STRING 292
+{
+Morg Wolfsong
+}
+
+STRING 293
+{
+ทำภารกิจของ Drek'Thar ให้สำเร็จ
+}
+
+STRING 295
+{
+Morg Wolfsong
+}
+
+STRING 297
+{
+Morg Wolfsong
+}
+
+STRING 299
+{
+ทำภารกิจที่ได้รับมอบหมายจาก Nazgrel ให้สำเร็จ
+}
+
+STRING 300
+{
+กลับไปหา Thrall
+}
+
+STRING 301
+{
+|cffffcc00ภารกิจหลัก|r
+พิสูจน์ตน
+  - แก้ปัญหาให้ Gazlowe
+  - ทำภารกิจของ Drek'Thar ให้ลุล่วง
+  - ปฏิบัติงานที่ Nazgrel มอบหมายให้เสร็จ
+  - กลับไปหา Thrall
+}
+
+STRING 302
+{
+Morg Wolfsong
+}
+
+STRING 304
+{
+Rexxar
+}
+
+STRING 306
+{
+Warlock
+}
+
+STRING 308
+{
+ซื้อ Scroll of the |cffffcc00B|reast
+}
+
+STRING 310
+{
+Centaur Ravager
+}
+
+STRING 311
+{
+Murloc Tidestalker
+}
+
+STRING 312
+{
+Rexxar
+}
+
+STRING 314
+{
+Quillboar Ranger
+}
+
+STRING 315
+{
+Razormane Champion
+}
+
+STRING 316
+{
+Spider Crab Leviathan
+}
+
+STRING 317
+{
+Harpy Thief
+}
+
+STRING 318
+{
+ยูนิตโจมตีไกลระยะประชิดที่มี Bloodlust และ Chain Lightning |n|n|cffffcc00ไม่สามารถออกจาก Durotar ได้|r |n|cffffcc00โจมตีศัตรูบนพื้นและทางอากาศได้|r
+}
+
+STRING 319
+{
+|cff32cd32คำใบ้|r - การข้ามผ่านเขตแดนระยิบระยับจะนำฮีโร่ของท่านเข้าสู่พื้นที่ใหม่ ยูนิตที่ถูกอัญเชิญและทหารรับจ้างจะยังคงอยู่เบื้องหลังจนกว่าท่านจะกลับมา
+}
+
+STRING 320
+{
+สัตว์อสูรร่างใหญ่ยักษ์ที่มีสัมภาระพรั่งพร้อม ทำให้สามารถพกพาไอเทมได้ถึง 6 ชิ้น |n|n|cffffcc00ไม่สามารถออกจาก Durotar ได้|r
+}
+
+STRING 321
+{
+คลังเก็บของของ Rexxar
+}
+
+STRING 322
+{
+Dwarven Axeman
+}
+
+STRING 323
+{
+สร้าง Farms เพิ่มเพื่อผลิตยูนิตต่อ,ไม่สามารถจ้างทหารรับจ้างเพิ่มได้,สร้าง Ziggurats เพิ่มเพื่อผลิตยูนิตต่อ,สร้าง Moon Wells เพิ่มเพื่อผลิตยูนิตต่อ
+}
+
+STRING 324
+{
+นักรบ Ogre ร่างยักษ์ป่าเถื่อน มีออร่าป้องกันและสามารถใช้เวทมนตร์ Shockwave ได้ |n|n|cffffcc00ไม่สามารถออกจาก Durotar ได้|r |n|cffffcc00โจมตีเป้าหมายบนพื้น|r
+}
+
+STRING 325
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Chen Stormstout - นักเดินทางผู้ใจกว้างผู้นี้ต้องการเพียงเบียร์ชั้นดีในมือและสหายผู้ซื่อสัตย์เคียงข้าง เขากระตือรือร้นที่จะร่วมเดินทางไปกับ Rexxar โดยหวังจะได้ลิ้มรสสุราเลิศรสที่เขาโปรดปรานในอนาคต
+}
+
+STRING 326
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Nazgrel - นายกองแห่งกองกำลังรักษาความปลอดภัย Orgrimmar นักรบขี่หมาป่าผู้ผ่านศึกโชกโชนผู้นี้มีประกายตาแห่งความฮึกเหิมยามนึกถึงสนามรบ Thrall ได้ขอให้เขาช่วยเหลือ Rexxar ในการปกป้อง Durotar จากเหล่าศัตรู
+}
+
+STRING 327
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Rokhan - พรานป่า Trolls ผู้มาจากเผ่า Darkspear บนเกาะ Echo Isles ผู้เป็นสเกาท์มือหนึ่งของ Thrall และจะคอยเคียงข้างเป็นสหายผู้ซื่อสัตย์ของ Rexxar
+}
+
+STRING 328
+{
+Nazgrel
+}
+
+STRING 329
+{
+ไอ้พวกมนุษย์ชั้นต่ำจะต้องชดใช้ในสิ่งที่ทำอย่างสาสม! เลือดล้างด้วยเลือด ชีวิตแลกด้วยชีวิต Lok-Tar Ogar!
+}
+
+STRING 330
+{
+เลือก |cffffcc00A|rrcanite Shield
+}
+
+STRING 331
+{
+|cff00ff00รางวัลภารกิจ|r|nลดความเสียหายจากการโจมตีระยะไกลลง <AIdd,DataA1,%>% อีกทั้งยังเพิ่มเกราะให้แก่ฮีโร่ <AId5,DataA1> เมื่อสวมใส่
+}
+
+STRING 332
+{
+เลือกเกราะ Bladebane |cffffcc00A|rrmor
+}
+
+STRING 333
+{
+|cff00ff00รางวัลภารกิจ|r|nเพิ่มพลังป้องกันพิเศษ <AIad,DataA1> ให้แก่ยูนิตรอบข้าง พร้อมเสริมเกราะให้ฮีโร่ <AId7,DataA1>
+}
+
+STRING 347
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+พิสูจน์ตน
+}
+
+STRING 349
+{
+  - |cff808080แก้ไขปัญหาให้ Gazlowe (สำเร็จแล้ว)|r
+}
+
+STRING 356
+{
+  - กลับไปหา Thrall
+}
+
+STRING 357
+{
+  - แก้ไขปัญหาให้ Gazlowe
+}
+
+STRING 358
+{
+  - ทำภารกิจของ Drek'Thar ให้สำเร็จ
+}
+
+STRING 362
+{
+  - |cff808080ทำภารกิจของ Drek'Thar ให้สำเร็จ (เสร็จสิ้น)|r
+}
+
+STRING 363
+{
+  - ทำงานที่ Nazgrel มอบหมายให้สำเร็จ
+}
+
+STRING 365
+{
+  - |cff808080ทำงานที่ Nazgrel มอบหมายให้สำเร็จ (เสร็จสิ้น)|r
+}
+
+STRING 366
+{
+|cffffcc00ภารกิจหลักสำเร็จแล้ว|r
+สร้างเกียรติภูมิ
+}
+
+STRING 368
+{
+Chen Stormstout
+}
+
+STRING 370
+{
+Rexxar
+}
+
+STRING 372
+{
+Chen Stormstout
+}
+
+STRING 374
+{
+Rexxar
+}
+
+STRING 376
+{
+ภัยจาก Harpy
+}
+
+STRING 377
+{
+Nazgrel แจ้งว่าพวก Harpy จอมชั่วร้ายกำลังปล้นสะดมคาราวานเสบียงของ Horde เขาต้องการให้เจ้าจัดการพวกมันให้สิ้นซากด้วยการสังหารผู้นำของ Harpy ที่ชื่อว่า Bloodfeather
+}
+
+STRING 378
+{
+สังหาร Bloodfeather
+}
+
+STRING 379
+{
+กลับไปหา Nazgrel
+}
+
+STRING 380
+{
+Chen Stormstout
+}
+
+STRING 381
+{
+|cffffcc00ภารกิจหลัก|r
+ภัยจาก Harpy
+  - สังหาร Bloodfeather
+  - กลับไปหา Nazgrel
+}
+
+STRING 382
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ภัยจาก Harpy
+  - |cff808080สังหาร Bloodfeather (เสร็จสิ้น)|r
+  - กลับไปหา Nazgrel
+}
+
+STRING 383
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ภัยจาก Harpy
+  - |cff808080สังหาร Bloodfeather (เสร็จสิ้น)|r
+  - |cff808080กลับไปหา Nazgrel (เสร็จสิ้น)|r
+  - ไปยังคลังแสงเพื่อรับรางวัล
+}
+
+STRING 384
+{
+|cffffcc00ภารกิจหลักสำเร็จแล้ว|r
+ภัยจาก Harpy
+}
+
+STRING 386
+{
+Chen Stormstout
+}
+
+STRING 388
+{
+กลับไปหา Thrall
+}
+
+STRING 389
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+กองไฟส่งสัญญาณ
+  - |cff808080จุดคบเพลิงส่งสัญญาณ (เสร็จสิ้น)|r
+  - กลับไปหา Thrall
+}
+
+STRING 414
+{
+ปิดผนึกอุโมงค์
+}
+
+STRING 415
+{
+ความพยายามของ Gazlowe ในการจัดหาแหล่งน้ำที่เชื่อถือได้ให้แก่ Orgrimmar ประสบปัญหาเข้าแล้ว เมื่อทีมขุดแร่ Goblin บังเอิญขุดเจาะทะลุเข้าไปในรังของพวก Kobold อุโมงค์นี้จะต้องถูกปิดผนึกก่อนที่พวก Kobold จะสร้างความเสียหายร้ายแรง
+}
+
+STRING 416
+{
+เข้าไปในอุโมงค์ Goblin ใต้ Orgrimmar
+}
+
+STRING 418
+{
+ทำลายเสาค้ำยัน
+}
+
+STRING 419
+{
+รายงานความสำเร็จให้ Gazlowe ทราบ
+}
+
+STRING 420
+{
+|cffffcc00ภารกิจหลัก|r
+ปิดผนึกอุโมงค์
+  - เข้าไปในอุโมงค์ Goblin ใต้ Orgrimmar
+  - ทำลายเสาค้ำยัน
+  - รายงานความสำเร็จให้ Gazlowe ทราบ
+}
+
+STRING 421
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ปิดผนึกอุโมงค์
+  - |cff808080เข้าไปในอุโมงค์ Goblin ใต้ Orgrimmar (เสร็จสิ้น)|r
+  - ทำลายเสาค้ำยัน
+  - รายงานความสำเร็จให้ Gazlowe ทราบ
+}
+
+STRING 423
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ผนึกอุโมงค์
+  - |cff808080เข้าไปในอุโมงค์ Goblin ใต้ Orgrimmar (สำเร็จแล้ว)|r
+  - |cff808080ทำลายเสาค้ำยัน (สำเร็จแล้ว)|r
+  - รายงานความสำเร็จต่อ Gazlowe
+}
+
+STRING 424
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+ผนึกอุโมงค์
+}
+
+STRING 599
+{
+สำรวจชายแดน
+}
+
+STRING 600
+{
+Nazgrel รู้สึกระแวงพวกมนุษย์ที่ปรากฏตัวใกล้ชายแดนของ Durotar และขอให้เจ้าไปพบ Gar'thok รองแม่ทัพของเขา ณ ด่านตรวจรอบนอก จงรายงานความเคลื่อนไหวทางการทหารอันน่าสงสัยของพวกมนุษย์ให้ Thrall ทราบโดยตรง
+}
+
+STRING 601
+{
+พูดคุยกับ Gar'thok ณ ด่านตรวจ
+}
+
+STRING 604
+{
+เดินทางตามอุโมงค์ผ่านถ้ำอสูร
+}
+
+STRING 605
+{
+กลับไปหา Thrall
+}
+
+STRING 606
+{
+|cffffcc00ภารกิจหลัก|r
+สำรวจชายแดน
+  - พูดคุยกับ Gar'thok ณ ด่านตรวจ
+  - เดินทางตามอุโมงค์ผ่านถ้ำอสูร
+  - ไปให้ถึงหอดูดาว
+  - กลับไปหา Thrall
+}
+
+STRING 607
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สำรวจชายแดน
+  - |cff808080พูดคุยกับ Gar'thok ณ ด่านตรวจ (สำเร็จแล้ว)|r
+  - เดินทางตามอุโมงค์ผ่านถ้ำอสูร
+  - ไปให้ถึงหอดูดาว
+  - กลับไปหา Thrall
+}
+
+STRING 608
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สำรวจชายแดน
+  - |cff808080พูดคุยกับ Gar'thok ณ ด่านตรวจ (สำเร็จแล้ว)|r
+  - |cff808080เดินทางตามอุโมงค์ผ่านถ้ำอสูร (สำเร็จแล้ว)|r
+  - |cff808080ไปให้ถึงหอดูดาว (สำเร็จแล้ว)|r
+  - กลับไปหา Thrall
+}
+
+STRING 609
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+สำรวจชายแดน
+}
+
+STRING 610
+{
+สมุนไพรสายฟ้า
+}
+
+STRING 611
+{
+Drek'Thar ส่งเจ้าไปยังสันเขา Thunder Ridge เพื่อเก็บสมุนไพร Shimmerweed จำนวน 6 ต้นสำหรับใช้ปรุงยา พวก Thunder Lizard ที่ปกติเชื่องกลับดุร้ายอย่างไม่เคยมีมาก่อน ทำให้ทักษะการต่อสู้ของเจ้าเป็นสิ่งจำเป็นในการเก็บเกี่ยวสมุนไพรเหล่านี้
+}
+
+STRING 612
+{
+เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 0 จาก 6 ต้น)
+}
+
+STRING 613
+{
+กลับไปหา Drek'Thar
+}
+
+STRING 631
+{
+|cffffcc00ภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 0 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 632
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 1 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 633
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 2 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 634
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 3 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 635
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 4 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 636
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 5 จาก 6 ต้น)
+  - กลับไปหา Drek'Thar
+}
+
+STRING 637
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+สมุนไพรสายฟ้า
+  - |cff808080เก็บสมุนไพร Shimmerweed หกต้น (สำเร็จแล้ว)|r
+  - กลับไปหา Drek'Thar
+}
+
+STRING 638
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+สมุนไพรสายฟ้า
+}
+
+STRING 639
+{
+ปกป้องชายแดน
+}
+
+STRING 640
+{
+Thrall ออกคำสั่งให้เจ้ากลับไปยังด่านตรวจพร้อมกับ Nazgrel และคอยสอดส่องความเคลื่อนไหวของพวกมนุษย์ Thrall ไม่ต้องการให้สถานการณ์บานปลายไร้การควบคุม แต่หากพวกมนุษย์เปิดฉากโจมตี ก็จงจัดการพวกมันซะ
+}
+
+STRING 641
+{
+กลับไปยังด่านตรวจ
+}
+
+STRING 645
+{
+|cffffcc00ภารกิจหลัก|r
+ปกป้องชายแดน
+  - กลับไปยังด่านตรวจ
+}
+
+STRING 646
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ปกป้องชายแดน
+  - |cff808080กลับไปยังด่านตรวจ (สำเร็จแล้ว)|r
+  - สะกดรอยตามพวกมนุษย์กลับไปยังฐานทัพของพวกมัน
+  - กวาดล้างค่ายพักแรมของพวกมนุษย์
+  - กลับไปหา Thrall
+}
+
+STRING 647
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ปกป้องชายแดน
+  - |cff808080กลับไปยังด่านตรวจ (สำเร็จแล้ว)|r
+  - |cff808080สะกดรอยตามพวกมนุษย์กลับไปยังฐานทัพของพวกมัน (สำเร็จแล้ว)|r
+  - กวาดล้างค่ายพักแรมของพวกมนุษย์
+  - กลับไปหา Thrall
+}
+
+STRING 648
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ปกป้องชายแดน
+  - |cff808080กลับไปยังด่านตรวจ (สำเร็จแล้ว)|r
+  - |cff808080สะกดรอยตามพวกมนุษย์กลับไปยังฐานทัพของพวกมัน (สำเร็จแล้ว)|r
+  - |cff808080กวาดล้างค่ายพักแรมของพวกมนุษย์ (สำเร็จแล้ว)|r
+  - กลับไปหา Thrall
+}
+
+STRING 649
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+ปกป้องแนวชายแดน
+}
+
+STRING 650
+{
+เตือนภัยเหล่า Trolls
+}
+
+STRING 651
+{
+กองเรือ Human กำลังคุกคามเผ่า Darkspear Trolls บนเกาะ Echo Isles อย่างใหญ่หลวง Thrall ขอให้เจ้าไปเตือนพวกเขาถึงภัยอันตรายที่กำลังคืบคลานเข้ามาจากพวก Human ผู้บุ่มบ่าม
+}
+
+STRING 652
+{
+ขึ้นเรือเหาะไปยัง Echo Isles
+}
+
+STRING 653
+{
+ไปพบกับ Vol'jin
+}
+
+STRING 654
+{
+|cffffcc00ภารกิจหลัก|r
+เตือนภัยเหล่า Trolls
+  - ขึ้นเรือเหาะไปยัง Echo Isles
+  - ไปพบกับ Vol'jin
+}
+
+STRING 655
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+เตือนภัยเหล่า Trolls
+  - |cff808080ขึ้นเรือเหาะไปยัง Echo Isles (สำเร็จแล้ว)|r
+  - ไปพบกับ Vol'jin
+}
+
+STRING 656
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+เตือนภัยเหล่า Trolls
+}
+
+STRING 657
+{
+จมกองเรือ
+}
+
+STRING 658
+{
+ก่อนที่เผ่า Darkspear จะอพยพออกจากเกาะ Echo Isles ได้อย่างปลอดภัย ต้องทำลายเรือรบ Human ที่กำลังระดมยิงหมู่บ้านเสียก่อน นำพลรบ Troll Batriders เข้าโจมตีสมรภูมิกองเรือ Human
+}
+
+STRING 659
+{
+ทำลายเรือรบ Human (ทำลายแล้ว 0 จาก 5 ลำ)
+}
+
+STRING 660
+{
+กลับไปหา Vol'jin
+}
+
+STRING 668
+{
+|cffffcc00ภารกิจหลัก|r
+จมกองเรือ
+  - ทำลายเรือรบ Human (ทำลายแล้ว 0 จาก 5 ลำ)
+  - กลับไปหา Vol'jin
+}
+
+STRING 669
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+จมกองเรือ
+  - ทำลายเรือรบ Human (ทำลายแล้ว 1 จาก 5 ลำ)
+  - กลับไปหา Vol'jin
+}
+
+STRING 670
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+จมกองเรือ
+  - ทำลายเรือรบ Human (ทำลายแล้ว 2 จาก 5 ลำ)
+  - กลับไปหา Vol'jin
+}
+
+STRING 671
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+จมกองเรือ
+  - ทำลายเรือรบ Human (ทำลายแล้ว 3 จาก 5 ลำ)
+  - กลับไปหา Vol'jin
+}
+
+STRING 672
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+จมกองเรือ
+  - ทำลายเรือรบ Human (ทำลายแล้ว 4 จาก 5 ลำ)
+  - กลับไปหา Vol'jin
+}
+
+STRING 673
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+จมกองเรือ
+  - |cff808080ทำลายเรือรบ Human (สำเร็จแล้ว)|r
+  - กลับไปหา Vol'jin
+}
+
+STRING 674
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+จมกองเรือ
+}
+
+STRING 680
+{
+คบเพลิงสัญญาณ
+}
+
+STRING 681
+{
+เมื่อขับไล่กองเรือ Human ถอยไปแล้ว เผ่า Darkspear ก็พร้อมออกเดินทางสู่แผ่นดินใหญ่ มีแท่นจุดไฟส่งสัญญาณห้าแห่งตั้งอยู่ทั่วเกาะ เจ้าต้องจุดไฟแต่ละแห่งเพื่อส่งสัญญาณเริ่มการอพยพ
+}
+
+STRING 682
+{
+จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 0 จาก 5 แห่ง)
+}
+
+STRING 704
+{
+|cffffcc00ภารกิจหลัก|r
+คบเพลิงสัญญาณ
+  - จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 0 จาก 5 แห่ง)
+  - กลับไปหา Thrall
+}
+
+STRING 705
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+คบเพลิงสัญญาณ
+  - จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 1 จาก 5 แห่ง)
+  - กลับไปหา Thrall
+}
+
+STRING 707
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+คบเพลิงสัญญาณ
+  - จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 2 จาก 5 แห่ง)
+  - กลับไปหา Thrall
+}
+
+STRING 708
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+คบเพลิงสัญญาณ
+  - จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 3 จาก 5 แห่ง)
+  - กลับไปหา Thrall
+}
+
+STRING 710
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+คบเพลิงสัญญาณ
+  - จุดแท่นไฟส่งสัญญาณ (จุดแล้ว 4 จาก 5 แห่ง)
+  - กลับไปหา Thrall
+}
+
+STRING 713
+{
+|cffffcc00ภารกิจหลักสำเร็จ|r
+คบเพลิงสัญญาณ
+}
+
+STRING 726
+{
+เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 1 จาก 6 ต้น)
+}
+
+STRING 727
+{
+เก็บสมุนไพร Shimmerweed หกต้น (เก็บแล้ว 2 จาก 6 ต้น)
+}
+
+STRING 728
+{
+เก็บสมุนไพร Shimmerweed หัสต้น (เก็บแล้ว 3 จาก 6)
+}
+
+STRING 729
+{
+เก็บสมุนไพร Shimmerweed หัสต้น (เก็บแล้ว 4 จาก 6)
+}
+
+STRING 730
+{
+เก็บสมุนไพร Shimmerweed หัสต้น (เก็บแล้ว 5 จาก 6)
+}
+
+STRING 731
+{
+เก็บสมุนไพร Shimmerweed หกต้น
+}
+
+STRING 732
+{
+ทำลายเรือรบ Human (ทำลายแล้ว 1 จาก 5)
+}
+
+STRING 737
+{
+ทำลายเรือรบ Human (ทำลายแล้ว 2 จาก 5)
+}
+
+STRING 741
+{
+ทำลายเรือรบ Human (ทำลายแล้ว 3 จาก 5)
+}
+
+STRING 744
+{
+ทำลายเรือรบ Human (ทำลายแล้ว 4 จาก 5)
+}
+
+STRING 746
+{
+ทำลายเรือรบ Human
+}
+
+STRING 751
+{
+จุดคบเพลิงส่งสัญญาณ
+}
+
+STRING 752
+{
+จุดคบเพลิงส่งสัญญาณ (จุดแล้ว 1 จาก 5)
+}
+
+STRING 756
+{
+จุดคบเพลิงส่งสัญญาณ (จุดแล้ว 2 จาก 5)
+}
+
+STRING 759
+{
+จุดคบเพลิงส่งสัญญาณ (จุดแล้ว 3 จาก 5)
+}
+
+STRING 761
+{
+จุดคบเพลิงส่งสัญญาณ (จุดแล้ว 4 จาก 5)
+}
+
+STRING 762
+{
+การประชุมยอดเขา
+}
+
+STRING 763
+{
+พวก Human เสนอเจรจากับจอมทัพแห่ง Orc แต่เจ้าเคลือบแคลงในเจตนานั้น จงเดินทางไปแทน Thrall และคอยสืบหาค่ายกลหรือกับดักเพื่อปกป้อง Thrall จากอันตราย
+}
+
+STRING 764
+{
+เดินทางไปยัง Razor Hill
+}
+
+STRING 767
+{
+|cffffcc00ภารกิจหลัก|r
+การประชุมยอดเขา
+  - เดินทางไปยัง Razor Hill
+}
+
+STRING 769
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+การประชุมยอดเขา
+  - |cff808080เดินทางไปยัง Razor Hill (เสร็จสิ้นแล้ว)|r
+  - กำจัดมือสังหารของ Human
+  - กลับไปรายงานข่าวการทรยศแก่ Thrall
+}
+
+STRING 770
+{
+|cffffcc00อัปเดตภารกิจหลัก|r
+การประชุมยอดเขา
+  - |cff808080เดินทางไปยัง Razor Hill (เสร็จสิ้นแล้ว)|r
+  - |cff808080กำจัดมือสังหารของ Human (เสร็จสิ้นแล้ว)|r
+  - กลับไปรายงานข่าวการทรยศแก่ Thrall
+}
+
+STRING 772
+{
+|cffffcc00เสร็จสิ้นภารกิจหลัก|r
+การประชุมยอดเขา
+}
+
+STRING 773
+{
+Securing Wells
+}
+
+STRING 774
+{
+Gazlowe ต้องการความช่วยเหลือเพิ่มเติมเพื่อจัดหาแหล่งน้ำให้แก่ Orgrimmar เนื่องจากมี Kobold Geomancer นำดินมาถมบ่อน้ำ Gazlowe จึงมอบเครื่องเจาะปฐพี Earth-Borer ให้เจ้าเพื่อขุดลอกบ่อน้ำที่ถูกทำลาย เจ้าจะต้องทำความสะอาดบ่อน้ำห้าแห่งเพื่อฟื้นฟูระบบน้ำของเมือง
+}
+
+STRING 775
+{
+เจาะบ่อน้ำทั้งห้า (เจาะแล้ว 0 จาก 5)
+}
+
+STRING 776
+{
+กลับไปหา Gazlowe
+}
+
+STRING 777
+{
+เจาะบ่อน้ำทั้งห้า (เจาะแล้ว 1 จาก 5)
+}
+
+STRING 782
+{
+เจาะบ่อน้ำทั้งห้า (เจาะแล้ว 2 จาก 5)
+}
+
+STRING 786
+{
+เจาะบ่อน้ำทั้งห้า (เจาะแล้ว 3 จาก 5)
+}
+
+STRING 789
+{
+เจาะบ่อน้ำทั้งห้า (เจาะแล้ว 4 จาก 5)
+}
+
+STRING 791
+{
+เจาะบ่อน้ำทั้งห้า
+}
+
+STRING 792
+{
+|cffffcc00ภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - ขุดเจาะบ่อน้ำห้าแห่ง (ขุดแล้ว 0 จาก 5)
+  - กลับไปหา Gazlowe
+}
+
+STRING 794
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - ขุดเจาะบ่อน้ำห้าแห่ง (ขุดแล้ว 1 จาก 5)
+  - กลับไปหา Gazlowe
+}
+
+STRING 795
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - ขุดเจาะบ่อน้ำห้าแห่ง (ขุดแล้ว 2 จาก 5)
+  - กลับไปหา Gazlowe
+}
+
+STRING 797
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - ขุดเจาะบ่อน้ำห้าแห่ง (ขุดแล้ว 3 จาก 5)
+  - กลับไปหา Gazlowe
+}
+
+STRING 798
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - ขุดเจาะบ่อน้ำห้าแห่ง (ขุดแล้ว 4 จาก 5)
+  - กลับไปหา Gazlowe
+}
+
+STRING 800
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+  - |cff808080ขุดเจาะบ่อน้ำห้าแห่ง (เสร็จสิ้น)|r
+  - กลับไปหา Gazlowe
+}
+
+STRING 801
+{
+|cffffcc00เสร็จสิ้นภารกิจเสริม|r
+จัดหาแหล่งน้ำ
+}
+
+STRING 802
+{
+Thunder Lizards
+}
+
+STRING 803
+{
+สำรวจ Thunder Ridge ร่วมกับ Drek'Thar เพื่อหาสสาเหตุที่ทำให้ Thunder Lizards เกิดความกระวนกระวายและอพยพหนีออกจากหุบเขา
+}
+
+STRING 805
+{
+ค้นหาสาเหตุการอพยพของกิ้งก่า
+}
+
+STRING 808
+{
+|cffffcc00ภารกิจเสริม|r
+Thunder Lizards
+  - ค้นหาสาเหตุการอพยพของกิ้งก่า
+}
+
+STRING 809
+{
+|cffffcc00ภารกิจเสริม|r
+Thunder Lizards
+  - |cff808080ค้นหาสาเหตุการอพยพของกิ้งก่า (เสร็จสิ้น)|r
+  - กำจัด Thunder Lizards ที่คลุ้มคลั่ง
+  - รายงานเรื่องการพบเห็นมนุษย์ให้ Thrall ทราบ
+}
+
+STRING 811
+{
+|cffffcc00ภารกิจเสริม|r
+Thunder Lizards
+  - |cff808080ค้นหาสาเหตุการอพยพของกิ้งก่า (เสร็จสิ้น)|r
+  - |cff808080กำจัด Thunder Lizards ที่คลุ้มคลั่ง (เสร็จสิ้น)|r
+  - รายงานเรื่องการพบเห็นมนุษย์ให้ Thrall ทราบ
+}
+
+STRING 812
+{
+|cffffcc00เสร็จสิ้นภารกิจเสริม|r
+Thunder Lizards
+}
+
+STRING 893
+{
+เก็บไข่กิ้งก่า
+}
+
+STRING 894
+{
+Drek'Thar ต้องการศึกษาชีววิทยาของ Thunder Lizards จงเก็บไข่ Thunder Lizard สามฟองมาให้เขาเพื่อใช้ในการวิจัย
+}
+
+STRING 895
+{
+เก็บไข่ Thunder Lizard (เก็บแล้ว 0 จาก 3)
+}
+
+STRING 896
+{
+เก็บไข่ Thunder Lizard (เก็บแล้ว 1 จาก 3)
+}
+
+STRING 901
+{
+เก็บไข่ Thunder Lizard (เก็บแล้ว 2 จาก 3)
+}
+
+STRING 903
+{
+เก็บไข่ Thunder Lizard
+}
+
+STRING 904
+{
+|cffffcc00ภารกิจเสริม|r
+เก็บไข่กิ้งก่า
+  - เก็บไข่ Thunder Lizard (เก็บแล้ว 0 จาก 3)
+}
+
+STRING 906
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+เก็บไข่กิ้งก่า
+  - เก็บไข่ Thunder Lizard (เก็บแล้ว 1 จาก 3)
+}
+
+STRING 907
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+เก็บไข่กิ้งก่า
+  - เก็บไข่ Thunder Lizard (เก็บแล้ว 2 จาก 3)
+}
+
+STRING 909
+{
+|cffffcc00เสร็จสิ้นภารกิจเสริม|r
+เก็บไข่กิ้งก่า
+}
+
+STRING 910
+{
+สังหารพวก Quillboars
+}
+
+STRING 911
+{
+เส้นทางสู่หอดูดาวต้องผ่านถ้ำใต้ดินอันเขียวชะอุ่ม ภายในถ้ำที่คดเคี้ยวเต็มไปด้วยสัตว์ป่า รวมถึงเผ่าพื้นเมืองอย่าง Quillboars เมื่อไม่นานมานี้ พวกมันเริ่มดักซุ่มโจมตีหน่วยลาดตระเวน Orc ที่เดินทางระหว่างด่านตรวจและหอดูดาว จงสังหาร Quillboars ทั้งหมดเพื่อกำจัดภัยคุกคามนี้
+}
+
+STRING 913
+{
+ค้นหารังอสูร
+}
+
+STRING 914
+{
+สังหาร Quillboars ทั้งหมด
+}
+
+STRING 917
+{
+|cffffcc00ภารกิจเสริม|r
+สังหารพวก Quillboars
+  - ค้นหารังอสูร
+  - สังหาร Quillboars ทั้งหมด
+}
+
+STRING 919
+{
+|cffffcc00อัปเดตภารกิจเสริม|r
+สังหารพวก Quillboars
+  - |cff808080ค้นหารังอสูร (เสร็จสิ้น)|r
+  - สังหาร Quillboars ทั้งหมด
+}
+
+STRING 937
+{
+|cffffcc00บรรลุเควสต์เสริม|r
+กำจัดพวก Quillboar
+}
+
+STRING 938
+{
+แหล่งกบดานของ Warlock
+}
+
+STRING 939
+{
+กลุ่ม Warlock นอกรีตผู้ยังคงภักดีต่อ Burning Legion ได้ซุ่มโจมตีขบวนคาราวานของ Shaman และชิงวัตถุโบราณศักดิ์สิทธิ์ไป จงแก้แค้นให้แก่ Shaman ที่ล่วงลับด้วยการทำลายแหล่งกบดานลับของพวก Warlock และชิงโบราณวัตถุกลับคืนมา
+}
+
+STRING 940
+{
+กวาดล้างแหล่งกบดานของ Warlock
+}
+
+STRING 941
+{
+ชิงวัตถุโบราณศักดิ์สิทธิ์กลับคืนมา
+}
+
+STRING 942
+{
+กลับไปหา Morg Wolfsong
+}
+
+STRING 943
+{
+|cffffcc00เควสต์เสริม|r
+แหล่งกบดานของ Warlock
+  - กวาดล้างแหล่งกบดานของ Warlock
+  - ชิงวัตถุโบราณศักดิ์สิทธิ์กลับคืนมา
+  - กลับไปหา Morg Wolfsong
+}
+
+STRING 945
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+แหล่งกบดานของ Warlock
+  - |cff808080กวาดล้างแหล่งกบดานของ Warlock (สำเร็จแล้ว)|r
+  - ชิงวัตถุโบราณศักดิ์สิทธิ์กลับคืนมา
+  - กลับไปหา Morg Wolfsong
+}
+
+STRING 946
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+แหล่งกบดานของ Warlock
+  - |cff808080กวาดล้างแหล่งกบดานของ Warlock (สำเร็จแล้ว)|r
+  - |cff808080ชิงวัตถุโบราณศักดิ์สิทธิ์กลับคืนมา (สำเร็จแล้ว)|r
+  - กลับไปหา Morg Wolfsong
+}
+
+STRING 948
+{
+|cffffcc00บรรลุเควสต์เสริม|r
+แหล่งกบดานของ Warlock
+}
+
+STRING 951
+{
+เครื่องดื่มแปลกประหลาด
+}
+
+STRING 952
+{
+ปรมาจารย์แห่งการหมักเบียร์เผ่า Pandaren นามว่า Chen Stormstout กำลังตามหาส่วนผสมหายากแปลกตาเพื่อใช้หมักเบียร์สูตรพิเศษ จงตามหาส่วนผสมเหล่านั้นให้เขา แล้วเจ้าจะได้ลิ้มลองผลงานชิ้นเอกของเขา!
+}
+
+STRING 973
+{
+Thrall
+}
+
+STRING 975
+{
+หาถังน้ำ Thunderwater
+}
+
+STRING 976
+{
+หาหน่อไม้พืช Thunderbloom
+}
+
+STRING 977
+{
+หาไข่ Thunder Phoenix
+}
+
+STRING 978
+{
+กลับไปหา Chen Stormstout
+}
+
+STRING 979
+{
+|cffffcc00เควสต์เสริม|r
+เครื่องดื่มแปลกประหลาด
+  - หาถังน้ำ Thunderwater
+  - หาหน่อไม้พืช Thunderbloom
+  - หาไข่ Thunder Phoenix
+  - กลับไปหา Chen Stormstout
+}
+
+STRING 981
+{
+|cffffcc00อัปเดตเควสต์เสริม|r
+เครื่องดื่มแปลกประหลาด
+}
+
+STRING 989
+{
+  - |cff808080หาถังน้ำ Thunderwater (สำเร็จแล้ว)|r
+}
+
+STRING 990
+{
+  - หาถังน้ำ Thunderwater
+}
+
+STRING 992
+{
+  - |cff808080หาหน่อไม้พืช Thunderbloom (สำเร็จแล้ว)|r
+}
+
+STRING 993
+{
+  - หาหน่อไม้พืช Thunderbloom
+}
+
+STRING 997
+{
+Drek'Thar
+}
+
+STRING 1000
+{
+  - |cff808080หาไข่ Thunder Phoenix (สำเร็จแล้ว)|r
+}
+
+STRING 1001
+{
+  - หาไข่ Thunder Phoenix
+}
+
+STRING 1002
+{
+  - กลับไปหา Chen Stormstout
+}
+
+STRING 1003
+{
+|cffffcc00บรรลุเควสต์เสริม|r
+เครื่องดื่มแปลกประหลาด
+}
+
+STRING 1004
+{
+คลังสัตว์อสูรออร์ค
+}
+
+STRING 1045
+{
+Thrall
+}
+
+STRING 1047
+{
+Rexxar
+}
+
+STRING 1061
+{
+Grunt
+}
+
+STRING 1063
+{
+Rexxar
+}

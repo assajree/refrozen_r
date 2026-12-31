@@ -1,0 +1,462 @@
+STRING 3
+{
+HumanX02
+}
+
+STRING 4
+{
+1
+}
+
+STRING 6
+{
+Blizzard Entertainment
+}
+
+STRING 7
+{
+บทที่สอง
+}
+
+STRING 10
+{
+Alliance แห่ง Lordaeron
+}
+
+STRING 11
+{
+Undead Scourge
+}
+
+STRING 96
+{
+พันธสัญญาแห่งความมืด
+}
+
+STRING 159
+{
+วันถัดมา ณ ค่ายพักแรมของ Alliance เจ้าชาย Kael'thas และเหล่านักรบของพระองค์เตรียมพร้อมที่จะเคลื่อนทัพ
+}
+
+STRING 166
+{
+สุนัขเฝ้ายาม
+}
+
+STRING 203
+{
+หอคอยร้าง 2
+}
+
+STRING 278
+{
+พ่ายแพ้!
+}
+
+STRING 284
+{
+บดขยี้และทำลายล้าง
+}
+
+STRING 285
+{
+จากเงามืด Dalvengyr บัญชาการกองทัพ Undead Scourge เข้าโอบล้อมค่ายของท่าน จงตามหา Dalvengyr กำจัดมัน สังหารสมุนของมัน และเผาทำลายสิ่งปลูกสร้างทุกแห่งให้สิ้นซาก!
+}
+
+STRING 286
+{
+ทำลายฐานทัพ Undead สีเขียว
+}
+
+STRING 288
+{
+|cffffcc00เควสต์หลัก|r
+บดขยี้และทำลายล้าง
+  - ทำลายฐานทัพ Undead สีเขียว
+}
+
+STRING 290
+{
+|cffffcc00เควสต์หลักเสร็จสิ้น|r
+บดขยี้และทำลายล้าง
+}
+
+STRING 291
+{
+|cffffcc00ภารกิจล้มเหลว|r
+สิ่งปลูกสร้างทั้งหมดของท่านถูกทำลาย
+}
+
+STRING 292
+{
+|cffffcc00ภารกิจล้มเหลว|r
+Maiev ถูกสังหาร
+}
+
+STRING 294
+{
+|cff87ceebยูนิตใหม่ที่ใช้งานได้|r
+Dragonhawk Riders - บัดนี้ท่านสามารถสร้าง Dragonhawk Riders ได้จาก Gryphon Aviary พวกเขามีความสามารถ Aerial Shackles ซึ่งใช้พันธนาการและปลดอาวุธยูนิตบินของศัตรูได้ชั่วคราว
+}
+
+STRING 296
+{
+พ่ายแพ้!
+}
+
+STRING 324
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 336
+{
+Dalvengyr
+}
+
+STRING 349
+{
+บทที่สอง: พันธสัญญาแห่งความมืด
+}
+
+STRING 350
+{
+กองกำลัง Alliance ที่เหลืออยู่
+}
+
+STRING 351
+{
+(พิเศษ)
+}
+
+STRING 354
+{
+ (สร้างเร็ว)
+}
+
+STRING 355
+{
+ทูต
+}
+
+STRING 357
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 359
+{
+ทูต
+}
+
+STRING 361
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 363
+{
+ทูต
+}
+
+STRING 365
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 367
+{
+ทูต
+}
+
+STRING 369
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 377
+{
+ท่านหญิง Vashj
+}
+
+STRING 379
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 381
+{
+ท่านหญิง Vashj
+}
+
+STRING 383
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 385
+{
+ท่านหญิง Vashj
+}
+
+STRING 387
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 389
+{
+ท่านหญิง Vashj
+}
+
+STRING 391
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 393
+{
+ท่านหญิง Vashj
+}
+
+STRING 411
+{
+หัวลูกศรเหล็กกล้า
+}
+
+STRING 412
+{
+เพิ่มพลังโจมตีของ Archers ให้มากขึ้น
+}
+
+STRING 413
+{
+เพิ่มพลังโจมตีของ Archers
+}
+
+STRING 414
+{
+อัปเกรดเป็นหัวลูกศรเหล็กกล้าขั้นสูง (|cffffcc00R|r)
+}
+
+STRING 415
+{
+อัปเกรดเป็นหัวลูกศรเหล็กกล้าชั้นดี (|cffffcc00R|r)
+}
+
+STRING 416
+{
+อัปเกรดเป็นหัวลูกศรเหล็กกล้า (|cffffcc00R|r)
+}
+
+STRING 417
+{
+หัวลูกศรเหล็กกล้าขั้นสูง
+}
+
+STRING 418
+{
+หัวลูกศรเหล็กกล้าชั้นดี
+}
+
+STRING 421
+{
+เพิ่มระยะโจมตีของ Archers
+}
+
+STRING 422
+{
+R
+}
+
+STRING 425
+{
+บน= ไม่มีหน่วยรบ
+}
+
+STRING 428
+{
+ล่าง= ไม่มีหน่วยรบ
+}
+
+STRING 429
+{
+ขายเรือ
+}
+
+STRING 430
+{
+Spell Breaker
+}
+
+STRING 432
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 436
+{
+|cff32cd32คำแนะนำ|r - Dragonhawk Riders มีความสามารถ Cloud ซึ่งจะสร้างกลุ่มเมฆเพื่อหยุดยั้งสิ่งก่อสร้างที่โจมตีระยะไกลไม่ให้ทำการโจมตีได้
+}
+
+STRING 437
+{
+|cff32cd32คำแนะนำ|r - หน่วยรบ Naga เป็นสัตว์ครึ่งบกครึ่งน้ำ สามารถเคลื่อนที่ได้ทั้งบนบกและในน้ำโดยไม่ต้องใช้เรือ
+}
+
+STRING 438
+{
+ไม่มี Blight สำหรับเจ้า!
+}
+
+STRING 439
+{
+Blizzard มาถึงที่แล้ว
+}
+
+STRING 440
+{
+อาคารผลิตกองกำลังหลัก ใช้ฝึก Swordsmen และ Archers |nรวมถึงมีการอัปเกรด Defend, Long Bows และ Strength of the Blood
+}
+
+STRING 441
+{
+เพิ่มความเสียหายของ Archers ขึ้น <Remk,base1>
+}
+
+STRING 442
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 444
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 446
+{
+ท่านหญิง Vashj
+}
+
+STRING 448
+{
+ท่านหญิง Vashj
+}
+
+STRING 450
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 452
+{
+ท่านหญิง Vashj
+}
+
+STRING 454
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 456
+{
+ท่านหญิง Vashj
+}
+
+STRING 458
+{
+Spell Breaker
+
+}
+
+STRING 460
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 462
+{
+Knight
+
+}
+
+STRING 464
+{
+จอมพลสูงสุด Garithos
+}
+
+STRING 466
+{
+จอมพลสูงสุด Garithos
+}
+
+STRING 468
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 470
+{
+จอมพลสูงสุด Garithos
+}
+
+STRING 472
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 474
+{
+ท่านหญิง Vashj
+}
+
+STRING 476
+{
+เจ้าชาย Kael'thas
+}
+
+STRING 478
+{
+ท่านหญิง Vashj
+}
+
+STRING 480
+{
+|cff87ceebได้รับยูนิตใหม่|r
+Naga Royal Guard - ยูนิตโจมตีระยะประชิดที่ทรงพลังอย่างยิ่ง มีความสามารถ Submerge, Resistant Skin, Frost Bolt, Crushing Wave และทักษะ Summon Sea Elemental
+}
+
+STRING 481
+{
+ยึดครองเหมืองทอง
+}
+
+STRING 482
+{
+การโต้กลับอันโหดร้ายของ Undead ทำให้ท่านตกอยู่ในสถานการณ์คับขันและขาดแคลนทองคำ ท่านต้องเข้ายึดเหมืองทองเพิ่มโดยการทำลายฐานของ Undead ในบริเวณใกล้เคียง แล้วสร้าง Town Hall ลงบนซากฐานทัพนั้น Dragonhawk Riders จะมีประโยชน์อย่างมาก เพราะคาถา Cloud ของพวกเขาสามารถสกัดกั้นไม่ให้หอคอยศัตรูโจมตีกองกำลังของท่านได้
+}
+
+STRING 483
+{
+ยึดครองเหมืองทองและสร้าง Town Hall
+}
+
+STRING 484
+{
+|cffffcc00ภารกิจรอง|r 
+ยึดครองเหมืองทอง
+  - ยึดครองเหมืองทองและสร้าง Town Hall
+  - (คำแนะนำ - ใช้คาถา Cloud ของ Dragonhawk Rider เพื่อยับยั้งหอคอยศัตรู)
+}
+
+STRING 485
+{
+|cffffcc00ภารกิจรองสำเร็จ|r
+ยึดครองเหมืองทอง
+}
+
+STRING 486
+{
+(คำแนะนำ - ใช้คาถา Cloud ของ Dragonhawk Rider เพื่อยับยั้งหอคอยศัตรู)
+}
