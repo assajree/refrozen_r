@@ -61,7 +61,7 @@ def shift_glyph(glyf_table, src_name: str, dx: int, dy: int):
     return g
 
 
-def build_font(latin_path: str, thai_path: str, out_path: str, scale: float = 1.10) -> None:
+def build_font(latin_path: str, thai_path: str, out_path: str, scale: float = 1.10, line_gap: int = 220) -> None:
     latin = TTFont(latin_path)
     thai = TTFont(thai_path)
 
@@ -315,18 +315,18 @@ def build_font(latin_path: str, thai_path: str, out_path: str, scale: float = 1.
     descent = -(int(round(340 * scale)) + (6 if scale > 1.0 else 0))
     out["hhea"].ascent = ascent
     out["hhea"].descent = descent
-    out["hhea"].lineGap = 0
+    out["hhea"].lineGap = line_gap
     if "OS/2" in out:
         out["OS/2"].sTypoAscender = ascent
         out["OS/2"].sTypoDescender = descent
-        out["OS/2"].sTypoLineGap = 0
+        out["OS/2"].sTypoLineGap = line_gap
         out["OS/2"].usWinAscent = ascent
         out["OS/2"].usWinDescent = -descent
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     out.save(out_path)
     print(f"Saved {out_path} ({os.path.getsize(out_path)} bytes, {len(new_cmap)} codepoints, "
-          f"scale={scale:.2f}, ascent={ascent}, descent={descent})")
+          f"scale={scale:.2f}, ascent={ascent}, descent={descent}, lineGap={line_gap})")
 
 
 def main():
@@ -335,8 +335,9 @@ def main():
     ap.add_argument("--thai", default="/usr/share/fonts/truetype/noto/NotoLoopedThai-Bold.ttf")
     ap.add_argument("--out", default="ports/lang/th/Fonts/FRIZQT__.ttf")
     ap.add_argument("--scale", type=float, default=1.10, help="Uniform glyph/advance scale factor (default: 1.10)")
+    ap.add_argument("--line-gap", type=int, default=220, help="Extra hhea/OS2 lineGap in UPM (default: 220)")
     args = ap.parse_args()
-    build_font(args.latin, args.thai, args.out, scale=args.scale)
+    build_font(args.latin, args.thai, args.out, scale=args.scale, line_gap=args.line_gap)
 
 
 if __name__ == "__main__":

@@ -421,9 +421,9 @@ def shape_wts(src_text: str) -> str:
         shaped = shape_thai_pua(body)
         return f"{header}\r\n{{\r\n{shaped}\r\n}}"
 
-    # Normalize to LF for matching, emit CRLF
+    # Normalize to LF for matching (allowing optional // comment lines between STRING N and {), emit CRLF
     lf = src_text.replace("\r\n", "\n")
-    out = re.sub(r"(STRING\s+\d+)\n\{\n(.*?)\n\}", repl, lf, flags=re.DOTALL)
+    out = re.sub(r"(STRING\s+\d+(?:\n//[^\n]*)*)\n\{\n(.*?)\n\}", repl, lf, flags=re.DOTALL)
     out = out.replace("\r\n", "\n").replace("\n", "\r\n")
     return "\ufeff" + out
 

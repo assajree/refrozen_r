@@ -177,7 +177,7 @@ def is_untranslatable(text: str) -> bool:
 
 # ---- WTS & Campaign Extraction (Read-Only from MPQs) ------------------------
 
-WTS_ENTRY_RE = re.compile(r"STRING\s+(\d+)\s*\r?\n\{\r?\n(.*?)\r?\n\}", re.DOTALL)
+WTS_ENTRY_RE = re.compile(r"STRING\s+(\d+)(?:\s*\r?\n//[^\r\n]*)*\s*\r?\n\{\r?\n(.*?)\r?\n\}", re.DOTALL)
 
 
 def parse_wts(text: str) -> list[tuple[str, str]]:

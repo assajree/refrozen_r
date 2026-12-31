@@ -68,7 +68,7 @@ Frame "FRAME" "CinematicPanel" {
 
 	    Frame "TEXT" "CinematicSpeakerText" INHERITS "EscMenuTitleTextTemplate" {
 	        FrameFont "EscMenuTextFont", 0.017, "",
-	        SetPoint TOPLEFT, "CinematicPortraitCover", TOPRIGHT, 0.015, -0.022,
+	        SetPoint TOPLEFT, "CinematicPortraitCover", TOPRIGHT, 0.015, -0.018,
 	    }
 	    
 	    Frame "TEXT" "CinematicDialogueText" INHERITS "EscMenuTitleTextTemplate" {
