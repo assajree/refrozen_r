@@ -1,0 +1,67 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 1bd0fbd..8f48c29 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2269,6 +2269,9 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static uint32_t last_menu_root = 0;
+   static uint64_t last_menu_sig = 0;
+   static uint32_t last_active_popup = 0;
++  static bool has_popup_saved_pos = false;
++  static int popup_saved_x = 0;
++  static int popup_saved_y = 0;
+   static Uint64 last_scan_ns = 0;
+   static bool auto_snap_menu = true;
+   static bool auto_snap_last = false;
+@@ -5771,6 +5774,10 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+ 
+       const bool popup_open = (active_popup_menu != 0 && !popup_btns.empty());
+       const bool just_closed_popup = (last_active_popup != 0 && !popup_open);
++      const bool lbtn_held = (MouseKeys() & 0x01u) != 0;  // MK_LBUTTON
++      // Defer popup auto-snap while LBUTTON is held so WM_LBUTTONUP never
++      // lands on a snapped item and closes the dropdown immediately.
++      const bool defer_popup_snap = popup_open && (last_active_popup == 0) && lbtn_held;
+       if (popup_open) {
+         btns = std::move(popup_btns);
+       }
+@@ -5788,8 +5795,31 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+ 
+       const bool menu_changed = !btns.empty() &&
+                                 (menu_root != last_menu_root || menu_sig != last_menu_sig);
+-      const bool want_auto_snap = auto_snap_menu && menu_changed && !just_closed_popup;
+-      if (!btns.empty()) {
++      const bool want_auto_snap = auto_snap_menu && menu_changed && !just_closed_popup && !defer_popup_snap;
++
++      if (just_closed_popup && has_popup_saved_pos) {
++        // Restore cursor to its exact position before opening the dropdown.
++        const int rx = std::clamp(popup_saved_x, 0, guest_w - 1);
++        const int ry = std::clamp(popup_saved_y, 0, guest_h - 1);
++        g_mouse_x = win_ox + rx;
++        g_mouse_y = win_oy + ry;
++        cur_x = float(rx);
++        cur_y = float(ry);
++        g_pointer_inside = true;
++        has_popup_saved_pos = false;
++        Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(rx, ry));
++        if (snap_debug) {
++          std::fprintf(stderr, "menu-snap: popup closed, restore cursor -> (%d,%d)\n", rx, ry);
++          std::fflush(stderr);
++        }
++      }
++
++      if (!btns.empty() && !defer_popup_snap) {
++        if (popup_open && last_active_popup == 0) {
++          popup_saved_x = g_mouse_x - win_ox;
++          popup_saved_y = g_mouse_y - win_oy;
++          has_popup_saved_pos = true;
++        }
+         last_menu_root = menu_root;
+         last_menu_sig = menu_sig;
+         last_active_popup = popup_open ? active_popup_menu : 0;
+@@ -5981,6 +6011,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     last_menu_root = 0;
+     last_menu_sig = 0;
+     last_active_popup = 0;
++    has_popup_saved_pos = false;
+     last_scan_ns = 0;
+     held_dpad_dir = -1;
+     dpad_repeat_ns = 0;
