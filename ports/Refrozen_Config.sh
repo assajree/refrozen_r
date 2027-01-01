@@ -177,6 +177,7 @@ controller_profile=rts.cfg
 controller_profile_toggle=select_l3
 controller_overlay=1
 show_ui_overlay=1
+hold_skill_hover=1
 controller_overlay_delay_ms=300
 controller_overlay_badge_size=11
 controller_overlay_badge_align=auto
@@ -940,6 +941,7 @@ menu_profiles() {
             "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
             "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
             "show_ui_overlay" "Show UI Overlay (HUD Badges): $(cfg_get "$CFG_FILE" show_ui_overlay 1)" \
+            "hold_skill_hover" "Hold Skill/Item to Hover Tooltip: $(cfg_get "$CFG_FILE" hold_skill_hover 1)" \
             "overlay_delay" "Overlay Hold Delay: $(cfg_get "$CFG_FILE" controller_overlay_delay_ms 300)ms" \
             "overlay_badge_size" "HUD Badge Size: $(cfg_get "$CFG_FILE" controller_overlay_badge_size 11)px" \
             "overlay_badge_align" "HUD Badge Align: $(cfg_get "$CFG_FILE" controller_overlay_badge_align auto)" \
@@ -995,6 +997,15 @@ menu_profiles() {
                     cfg_set "$CFG_FILE" show_ui_overlay "0"
                 else
                     cfg_set "$CFG_FILE" show_ui_overlay "1"
+                fi
+                ;;
+            hold_skill_hover)
+                local hsh
+                hsh=$(cfg_get "$CFG_FILE" hold_skill_hover 1)
+                if [ "$hsh" = "1" ]; then
+                    cfg_set "$CFG_FILE" hold_skill_hover "0"
+                else
+                    cfg_set "$CFG_FILE" hold_skill_hover "1"
                 fi
                 ;;
             overlay_delay)

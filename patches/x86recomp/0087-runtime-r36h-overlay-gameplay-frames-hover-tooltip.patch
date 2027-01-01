@@ -1,0 +1,310 @@
+diff --git a/src/runtime/gfx/device.cpp b/src/runtime/gfx/device.cpp
+index cdaf142..aa9caeb 100644
+--- a/src/runtime/gfx/device.cpp
++++ b/src/runtime/gfx/device.cpp
+@@ -60,6 +60,7 @@ std::atomic<int> g_ctrl_overlay_badge_size{11};
+ std::atomic<uint8_t> g_ctrl_overlay_badge_align{uint8_t(CtrlBadgeAlign::Auto)};
+ std::atomic<uint8_t> g_ctrl_overlay_mode{0};
+ std::atomic<bool> g_ctrl_overlay_in_game{false};
++std::atomic<bool> g_ctrl_overlay_hide_center{false};
+ std::atomic<uint8_t> g_ctrl_overlay_force{0};  // 0 = none, 1..7 = forced CtrlOverlayMode
+ std::once_flag g_ctrl_overlay_once;
+ std::mutex g_ctrl_overlay_mu;
+@@ -226,6 +227,14 @@ bool IsCtrlOverlayInGame() {
+   return g_ctrl_overlay_in_game.load(std::memory_order_relaxed);
+ }
+ 
++void SetCtrlOverlayHideCenterPanel(bool hide) {
++  g_ctrl_overlay_hide_center.store(hide, std::memory_order_relaxed);
++}
++
++bool IsCtrlOverlayHideCenterPanel() {
++  return g_ctrl_overlay_hide_center.load(std::memory_order_relaxed);
++}
++
+ CtrlOverlayMode GetCtrlOverlayMode() {
+   InitCtrlOverlayFromEnv();
+   uint8_t forced = g_ctrl_overlay_force.load(std::memory_order_relaxed);
+diff --git a/src/runtime/gfx/device.h b/src/runtime/gfx/device.h
+index cfad191..529ab3f 100644
+--- a/src/runtime/gfx/device.h
++++ b/src/runtime/gfx/device.h
+@@ -403,6 +403,8 @@ void SetCtrlOverlayMode(CtrlOverlayMode mode);
+ CtrlOverlayMode GetCtrlOverlayMode();
+ void SetCtrlOverlayInGame(bool in_game);
+ bool IsCtrlOverlayInGame();
++void SetCtrlOverlayHideCenterPanel(bool hide);
++bool IsCtrlOverlayHideCenterPanel();
+ // Returns true if out was updated because rev differed from *in_out_rev (or mode is visible).
+ bool GetCtrlOverlaySnapshot(CtrlOverlayMode& out_mode, uint64_t& out_rev, CtrlOverlayData& out);
+ 
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 28815b3..1ddc214 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6503,14 +6503,18 @@ void main() { o_col = u_color; }
+     }
+ 
+     const bool in_game = IsCtrlOverlayInGame();
++    const bool hide_center = (mode == CtrlOverlayMode::HudOnly) || IsCtrlOverlayHideCenterPanel();
++    if (hide_center && !in_game) return;
+     const int bsize = GetCtrlOverlayBadgeSize();
+     const CtrlBadgeAlign align = GetCtrlOverlayBadgeAlign();
+     if (mode != ctrl_overlay_mode_ || snap_rev != ctrl_overlay_rev_ ||
+-        in_game != ctrl_overlay_in_game_ || bsize != ctrl_overlay_badge_size_ ||
++        in_game != ctrl_overlay_in_game_ || hide_center != ctrl_overlay_hide_center_ ||
++        bsize != ctrl_overlay_badge_size_ ||
+         align != ctrl_overlay_badge_align_ || ctrl_overlay_w_ <= 0) {
+       ctrl_overlay_mode_ = mode;
+       ctrl_overlay_rev_ = snap_rev;
+       ctrl_overlay_in_game_ = in_game;
++      ctrl_overlay_hide_center_ = hide_center;
+       ctrl_overlay_badge_size_ = bsize;
+       ctrl_overlay_badge_align_ = align;
+ 
+@@ -6658,7 +6662,7 @@ void main() { o_col = u_color; }
+       const uint32_t col_muted   = rgba(165, 178, 198, 255);
+ 
+       // Compact center panel: x=60..580 (520px), y=56..346 (290px).
+-      if (mode != CtrlOverlayMode::HudOnly) {
++      if (!hide_center) {
+       constexpr int PX = 60, PY = 56, PW = 520, PH = 290;
+       constexpr int PCX = PX + PW / 2;
+ 
+@@ -6941,6 +6945,8 @@ void main() { o_col = u_color; }
+         for (const auto& b : L.hud_badges) {
+           int sx = 0, sy = 0, sw = 0, sh = 0;
+           if (!slot_rect(b.slot, b.param0, b.param1, sx, sy, sw, sh)) continue;
++          // Full-slot 1px border around each bound HUD slot (Command / Item / Hero Portrait)
++          stroke_rrect(sx, sy, sw, sh, 2, accent);
+           const bool is_arrow = (b.glyph != CtrlBtnGlyph::Text);
+           const int total_gw = is_arrow
+                                    ? gh
+@@ -6949,11 +6955,18 @@ void main() { o_col = u_color; }
+                                           : (int(b.label.size()) * gw_char + (int(b.label.size()) - 1) * char_gap));
+           const int tw = total_gw + pad * 2;
+           const int th = bsize;
+-          const bool use_center = (align == CtrlBadgeAlign::Center) ||
+-                                  (align == CtrlBadgeAlign::Auto &&
+-                                   (tw >= sw * 0.55f || th >= sh * 0.55f));
+-          int tx = use_center ? (sx + (sw - tw) / 2) : (sx + 1);
+-          int ty = use_center ? (sy + (sh - th) / 2) : (sy + 1);
++          int tx = 0, ty = 0;
++          if (b.slot == CtrlHudSlotKind::HeroPortrait) {
++            // Pin Hero Portrait badge to bottom-right inside slot so it does not cover the Hero's face.
++            tx = sx + sw - tw - 2;
++            ty = sy + sh - th - 2;
++          } else {
++            const bool use_center = (align == CtrlBadgeAlign::Center) ||
++                                    (align == CtrlBadgeAlign::Auto &&
++                                     (tw >= sw * 0.55f || th >= sh * 0.55f));
++            tx = use_center ? (sx + (sw - tw) / 2) : (sx + 2);
++            ty = use_center ? (sy + (sh - th) / 2) : (sy + 2);
++          }
+           tx = std::clamp(tx, 0, W - tw);
+           ty = std::clamp(ty, 0, H - th);
+           fill_rrect(tx, ty, tw, th, 2, accent_bg);
+@@ -8239,6 +8252,7 @@ void main() { o_col = u_color; }
+   int ctrl_overlay_w_ = 0, ctrl_overlay_h_ = 0;
+   CtrlOverlayMode ctrl_overlay_mode_ = CtrlOverlayMode::Hidden;
+   bool ctrl_overlay_in_game_ = false;
++  bool ctrl_overlay_hide_center_ = false;
+   int ctrl_overlay_badge_size_ = 0;
+   CtrlBadgeAlign ctrl_overlay_badge_align_ = CtrlBadgeAlign::Auto;
+   uint64_t ctrl_overlay_rev_ = 0;
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 9c1d90d..663aede 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2261,6 +2261,17 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     Uint64 phase_ns = 0;
+   };
+   static HudClickState hud_click{};
++  static bool hold_skill_hover_enabled = true;
++  struct HudHoverState {
++    bool active = false;
++    int slot_idx = -1;
++    CtrlAction act{};
++    Uint64 press_ns = 0;
++    int tx = 0, ty = 0;
++    int saved_x = 0, saved_y = 0;
++  };
++  static HudHoverState hud_hover{};
++  constexpr Uint64 kHudHoverThresholdNs = 250000000ULL;  // 250 ms: tap = cast, hold = hover tooltip only
+ 
+   if (!init_done) {
+     init_done = true;
+@@ -2308,6 +2319,12 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       if (lv == "0" || lv == "false" || lv == "no") hud_overlay_pinned = false;
+       else if (lv == "1" || lv == "true" || lv == "yes") hud_overlay_pinned = true;
+     }
++    hold_skill_hover_enabled = true;
++    if (const char* hsh = Env("HOLD_SKILL_HOVER"); hsh && hsh[0]) {
++      std::string lv = LowerAscii(TrimAscii(hsh));
++      if (lv == "0" || lv == "false" || lv == "no") hold_skill_hover_enabled = false;
++      else if (lv == "1" || lv == "true" || lv == "yes") hold_skill_hover_enabled = true;
++    }
+ 
+     // Load external shareable controller profile (safe fallback to built-in RTS default).
+     std::filesystem::path ctrl_dir = "controllers";
+@@ -3531,6 +3548,12 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   auto release_all_slots = [&]() {
+     base_overlay_held = false;
+     pending_moba_act = ActKind::None;
++    if (hud_hover.active) {
++      hud_hover.active = false;
++      hud_hover.slot_idx = -1;
++      hud_hover.act = {};
++      gfx::SetCtrlOverlayHideCenterPanel(false);
++    }
+     for (int i = 0; i < kSlotCount; i++) {
+       if (prev_slot_down[i]) {
+         send_action(prev_slot_act[i], false);
+@@ -4213,6 +4236,13 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     poll_thread.raw_y.store(0, std::memory_order_relaxed);
+   }
+ 
++  // Cancel active Hold-to-Hover tooltip if leaving normal gameplay (menu, cutscene, loading).
++  if (hud_hover.active && (in_menu || in_ingame_cutscene || !in_game_now)) {
++    hud_hover.active = false;
++    hud_hover.slot_idx = -1;
++    hud_hover.act = {};
++  }
++
+   // Advance multi-frame HUD click state machine (18 ms per phase so WC3 processes
+   // WM_LBUTTONDOWN, WM_LBUTTONUP, and cursor restore on separate ticks with consistent
+   // GetCursorPos() and VK_LBUTTON state even at 20 FPS).
+@@ -4274,6 +4304,10 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       // Fold stick movement into the pending restore target instead of pulling cursor off the HUD button.
+       hud_click.saved_x = std::clamp(int(std::lround(float(hud_click.saved_x) + dx)), 0, guest_w - 1);
+       hud_click.saved_y = std::clamp(int(std::lround(float(hud_click.saved_y) + dy)), 0, guest_h - 1);
++    } else if (hud_hover.active) {
++      // Keep cursor pinned on the hovered HUD slot while folding stick movement into the restore target.
++      hud_hover.saved_x = std::clamp(int(std::lround(float(hud_hover.saved_x) + dx)), 0, guest_w - 1);
++      hud_hover.saved_y = std::clamp(int(std::lround(float(hud_hover.saved_y) + dy)), 0, guest_h - 1);
+     } else {
+       float nx = std::clamp(cur_x + dx, 0.0f, float(guest_w - 1));
+       float ny = std::clamp(cur_y + dy, 0.0f, float(guest_h - 1));
+@@ -4653,13 +4687,56 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     slot_down[kSlotRStickRight] = rstick_dir[3];
+   }
+ 
++  auto is_hud_hover_act = [](const CtrlAction& a) -> bool {
++    return a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot ||
++           a.kind == ActKind::ItemSlot || a.kind == ActKind::QuickItemSlot;
++  };
++  auto compute_hud_slot_xy = [&](const CtrlAction& a, int& out_tx, int& out_ty) {
++    static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
++    static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++    static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
++    static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
++    float u = 0.0f, v = 0.0f;
++    if (a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot) {
++      u = kCmdColU[std::min<uint8_t>(a.param0, 3)];
++      v = kCmdRowV[std::min<uint8_t>(a.param1, 2)];
++    } else {
++      const uint8_t slot = std::min<uint8_t>(a.param0, 5);
++      u = kItemColU[slot & 1u];
++      v = kItemRowV[slot >> 1u];
++    }
++    out_tx = std::clamp(int(std::lround(u * float(guest_w))), 0, guest_w - 1);
++    out_ty = std::clamp(int(std::lround(v * float(guest_h))), 0, guest_h - 1);
++  };
++
+   for (int i = 0; i < kSlotCount; i++) {
+     if (!slot_down[i]) {
+       slot_wait_release[i] = false;
+     }
+     CtrlAction target_act = slot_down[i] ? pick_action(static_cast<Slot>(i)) : CtrlAction{};
+     if (prev_slot_down[i] && (!slot_down[i] || target_act != prev_slot_act[i])) {
+-      send_action(prev_slot_act[i], false);
++      if (hud_hover.active && hud_hover.slot_idx == i) {
++        const Uint64 elapsed_ns = (now >= hud_hover.press_ns) ? (now - hud_hover.press_ns) : 0ULL;
++        const CtrlAction hact = hud_hover.act;
++        const int sx = hud_hover.saved_x;
++        const int sy = hud_hover.saved_y;
++        hud_hover.active = false;
++        hud_hover.slot_idx = -1;
++        hud_hover.act = {};
++        // Restore pre-hover cursor coordinates first so tap-cast records the real user cursor as saved_x/y.
++        g_mouse_x = win_ox + sx;
++        g_mouse_y = win_oy + sy;
++        cur_x = float(sx);
++        cur_y = float(sy);
++        g_pointer_inside = true;
++        if (elapsed_ns < kHudHoverThresholdNs) {
++          send_action(hact, true);
++        } else {
++          Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(sx, sy));
++        }
++      } else {
++        send_action(prev_slot_act[i], false);
++      }
+       prev_slot_down[i] = false;
+       prev_slot_act[i] = {};
+       // Prevent mode/modifier transitions while a button is still held (e.g. CTargetMode closing
+@@ -4670,7 +4747,43 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       }
+     }
+     if (slot_down[i] && !prev_slot_down[i] && !slot_wait_release[i] && target_act.kind != ActKind::None) {
+-      send_action(target_act, true);
++      if (hold_skill_hover_enabled && is_hud_hover_act(target_act)) {
++        if (!in_menu && !in_ingame_cutscene && in_game_now) {
++          int saved_x = g_mouse_x - win_ox;
++          int saved_y = g_mouse_y - win_oy;
++          if (hud_hover.active) {
++            saved_x = hud_hover.saved_x;
++            saved_y = hud_hover.saved_y;
++          } else if (hud_click.phase != HudClickState::Idle) {
++            if (hud_click.phase == HudClickState::DragMove ||
++                hud_click.phase == HudClickState::HoldDown ||
++                hud_click.phase == HudClickState::QuickHoldDown) {
++              post_btn(SDL_BUTTON_LEFT, false);
++            }
++            saved_x = hud_click.saved_x;
++            saved_y = hud_click.saved_y;
++            hud_click.phase = HudClickState::Idle;
++          }
++          int tx = 0, ty = 0;
++          compute_hud_slot_xy(target_act, tx, ty);
++          hud_hover.active = true;
++          hud_hover.slot_idx = i;
++          hud_hover.act = target_act;
++          hud_hover.press_ns = now;
++          hud_hover.tx = tx;
++          hud_hover.ty = ty;
++          hud_hover.saved_x = std::clamp(saved_x, 0, guest_w - 1);
++          hud_hover.saved_y = std::clamp(saved_y, 0, guest_h - 1);
++          g_mouse_x = win_ox + tx;
++          g_mouse_y = win_oy + ty;
++          cur_x = float(tx);
++          cur_y = float(ty);
++          g_pointer_inside = true;
++          Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(tx, ty));
++        }
++      } else {
++        send_action(target_act, true);
++      }
+       prev_slot_down[i] = true;
+       prev_slot_act[i] = target_act;
+     }
+@@ -4681,9 +4794,17 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   if (want_ov == gfx::CtrlOverlayMode::Hidden && hud_overlay_pinned) {
+     want_ov = gfx::CtrlOverlayMode::HudOnly;
+   }
+-  uint32_t ov_game_ui = 0;
+-  const bool ov_in_game = safe_rd32(0x6FAB4F80u, ov_game_ui) && ov_game_ui != 0;
++  uint32_t ov_game_ui = 0, ov_cur_mode = 0, ov_cam = 0;
++  const bool ov_loading_active =
++      (refrozen_loading_scroll_active && refrozen_loading_scroll_active()) ||
++      (glue_screen_id != 0x11u);
++  const bool ov_in_game =
++      !in_menu && !in_ingame_cutscene && !ov_loading_active &&
++      safe_rd32(0x6FAB4F80u, ov_game_ui) && ov_game_ui != 0 &&
++      safe_rd32(ov_game_ui + 0x1B4u, ov_cur_mode) && ov_cur_mode != 0 &&
++      safe_rd32(ov_game_ui + 0x254u, ov_cam) && ov_cam >= 0x10000u;
+   gfx::SetCtrlOverlayInGame(ov_in_game);
++  gfx::SetCtrlOverlayHideCenterPanel(hud_hover.active);
+   gfx::SetCtrlOverlayMode(want_ov);
+ 
+   // Smart Auto-Aim resolution (1-frame deferred sync after HUD slot click),
