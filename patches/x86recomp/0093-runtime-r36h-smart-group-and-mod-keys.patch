@@ -1,0 +1,221 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index f845926..25c070f 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1390,16 +1390,18 @@ enum class ActKind : uint8_t {
+   NativeStop,
+   ToggleCameraFollow,
+   ToggleRtsMoba,
+-  SmartPickup
++  SmartPickup,
++  GroupSlot
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+   SDL_Scancode sc = SDL_SCANCODE_UNKNOWN;
+-  uint8_t param0 = 0;  // Command Card col (0..3) or Inventory slot (0..5)
++  uint8_t param0 = 0;  // Command Card col (0..3), Inventory slot (0..5), or Group digit (0..9)
+   uint8_t param1 = 0;  // Command Card row (0..2)
+   uint8_t alias = 0;   // 1..6 when parsed from skill:1..6 / qskill:1..6 (for overlay label)
++  uint8_t mods = 0;    // Key modifier bitmask: 1=Ctrl, 2=Shift, 4=Alt
+   bool operator==(const CtrlAction& o) const {
+-    return kind == o.kind && sc == o.sc && param0 == o.param0 && param1 == o.param1;
++    return kind == o.kind && sc == o.sc && param0 == o.param0 && param1 == o.param1 && mods == o.mods;
+   }
+   bool operator!=(const CtrlAction& o) const { return !(*this == o); }
+ };
+@@ -1627,8 +1629,33 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv.rfind("qcmd:", 0) == 0) return parse_cmd_slot(TrimAscii(lv.substr(5)), true);
+   if (lv.rfind("item:", 0) == 0) return parse_item_slot(TrimAscii(lv.substr(5)), false);
+   if (lv.rfind("qitem:", 0) == 0) return parse_item_slot(TrimAscii(lv.substr(6)), true);
++  if (lv.rfind("group:", 0) == 0) {
++    std::string arg = TrimAscii(lv.substr(6));
++    if (arg.size() == 1 && arg[0] >= '0' && arg[0] <= '9') {
++      uint8_t d = static_cast<uint8_t>(arg[0] - '0');
++      return {ActKind::GroupSlot, SDL_SCANCODE_UNKNOWN, d, 0, d, 0};
++    }
++    return {};
++  }
+   if (lv.rfind("key:", 0) == 0) {
+-    std::string kn = TrimAscii(v.substr(4));
++    std::string raw_kn = TrimAscii(v.substr(4));
++    uint8_t mods = 0;
++    while (true) {
++      size_t plus = raw_kn.find('+');
++      if (plus == std::string::npos || plus == 0) break;
++      std::string pfx = LowerAscii(TrimAscii(raw_kn.substr(0, plus)));
++      if (pfx == "ctrl" || pfx == "control" || pfx == "lctrl") {
++        mods |= 1u;
++      } else if (pfx == "shift" || pfx == "lshift") {
++        mods |= 2u;
++      } else if (pfx == "alt" || pfx == "lalt") {
++        mods |= 4u;
++      } else {
++        break;
++      }
++      raw_kn = TrimAscii(raw_kn.substr(plus + 1));
++    }
++    std::string kn = raw_kn;
+     std::string lkn = LowerAscii(kn);
+     // Friendly aliases for common WC3 / MOBA bindings.
+     if (lkn == "enter") kn = "Return";
+@@ -1643,7 +1670,7 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+       kn = std::string("Keypad ") + lkn[3];
+     }
+     SDL_Scancode sc = SDL_GetScancodeFromName(kn.c_str());
+-    if (sc != SDL_SCANCODE_UNKNOWN) return {ActKind::Key, sc};
++    if (sc != SDL_SCANCODE_UNKNOWN) return {ActKind::Key, sc, 0, 0, 0, mods};
+   }
+   return {};
+ }
+@@ -1706,22 +1733,32 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+       return std::string("Item ") + char('1' + act.param0);
+     case ActKind::QuickItemSlot:
+       return std::string("QItem ") + char('1' + act.param0);
++    case ActKind::GroupSlot:
++      return std::string("Grp") + char('0' + (act.param0 % 10));
+     case ActKind::Key: {
+       const char* n = SDL_GetScancodeName(act.sc);
+       if (!n || !*n) return {};
+       std::string s(n);
+-      if (s == "Left Shift") return "LShf";
+-      if (s == "Right Shift") return "RShf";
+-      if (s == "Left Ctrl") return "LCtl";
+-      if (s == "Right Ctrl") return "RCtl";
+-      if (s == "Left Alt") return "LAlt";
+-      if (s == "Right Alt") return "RAlt";
+-      if (s == "Escape") return "Esc";
+-      if (s == "Return") return "Ent";
+-      if (s == "Space") return "Spc";
+-      if (s == "Backspace") return "Bksp";
+-      if (s == "Delete") return "Del";
+-      if (s.rfind("Keypad ", 0) == 0 && s.size() == 8) return std::string("KP") + s[7];
++      if (s == "Left Shift") s = "LShf";
++      else if (s == "Right Shift") s = "RShf";
++      else if (s == "Left Ctrl") s = "LCtl";
++      else if (s == "Right Ctrl") s = "RCtl";
++      else if (s == "Left Alt") s = "LAlt";
++      else if (s == "Right Alt") s = "RAlt";
++      else if (s == "Escape") s = "Esc";
++      else if (s == "Return") s = "Ent";
++      else if (s == "Space") s = "Spc";
++      else if (s == "Backspace") s = "Bksp";
++      else if (s == "Delete") s = "Del";
++      else if (s.rfind("Keypad ", 0) == 0 && s.size() == 8) s = std::string("KP") + s[7];
++      std::string pfx;
++      if (act.mods & 1u) pfx += "C-";
++      if (act.mods & 2u) pfx += "S-";
++      if (act.mods & 4u) pfx += "A-";
++      if (!pfx.empty()) {
++        std::string full = pfx + s;
++        return full.size() > 6 ? full.substr(0, 6) : full;
++      }
+       if (s.size() > 6) return s.substr(0, 6);
+       return s;
+     }
+@@ -2181,6 +2218,13 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static bool mode_toggle_down = false;
+   static Uint64 mode_toggle_t0_ns = 0;
+   static bool mode_toggle_held_ov = false;
++  struct GroupHoldState {
++    bool active = false;
++    bool assigned = false;
++    uint8_t digit = 0;
++    Uint64 press_ns = 0;
++  };
++  static GroupHoldState group_hold[kSlotCount] = {};
+   static bool in_moba_guest_call = false;
+   static bool ever_owned_hero = false;
+   static uint32_t cached_primary_hero = 0;
+@@ -3666,8 +3710,18 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       if (down) moba_order_interrupted = true;
+       post_btn(SDL_BUTTON_RIGHT, down);
+     } else if (a.kind == ActKind::Key) {
+-      if (down) moba_order_interrupted = true;
+-      post_key(a.sc, down);
++      if (down) {
++        moba_order_interrupted = true;
++        if (a.mods & 1u) post_key(SDL_SCANCODE_LCTRL, true);
++        if (a.mods & 2u) post_key(SDL_SCANCODE_LSHIFT, true);
++        if (a.mods & 4u) post_key(SDL_SCANCODE_LALT, true);
++        post_key(a.sc, true);
++      } else {
++        post_key(a.sc, false);
++        if (a.mods & 4u) post_key(SDL_SCANCODE_LALT, false);
++        if (a.mods & 2u) post_key(SDL_SCANCODE_LSHIFT, false);
++        if (a.mods & 1u) post_key(SDL_SCANCODE_LCTRL, false);
++      }
+     } else if (a.kind == ActKind::BaseOverlay) {
+       base_overlay_held = down;
+     } else if (a.kind == ActKind::ToggleHudOverlay && down) {
+@@ -5056,13 +5110,36 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     out_ty = std::clamp(int(std::lround(v * float(guest_h))), 0, guest_h - 1);
+   };
+ 
++  auto group_digit_scancode = [](uint8_t d) -> SDL_Scancode {
++    if (d == 0) return SDL_SCANCODE_0;
++    if (d >= 1 && d <= 9) return static_cast<SDL_Scancode>(SDL_SCANCODE_1 + (d - 1));
++    return SDL_SCANCODE_UNKNOWN;
++  };
++  constexpr Uint64 kGroupAssignHoldNs = 350000000ULL;
++
+   for (int i = 0; i < kSlotCount; i++) {
+     if (!slot_down[i]) {
+       slot_wait_release[i] = false;
+     }
+     CtrlAction target_act = slot_down[i] ? pick_action(static_cast<Slot>(i)) : CtrlAction{};
+     if (prev_slot_down[i] && (!slot_down[i] || target_act != prev_slot_act[i])) {
+-      if (hud_hover.active && hud_hover.slot_idx == i) {
++      if (group_hold[i].active) {
++        const bool was_assigned = group_hold[i].assigned;
++        const uint8_t gd = group_hold[i].digit;
++        group_hold[i].active = false;
++        group_hold[i].assigned = false;
++        if (!was_assigned) {
++          const SDL_Scancode gsc = group_digit_scancode(gd);
++          if (gsc != SDL_SCANCODE_UNKNOWN) {
++            moba_order_interrupted = true;
++            post_key(gsc, true);
++            post_key(gsc, false);
++            char gmsg[32];
++            std::snprintf(gmsg, sizeof(gmsg), "GROUP %u", unsigned(gd));
++            show_mode_osd(gmsg, 1, 700000000ULL, true);
++          }
++        }
++      } else if (hud_hover.active && hud_hover.slot_idx == i) {
+         const Uint64 elapsed_ns = (now >= hud_hover.press_ns) ? (now - hud_hover.press_ns) : 0ULL;
+         const CtrlAction hact = hud_hover.act;
+         const int sx = hud_hover.saved_x;
+@@ -5128,11 +5205,32 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+           g_pointer_inside = true;
+           Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(tx, ty));
+         }
++      } else if (target_act.kind == ActKind::GroupSlot) {
++        group_hold[i].active = true;
++        group_hold[i].assigned = false;
++        group_hold[i].digit = target_act.param0;
++        group_hold[i].press_ns = now;
+       } else {
+         send_action(target_act, true);
+       }
+       prev_slot_down[i] = true;
+       prev_slot_act[i] = target_act;
++    } else if (slot_down[i] && prev_slot_down[i] && group_hold[i].active && !group_hold[i].assigned) {
++      if (now >= group_hold[i].press_ns && (now - group_hold[i].press_ns) >= kGroupAssignHoldNs) {
++        group_hold[i].assigned = true;
++        const uint8_t gd = group_hold[i].digit;
++        const SDL_Scancode gsc = group_digit_scancode(gd);
++        if (gsc != SDL_SCANCODE_UNKNOWN) {
++          moba_order_interrupted = true;
++          post_key(SDL_SCANCODE_LCTRL, true);
++          post_key(gsc, true);
++          post_key(gsc, false);
++          post_key(SDL_SCANCODE_LCTRL, false);
++          char gmsg[32];
++          std::snprintf(gmsg, sizeof(gmsg), "GROUP %u SAVED", unsigned(gd));
++          show_mode_osd(gmsg, 2, 1000000000ULL, true);
++        }
++      }
+     }
+   }
+   if (want_ov == gfx::CtrlOverlayMode::Hidden && base_overlay_held) {
