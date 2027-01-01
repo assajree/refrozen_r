@@ -567,4 +567,14 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
     * `CCursorFrame::Hide()` = `f_6F60EDA0` (`vtable+0xD0`, sets `visible=0` via `f_6F4D3500` and sets `[+0xB0] |= 1`).
     * `CCursorFrame::Show()` = `f_6F60ED60` (`vtable+0xD4`, sets `visible=1` via `f_6F4D3500` and clears `[+0xB0] &= ~1`).
     * **Invariant:** Always hide the MOBA cursor via `CCursorFrame::Hide()`/`Show()` (never by warping `g_mouse_x/y` off-screen, which triggers WC3 edge-scroll or breaks tooltips/Target Mode cursor sync).
+* **Verified `CItem` & `CAbilityInventory` Offsets, Smart Pickup (`0090`) & Bottom-HUD OSD (`0091`, deployed 2027-01-01, `build/r36h-arm64/refrozen` `sha256: 5d1a6545a5609a711bce273fa5b80a4586c9cbcbc9735965c28750f1594e9470`):**
+  * **JASS Native Verification (`game.dll` 1.26a):** `GetItemX` `0x6F3C4D90`, `GetItemY` `0x6F3C4DD0`, `IsItemVisible` `0x6F3C4F70`, `IsItemOwned` `0x6F3C4F90`, `IsItemPowerup` `0x6F3C4FD0`, `UnitItemInSlot` `0x6F3C7730`, `UnitInventorySize` `0x6F3C8F00`.
+  * **`CItem` (`vtable = 0x6F9320B4`):**
+    * `+0x20` flags: bit `0` (`0x01`) = hidden (`IsItemVisible` is `(flags & 1) == 0`); bit `11` (`0x0800`) = Powerup/Rune (`IsItemPowerup` is `((flags >> 11) & 1) != 0`, bypasses full inventory).
+    * `+0x8C/+0x90` owner `CAgent` handle (`(h0 & h1) == 0xFFFFFFFF` when unowned; do not skip owned visible ground items since dropped team/player items remain visible on ground).
+    * World position: fast-path via `+0x28` `CSpriteMini_`/`CSpriteUber_` (`get_destructable_world_pos`), fallback via `CItem vtable[+0xB8]` (`f_6F2B76B0` → `item+0x64`) + `f_6F4743A0(__thiscall, vec3* out)`.
+  * **`CAbilityInventory` (`[CUnit + 0x1F8]`):** `+0x6C` max slots (clamped `<= 6`, `f_6F0E4050`), `+0x70 + slot * 12` = item `CAgent` handle pair (`f_6F0F0F00`; empty when `(h0 & h1) == 0xFFFFFFFF` or handle unresolved).
+  * **Native Pickup Order:** `f_6F339D50` (`Smart 0xD0003`, Net Opcode `0x12`, target = `CItem*`).
+  * **Bottom-HUD OSD (`0091`):** Unified `GlesDevice::DrawAimOverlay()` notice placement at `by1 = gh * 0.68f` (`y ≈ 304..326` on `640×480`), `scale = base_scale` (`2 px` at `480p`), plain translucent black box (`pad_x=7, pad_y=4`), no accent bars.
+  * **R36H Live Config Sync Check:** On `2027-01-01`, live `playos.local` resolved to `172.20.10.4` (after `192.168.1.47` timed out) and R36H `rts.cfg` carried 6 user-customized bindings absent from the PC copy; merging from R36H first prevented overwriting them (`moba.cfg` sha256 `1dfe1dcf...`, `rts.cfg` sha256 `0c064043...`).
 
