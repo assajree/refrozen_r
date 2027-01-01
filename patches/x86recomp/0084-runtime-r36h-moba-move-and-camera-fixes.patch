@@ -1,0 +1,275 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 2eb53ad..fff5010 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2184,6 +2184,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static float moba_last_dir_x = 0.0f;
+   static float moba_last_dir_y = 0.0f;
+   static Uint64 next_moba_order_ns = 0;
++  static ActKind pending_moba_act = ActKind::None;
+   static Uint64 osd_banner_until_ns = 0;
+   static char osd_banner_text[48] = {};
+   static bool osd_banner_center = false;
+@@ -2194,6 +2195,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static std::string last_fps_mode_tag;
+   static CtrlAction prev_slot_act[kSlotCount] = {};
+   static bool prev_slot_down[kSlotCount] = {};
++  static bool slot_wait_release[kSlotCount] = {};
+   static bool prev_pan[4] = {};  // left, right, up, down
+   static bool prev_osd_combo = false;
+   static bool prev_toggle_combo = false;
+@@ -2948,8 +2950,11 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     if (!moba_can_call() || !std::isfinite(wx) || !std::isfinite(wy)) return false;
+     MobaGuestScope sc(ctx, in_moba_guest_call);
+     if (!sc.active) return false;
+-    // Verified WC3 1.26a f_6F339CC0 (__stdcall, ret 0x18) -> f_6F2CBA00 (Net Opcode 0x11 Point Order).
+-    CallGuest(*ctx, 0x6F339CC0u, {order_id, 0u, moba_float_bits(wx), moba_float_bits(wy), 0u, 0u});
++    // Verified WC3 1.26a ground right-click / point-or-target order path (gen_game_079.cpp:35781-35883):
++    // Smart (0xD0003), Move (0xD0012), and Attack-Move (0xD000F) are Point-or-Target orders (not pure-point
++    // 0x11 f_6F339CC0), so WC3 dispatches them via f_6F339DD0 (__stdcall, ret 0x1C) -> f_6F2CBC10 (Net Opcode
++    // 0x12 with target=0, flags1=0x06, flags2=0x00) -> f_6F2CD4E0 -> f_6F2CADC0 -> f_6F279630.
++    CallGuest(*ctx, 0x6F339DD0u, {order_id, 0u, moba_float_bits(wx), moba_float_bits(wy), 0u, 0x06u, 0u});
+     in_moba_guest_call = false;
+     return true;
+   };
+@@ -3298,6 +3303,13 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     if (a.kind == ActKind::LClick) {
+       if (down) {
+         moba_order_interrupted = true;
++        // Re-sync cursor onto live locked target (tree/unit) immediately before confirming CTargetMode.
++        if (locked_unit_va != 0 && is_target_cursor_mode()) {
++          float lux = 0.0f, luy = 0.0f;
++          if (get_unit_screen_pos(locked_unit_va, lux, luy)) {
++            warp_cursor_to(lux, luy);
++          }
++        }
+         // Detect Minimap click (4:3 HUD bottom-left) to temporarily pause Follow Camera.
+         const float mu = float(g_mouse_x - win_ox) / float(std::max(guest_w, 1));
+         const float mv = float(g_mouse_y - win_oy) / float(std::max(guest_h, 1));
+@@ -3325,13 +3337,19 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+                     cam_session_follow ? 1 : 0, 1000000000ULL, true);
+     } else if (a.kind == ActKind::NativeStop && down) {
+       moba_order_interrupted = true;
+-      if (!moba_send_immediate(0xD0004u)) {
++      if (ctx == nullptr) {
++        pending_moba_act = ActKind::NativeStop;
++      } else if (!moba_send_immediate(0xD0004u)) {
+         post_key(SDL_SCANCODE_S, true);
+         post_key(SDL_SCANCODE_S, false);
+       }
+     } else if ((a.kind == ActKind::SmartAttack || a.kind == ActKind::SmartAttackCreep ||
+                 a.kind == ActKind::SmartAttackTower || a.kind == ActKind::SmartDeny) && down) {
+-      moba_smart_attack(a.kind);
++      if (ctx == nullptr) {
++        pending_moba_act = a.kind;
++      } else {
++        moba_smart_attack(a.kind);
++      }
+     } else if (a.kind == ActKind::CenterCursor && down) {
+       // Cancel pending WaitRestore so it does not snap back after centering.
+       if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
+@@ -3428,6 +3446,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   };
+   auto release_all_slots = [&]() {
+     base_overlay_held = false;
++    pending_moba_act = ActKind::None;
+     for (int i = 0; i < kSlotCount; i++) {
+       if (prev_slot_down[i]) {
+         send_action(prev_slot_act[i], false);
+@@ -4179,16 +4198,16 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   }
+ 
+   // Right stick camera pan:
+-  //   - RightStickMode::Pan (or Tavern Auto-RTS): WC3 arrow keys.
+-  //   - RightStickMode::PanAim (outside CTargetMode): Smooth Analog Camera Pan via CCameraWar3
++  //   - RightStickMode::Pan, Tavern Auto-RTS, and RightStickMode::PanAim (outside CTargetMode):
++  //     shared WC3 native arrow-key pan (identical speed & Options -> Key Scroll setting as RTS),
+   //     leaving camera at the panned spot (cam_temp_free = true) until Left Stick move or L2.
++  //   - RightStickMode::PanAim inside CTargetMode: arrow keys release immediately and Right Stick
++  //     drives the 60 Hz Skill Aim Cursor (handled via right_is_cursor above).
+   bool manual_pan = false;
+   const bool use_key_pan =
+       !in_menu && !rstick_chord_active &&
+-      (profile.right_mode == RightStickMode::Pan || tavern_auto_rts);
+-  const bool use_analog_pan =
+-      !in_menu && !tavern_auto_rts && !rstick_chord_active &&
+-      profile.right_mode == RightStickMode::PanAim && !in_target_cursor_now && in_game_now;
++      (profile.right_mode == RightStickMode::Pan || tavern_auto_rts ||
++       (profile.right_mode == RightStickMode::PanAim && !in_target_cursor_now));
+   if (use_key_pan) {
+     bool pan[4] = {rx_raw < -14000, rx_raw > 14000, ry_raw < -14000, ry_raw > 14000};
+     manual_pan = pan[0] || pan[1] || pan[2] || pan[3];
+@@ -4211,42 +4230,25 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       }
+     }
+   }
+-  const float cam_dt =
+-      (last_cam_tick_ns > 0 && now > last_cam_tick_ns)
+-          ? std::min(float(now - last_cam_tick_ns) * 1e-9f, 0.1f)
+-          : 0.016f;
+-  last_cam_tick_ns = now;
+-
+-  if (use_analog_pan && !in_ingame_cutscene) {
+-    const float rvx = float(rx_raw) / 32767.0f;
+-    const float rvy = float(ry_raw) / 32767.0f;
+-    const float rmag = std::hypot(rvx, rvy);
+-    if (rmag > cursor_dz) {
+-      manual_pan = true;
+-      cam_temp_free = true;
+-      float cx = 0.0f, cy = 0.0f;
+-      if (moba_get_cam_pos(cx, cy)) {
+-        const float eff = std::clamp((rmag - cursor_dz) / std::max(1.0f - cursor_dz, 0.01f), 0.0f, 1.0f);
+-        const float ux = rvx / rmag;
+-        const float uy = -rvy / rmag;  // screen-up -> world +Y at default 90 deg yaw
+-        const float yaw_off = moba_get_cam_yaw() - 1.57079632679f;
+-        const float cyaw = std::cos(yaw_off), syaw = std::sin(yaw_off);
+-        const float wx = ux * cyaw - uy * syaw;
+-        const float wy = ux * syaw + uy * cyaw;
+-        const float step = profile.camera_pan_speed * eff * cam_dt;
+-        moba_set_cam_pos(cx + wx * step, cy + wy * step);
+-      }
+-    }
+-  }
+   if (!in_menu && !dpad_chord_active && profile.dpad_mode == DpadMode::Pan &&
+       (dpad_down[0] || dpad_down[1] || dpad_down[2] || dpad_down[3])) {
+     manual_pan = true;
+     cam_temp_free = true;
+   }
+ 
+-  // MOBA Left Stick Hero Movement (MoveOrder = native CNetCommand 0x11 Move + 0x10 Stop-on-Release +
+-  // Move-while-Aiming; MoveClick = legacy virtual right-click fallback).
+-  if (!in_menu && !tavern_auto_rts && !lstick_chord_active && in_game_now && !in_ingame_cutscene &&
++  // Flush any MOBA combat/stop button edge captured during a ctx == nullptr present() pump.
++  if (ctx != nullptr && pending_moba_act != ActKind::None) {
++    ActKind pa = pending_moba_act;
++    pending_moba_act = ActKind::None;
++    if (!in_menu && in_game_now) {
++      send_action({pa, SDL_SCANCODE_UNKNOWN}, true);
++    }
++  }
++
++  // MOBA Left Stick Hero Movement (MoveOrder = native CNetCommand 0x12 target=0 Smart 0xD0003
++  // + 0x10 Stop-on-Release + Move-while-Aiming; MoveClick = legacy virtual right-click fallback).
++  // Guarded on ctx != nullptr so present.cpp (ctx == nullptr) never drops Stop-on-Release.
++  if (ctx != nullptr && !in_menu && !tavern_auto_rts && !lstick_chord_active && in_game_now && !in_ingame_cutscene &&
+       profile.left_mode == LeftStickMode::MoveOrder) {
+     const float vx = float(lx_raw) / 32767.0f;
+     const float vy = float(ly_raw) / 32767.0f;
+@@ -4270,7 +4272,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+             if (needs_reselect) moba_select_single(actor);
+             const float eff = std::clamp((mag - cursor_dz) / std::max(1.0f - cursor_dz, 0.01f), 0.0f, 1.0f);
+             const float dist = profile.move_world_dist * (0.55f + 0.45f * eff);
+-            if (moba_send_point(0xD0012u, hx + dx * dist, hy + dy * dist)) {
++            if (moba_send_point(0xD0003u, hx + dx * dist, hy + dy * dist)) {
+               next_moba_order_ns = now + uint64_t(profile.move_interval_ms) * 1000000ULL;
+               moba_last_dir_x = dx;
+               moba_last_dir_y = dy;
+@@ -4331,27 +4333,39 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   }
+ 
+   // Native Smooth Follow Camera via CCameraWar3 (auto-paused in Menu/Tavern/Cutscene/Dead/TempFree/ToggleOff).
++  // Compute cam_dt ONLY on ctx != nullptr ticks so present.cpp (ctx == nullptr) cannot eat the frame delta!
+   if (camera_follow_held) {
+     camera_follow_held = false;
+     post_key(SDL_SCANCODE_F1, false);
+   }
+-  if (!in_menu && in_game_now && !in_ingame_cutscene && !tavern_auto_rts &&
+-      profile.camera_follow && cam_session_follow && !cam_temp_free && !manual_pan) {
+-    uint32_t target_u = 0;
+-    bool dummy_resel = false;
+-    if (resolve_moba_unit(target_u, dummy_resel)) {
+-      float ux = 0.0f, uy = 0.0f, cx = 0.0f, cy = 0.0f;
+-      if (safe_rdf32_early(target_u + 0x284u, ux) &&
+-          safe_rdf32_early(target_u + 0x288u, uy) &&
+-          moba_get_cam_pos(cx, cy)) {
+-        const float dx = ux - cx;
+-        const float dy = uy - cy;
+-        const float dist = std::hypot(dx, dy);
+-        if (dist > 2500.0f) {
+-          moba_set_cam_pos(ux, uy);  // Snap instantly after TP/Blink/cross-map return
+-        } else if (dist >= 1.5f) {
+-          const float alpha = 1.0f - std::exp(-profile.camera_follow_smooth * cam_dt);
+-          moba_set_cam_pos(cx + dx * alpha, cy + dy * alpha);
++  if (!in_game_now) {
++    last_cam_tick_ns = 0;
++  } else if (ctx != nullptr) {
++    // Gate at >=16ms (<=60Hz) so repeated PeekMessageA calls within the same frame
++    // (0.1-1ms apart, before CCameraWar3 updates) never overwrite the target with tiny alpha!
++    if (last_cam_tick_ns == 0 || (now > last_cam_tick_ns && (now - last_cam_tick_ns) >= 16000000ULL)) {
++      const float cam_dt =
++          (last_cam_tick_ns > 0) ? std::min(float(now - last_cam_tick_ns) * 1e-9f, 0.1f) : 0.016f;
++      last_cam_tick_ns = now;
++      if (!in_menu && !in_ingame_cutscene && !tavern_auto_rts &&
++          profile.camera_follow && cam_session_follow && !cam_temp_free && !manual_pan) {
++        uint32_t target_u = 0;
++        bool dummy_resel = false;
++        if (resolve_moba_unit(target_u, dummy_resel)) {
++          float ux = 0.0f, uy = 0.0f, cx = 0.0f, cy = 0.0f;
++          if (safe_rdf32_early(target_u + 0x284u, ux) &&
++              safe_rdf32_early(target_u + 0x288u, uy) &&
++              moba_get_cam_pos(cx, cy)) {
++            const float dx = ux - cx;
++            const float dy = uy - cy;
++            const float dist = std::hypot(dx, dy);
++            if (dist > 2500.0f) {
++              moba_set_cam_pos(ux, uy);  // Snap instantly after TP/Blink/cross-map return
++            } else if (dist >= 1.5f) {
++              const float alpha = 1.0f - std::exp(-profile.camera_follow_smooth * cam_dt);
++              moba_set_cam_pos(cx + dx * alpha, cy + dy * alpha);
++            }
++          }
+         }
+       }
+     }
+@@ -4544,13 +4558,22 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   }
+ 
+   for (int i = 0; i < kSlotCount; i++) {
++    if (!slot_down[i]) {
++      slot_wait_release[i] = false;
++    }
+     CtrlAction target_act = slot_down[i] ? pick_action(static_cast<Slot>(i)) : CtrlAction{};
+     if (prev_slot_down[i] && (!slot_down[i] || target_act != prev_slot_act[i])) {
+       send_action(prev_slot_act[i], false);
+       prev_slot_down[i] = false;
+       prev_slot_act[i] = {};
++      // Prevent mode/modifier transitions while a button is still held (e.g. CTargetMode closing
++      // right after B confirms Tango/Quelling Blade, or releasing L1/R1 before a face button)
++      // from immediately firing the underlying combat action and cancelling the just-issued order.
++      if (slot_down[i]) {
++        slot_wait_release[i] = true;
++      }
+     }
+-    if (slot_down[i] && !prev_slot_down[i] && target_act.kind != ActKind::None) {
++    if (slot_down[i] && !prev_slot_down[i] && !slot_wait_release[i] && target_act.kind != ActKind::None) {
+       send_action(target_act, true);
+       prev_slot_down[i] = true;
+       prev_slot_act[i] = target_act;
+@@ -4721,6 +4744,15 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       }
+     }
+ 
++    // Unlock auto-aim tracking immediately if the player manually moves the aim stick.
++    const bool manual_aim_stick =
++        (right_is_cursor && std::hypot(float(rx_raw), float(ry_raw)) / 32767.0f > cursor_dz) ||
++        (left_is_cursor && std::hypot(float(lx_raw), float(ly_raw)) / 32767.0f > cursor_dz);
++    if (manual_aim_stick && (locked_unit_va != 0 || locked_is_portrait)) {
++      locked_unit_va = 0;
++      locked_is_portrait = false;
++    }
++
+     // Publish real-time 2D Aim Overlay (Reticle tracking moving target; raycast line disabled).
+     gfx::AimOverlayState aov{};
+     aov.active = true;
+@@ -4734,6 +4766,11 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+         aov.reticle_x = ux;
+         aov.reticle_y = uy;
+         aov.reticle_color = locked_color;
++        // Keep real guest cursor synced to the locked target while walking/camera gliding.
++        if (hud_click.phase == HudClickState::Idle &&
++            std::hypot(ux - float(g_mouse_x - win_ox), uy - float(g_mouse_y - win_oy)) >= 1.5f) {
++          warp_cursor_to(ux, uy);
++        }
+       }
+     } else if (locked_is_portrait || (aim_idx >= 0 && cur_tc == TargetClass::AoE)) {
+       aov.show_reticle = true;

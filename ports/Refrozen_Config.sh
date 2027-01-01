@@ -485,7 +485,6 @@ dpad_mode=items
 camera_follow=1
 move_stop_on_release=1
 camera_follow_smooth=12.0
-camera_pan_speed=1600.0
 auto_aim=1
 move_radius=110
 move_interval_ms=110
@@ -785,7 +784,7 @@ menu_keymap_sticks() {
                 cur=$(cfg_get "$pfile" right_stick_mode pan)
                 dlg_menu_sub "Right Stick Mode" "Gameplay mode:" "$cur" \
                     "pan" "Camera Pan (Arrow keys)" \
-                    "pan_aim" "Dual: Smooth Pan / Skill Aim Cursor" \
+                    "pan_aim" "Dual: RTS-Speed Pan / Skill Aim Cursor" \
                     "cursor" "Virtual Cursor"
                 [ $? -eq 0 ] && cfg_set "$pfile" right_stick_mode "$(cat "$CHOICE_TMP")"
                 ;;
