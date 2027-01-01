@@ -1,0 +1,134 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 988ebf6..94b95bc 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -3009,6 +3009,74 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     in_moba_guest_call = false;
+     return true;
+   };
++  bool allow_select_all = false;
++  auto moba_select_all_visible = [&]() -> int {
++    if (!moba_can_call() || !allow_select_all) return 0;
++    uint32_t gw = 0, slot_word = 0, p_local = 0, sel = 0, tbl = 0;
++    if (!safe_rd32(0x6FAB65F4u, gw) || gw == 0 || !safe_rd32(gw + 0x28u, slot_word)) return 0;
++    const uint32_t lslot = slot_word & 0xFFFFu;
++    if (lslot >= 16u || !safe_rd32(gw + 0x58u + lslot * 4u, p_local) || p_local == 0) return 0;
++    if (!safe_rd32(p_local + 0x34u, sel) || sel == 0) return 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) return 0;
++
++    // Collect up to 12 controllable, alive, selectable, non-structure units owned by local player
++    // inside the playable viewport (avoiding Top Bar and Bottom HUD) in WC3 handle-table order.
++    constexpr size_t kMaxSelect = 12;
++    uint32_t units[kMaxSelect] = {};
++    size_t count = 0;
++    const float min_x = 0.0f;
++    const float max_x = float(guest_w);
++    const float min_y = 24.0f;
++    const float max_y = float(guest_h) * 0.72f;
++
++    for (int hi = 0; hi < 2 && count < kMaxSelect; hi++) {
++      uint32_t limit = 0, arr = 0;
++      if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++          !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++      const uint32_t cap = std::min<uint32_t>(limit, 262144u);
++      for (uint32_t idx = 0; idx < cap && count < kMaxSelect; idx++) {
++        uint32_t sent = 0, obj = 0, sig = 0, obj_f20 = 0, u = 0, vt = 0;
++        if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++        if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++        if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++        if (!safe_rd32(obj + 0x20u, obj_f20) || obj_f20 != 0) continue;  // matches f_6F424B80 guard
++        if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u) continue;
++        if (!safe_rd32(u, vt) || vt != 0x6F931934u) continue;
++
++        uint32_t own = 0, f20 = 0, f5c = 0;
++        if (!safe_rd32(u + 0x58u, own) || own != lslot) continue;
++        if (!safe_rd32(u + 0x20u, f20) || (f20 & 0x10u) != 0 || (f20 & 0x02u) == 0) continue;  // alive & selectable
++        if (!safe_rd32(u + 0x5Cu, f5c) || (f5c & 0x20010100u) != 0) continue;  // skip hidden/locust/structure
++
++        float sx = 0.0f, sy = 0.0f;
++        if (!get_unit_screen_pos(u, sx, sy)) continue;
++        if (sx < min_x || sx >= max_x || sy < min_y || sy > max_y) continue;
++
++        bool dup = false;
++        for (size_t k = 0; k < count; k++) {
++          if (units[k] == u) { dup = true; break; }
++        }
++        if (dup) continue;
++        units[count++] = u;
++      }
++    }
++
++    std::fprintf(stderr, "select-all: slot=%u found=%zu\n", lslot, count);
++    std::fflush(stderr);
++    if (count == 0) return 0;  // Keep existing selection unchanged when no matching unit is on screen.
++
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return 0;
++    // Verified WC3 1.26a ClearSelection (f_6F424EF0) + AddUnit (f_6F424B80) + SyncNet 0x16 (f_6F425490) + UI Refresh (f_6F332700).
++    CallGuestThiscall(*ctx, 0x6F424EF0u, sel, {lslot, 0u});
++    for (size_t i = 0; i < count; i++) {
++      CallGuestThiscall(*ctx, 0x6F424B80u, sel, {units[i], lslot, 0u, (i == 0 ? 1u : 0u), 1u});
++    }
++    CallGuestThiscall(*ctx, 0x6F425490u, sel, {0u});
++    CallGuestThiscall(*ctx, 0x6F332700u, 0u, {});
++    in_moba_guest_call = false;
++    return int(count);
++  };
+   auto moba_get_camera = [&]() -> uint32_t {
+     uint32_t game_ui = 0, cam = 0;
+     if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return 0;
+@@ -3484,39 +3552,14 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       pending_aim_active = false;
+       click_hud_and_restore(hx, hy, false);
+     } else if (a.kind == ActKind::BoxSelectAll && down) {
+-      // Multi-frame left-drag box select across the playable viewport (avoiding top bar & bottom HUD)
+-      // so WC3 builds a real marquee selection even at 20 FPS.
+-      int saved_x = g_mouse_x - win_ox;
+-      int saved_y = g_mouse_y - win_oy;
+-      if (hud_click.phase != HudClickState::Idle) {
+-        if (hud_click.phase == HudClickState::DragMove ||
+-            hud_click.phase == HudClickState::HoldDown ||
+-            hud_click.phase == HudClickState::QuickHoldDown) {
+-          post_btn(SDL_BUTTON_LEFT, false);
+-        }
+-        saved_x = hud_click.saved_x;
+-        saved_y = hud_click.saved_y;
++      // Native WC3 1.26a CSelection (opcode 0x16) for all alive, selectable, non-structure
++      // owned units in the playable viewport (up to 12 in handle-table order). No mouse drag,
++      // no Hero Portrait/HUD collision, and no frame-timing dependency.
++      if (ctx == nullptr) {
++        pending_moba_act = ActKind::BoxSelectAll;
++      } else {
++        moba_select_all_visible();
+       }
+-      const int x0 = 16;
+-      const int y0 = 36;
+-      const int x1 = std::max(x0 + 1, guest_w - 16);
+-      const int y1 = std::max(y0 + 1, int(float(guest_h) * 0.72f));
+-      hud_click.tx = x0;
+-      hud_click.ty = y0;
+-      hud_click.drag_x1 = x1;
+-      hud_click.drag_y1 = y1;
+-      hud_click.saved_x = std::clamp(saved_x, 0, guest_w - 1);
+-      hud_click.saved_y = std::clamp(saved_y, 0, guest_h - 1);
+-      hud_click.also_click_saved = false;
+-      hud_click.phase = HudClickState::DragMove;
+-      hud_click.phase_ns = now;
+-      g_mouse_x = win_ox + x0;
+-      g_mouse_y = win_oy + y0;
+-      cur_x = float(x0);
+-      cur_y = float(y0);
+-      g_pointer_inside = true;
+-      Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(x0, y0));
+-      post_btn(SDL_BUTTON_LEFT, true);
+     } else if ((a.kind == ActKind::CmdSlot || a.kind == ActKind::QuickCmdSlot ||
+                 a.kind == ActKind::ItemSlot || a.kind == ActKind::QuickItemSlot) && down) {
+       // Only trigger HUD slot clicks when actually in-game (CGameUI != 0).
+@@ -4186,6 +4229,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     quick_rts_return_file.clear();
+   }
+   const bool in_menu = (menu_root != 0);
++  allow_select_all = (in_game_now && !in_menu && !in_ingame_cutscene);
+   const bool in_target_cursor_now = (!in_menu && in_game_now && is_target_cursor_mode());
+   const bool moba_profile_active = (profile.left_mode == LeftStickMode::MoveOrder);
+   if (in_game_now && !in_menu && moba_profile_active) {
