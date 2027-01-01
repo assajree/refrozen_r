@@ -147,3 +147,4 @@ replace 6F50B1A0  # Render batch sort + 24-byte material memcmp submit loop (alw
 replace 6F763F00  # Terrain height/layer dispatcher inlining f_6F741700/f_6F741720 (always-on, 100% bit-exact)
 replace 6F7C7340  # CGxString::BuildLayout: optional REFROZEN_THAI_LINE_SPACING multiplier (src/replaced.cpp; 1.0 default on PC/EN)
 replace 6F5A38F0  # CLoadingScreen::Initialize: capture LoadingText CTextFrame* for analog/dpad scroll (src/replaced.cpp)
+replace 6F6116C0  # CTextFrame::CreateGxString: initialize LoadingText Virtual Line Window as soon as [tf+0x204] is set (src/replaced.cpp)

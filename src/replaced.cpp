@@ -12,6 +12,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -14244,7 +14245,10 @@ void f_6F5339C0(::recomp::Ctx& c) {
 
 // 23A-15. game.dll!f_6F50B1A0: Render batch sort & submit loop (always-on, 100% bit-exact)
 // __cdecl(); ret
+static void refrozen_apply_loading_window(::recomp::Ctx& c);
+
 void f_6F50B1A0(::recomp::Ctx& c) {
+  refrozen_apply_loading_window(c);
   uint8_t* const B = ::recomp::g_guest_base;
   const uint32_t saved_esp = c.esp;
   const uint32_t saved_ebx = c.ebx, saved_ebp = c.ebp, saved_esi = c.esi, saved_edi = c.edi;
@@ -14415,22 +14419,28 @@ void f_6F763F00(::recomp::Ctx& c) {
 }
 
 // ---------------------------------------------------------------------------
-// Thai line-spacing multiplier & LoadingText analog/D-Pad vertical scroll
+// Thai line-spacing multiplier & LoadingText Virtual Line Window scroll
 // (gated by REFROZEN_THAI_LINE_SPACING; default 1.0 keeps PC/EN 100% intact).
 // ---------------------------------------------------------------------------
 void f_6F7C7340_lifted(::recomp::Ctx& c);
 void f_6F5A38F0_lifted(::recomp::Ctx& c);
-void f_6F6116C0(::recomp::Ctx& c);
+void f_6F6116C0_lifted(::recomp::Ctx& c);
 
 namespace {
-static float g_loading_scroll_y = 0.0f;
+static constexpr int kLoadingVisibleLines = 7;
+static constexpr int kLoadingMaxCols = 42;
+
 static uint32_t g_loading_screen_ptr = 0;
 static uint32_t g_loading_text_frame = 0;
-static float g_loading_base_top_y = 0.0f;
-static bool g_loading_base_saved = false;
-static uint64_t g_loading_last_layout_frame = 0;
-static uint64_t g_loading_layout_counter = 0;
-static float g_loading_max_scroll_y = 0.14f;
+static std::string g_loading_full_text;
+static std::string g_loading_last_written;
+static std::vector<std::string> g_loading_wrapped_lines;
+static uint32_t g_loading_text_buf_cap = 0;
+static int g_loading_scroll_line = 0;
+static float g_loading_scroll_accum = 0.0f;
+static bool g_loading_scroll_dirty = false;
+static bool g_loading_init_done = false;
+static bool g_loading_in_apply = false;
 
 static float GetThaiLineSpacing() {
   static float cached = -1.0f;
@@ -14449,16 +14459,158 @@ static float GetThaiLineSpacing() {
   return cached;
 }
 
+static uint32_t DecodeUtf8(const char* s, size_t len, size_t& i) {
+  unsigned char b0 = static_cast<unsigned char>(s[i]);
+  if (b0 < 0x80u) {
+    i += 1;
+    return b0;
+  }
+  if ((b0 & 0xE0u) == 0xC0u && i + 1 < len) {
+    uint32_t cp = ((b0 & 0x1Fu) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3Fu);
+    i += 2;
+    return cp;
+  }
+  if ((b0 & 0xF0u) == 0xE0u && i + 2 < len) {
+    uint32_t cp = ((b0 & 0x0Fu) << 12) |
+                  ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 6) |
+                  (static_cast<unsigned char>(s[i + 2]) & 0x3Fu);
+    i += 3;
+    return cp;
+  }
+  if ((b0 & 0xF8u) == 0xF0u && i + 3 < len) {
+    uint32_t cp = ((b0 & 0x07u) << 18) |
+                  ((static_cast<unsigned char>(s[i + 1]) & 0x3Fu) << 12) |
+                  ((static_cast<unsigned char>(s[i + 2]) & 0x3Fu) << 6) |
+                  (static_cast<unsigned char>(s[i + 3]) & 0x3Fu);
+    i += 4;
+    return cp;
+  }
+  i += 1;
+  return b0;
+}
+
+static bool IsZeroWidthThaiMark(uint32_t cp) {
+  if (cp == 0x0E31u || (cp >= 0x0E34u && cp <= 0x0E3Au) || (cp >= 0x0E47u && cp <= 0x0E4Eu)) {
+    return true;
+  }
+  if (cp >= 0xF700u && cp <= 0xF729u) return true;
+  return false;
+}
+
+static void WrapLoadingTextLines(const std::string& text, std::vector<std::string>& out) {
+  out.clear();
+  std::string cur;
+  int cols = 0;
+  size_t last_space_pos = std::string::npos;
+  int cols_at_space = 0;
+  const size_t n = text.size();
+  size_t i = 0;
+  while (i < n) {
+    char ch = text[i];
+    if (ch == '\r') {
+      ++i;
+      continue;
+    }
+    if (ch == '\n') {
+      out.push_back(cur);
+      cur.clear();
+      cols = 0;
+      last_space_pos = std::string::npos;
+      cols_at_space = 0;
+      ++i;
+      continue;
+    }
+    // Preserve WC3 color tags |cXXXXXXXX and |r as zero-width.
+    if (ch == '|' && i + 1 < n) {
+      if (text[i + 1] == 'r' || text[i + 1] == 'R') {
+        cur.append(text, i, 2);
+        i += 2;
+        continue;
+      }
+      if ((text[i + 1] == 'c' || text[i + 1] == 'C') && i + 10 <= n) {
+        cur.append(text, i, 10);
+        i += 10;
+        continue;
+      }
+      if (text[i + 1] == 'n' || text[i + 1] == 'N') {
+        out.push_back(cur);
+        cur.clear();
+        cols = 0;
+        last_space_pos = std::string::npos;
+        cols_at_space = 0;
+        i += 2;
+        continue;
+      }
+    }
+    const size_t start = i;
+    const uint32_t cp = DecodeUtf8(text.c_str(), n, i);
+    cur.append(text, start, i - start);
+    if (cp == ' ') {
+      last_space_pos = cur.size() - 1;
+      cols_at_space = cols + 1;
+    }
+    if (!IsZeroWidthThaiMark(cp)) {
+      cols += 1;
+    }
+    if (cols >= kLoadingMaxCols) {
+      if (last_space_pos != std::string::npos && last_space_pos > cur.size() / 3) {
+        std::string tail = cur.substr(last_space_pos + 1);
+        cur.resize(last_space_pos);
+        out.push_back(cur);
+        cur = tail;
+        cols = cols - cols_at_space;
+      } else {
+        out.push_back(cur);
+        cur.clear();
+        cols = 0;
+      }
+      last_space_pos = std::string::npos;
+      cols_at_space = 0;
+    }
+  }
+  if (!cur.empty() || out.empty()) {
+    out.push_back(cur);
+  }
+}
+
+static std::string BuildLoadingWindowText() {
+  const int total = static_cast<int>(g_loading_wrapped_lines.size());
+  if (total <= kLoadingVisibleLines) {
+    std::string out;
+    for (int i = 0; i < total; ++i) {
+      if (i > 0) out.push_back('\n');
+      out += g_loading_wrapped_lines[i];
+    }
+    return out;
+  }
+  const int max_off = total - kLoadingVisibleLines;
+  if (g_loading_scroll_line < 0) g_loading_scroll_line = 0;
+  if (g_loading_scroll_line > max_off) g_loading_scroll_line = max_off;
+
+  std::string out;
+  const int end_idx = g_loading_scroll_line + kLoadingVisibleLines;
+  for (int i = g_loading_scroll_line; i < end_idx; ++i) {
+    if (i > g_loading_scroll_line) out.push_back('\n');
+    out += g_loading_wrapped_lines[i];
+  }
+  char ind[64];
+  const char* arrows = (g_loading_scroll_line == 0)
+                           ? "[v]"
+                           : (g_loading_scroll_line >= max_off ? "[^]" : "[^/v]");
+  std::snprintf(ind, sizeof(ind), "\n|cffaaaaaa%s (%d-%d/%d)|r", arrows,
+                g_loading_scroll_line + 1, end_idx, total);
+  out += ind;
+  return out;
+}
+
 static bool IsLoadingTextActive() {
   if (!g_loading_screen_ptr || !g_loading_text_frame || !::recomp::g_guest_base) return false;
   uint8_t* B = ::recomp::g_guest_base;
   if (!B) return false;
-  // Verify the loading screen still holds LoadingText at +0x1A0 and has a valid text string.
   uint32_t cur_tf = Rd<uint32_t>(B, g_loading_screen_ptr + 0x1A0u);
   if (cur_tf != g_loading_text_frame) return false;
   uint32_t text_ptr = Rd<uint32_t>(B, g_loading_text_frame + 0x1ECu);
   if (!text_ptr) return false;
-  // Only consider active if loading screen is still visible (flag check + valid gxString).
   uint32_t gx = Rd<uint32_t>(B, g_loading_text_frame + 0x204u);
   return gx != 0u;
 }
@@ -14470,13 +14622,28 @@ void f_6F5A38F0(::recomp::Ctx& c) {
   uint8_t* B = ::recomp::g_guest_base;
   g_loading_screen_ptr = self;
   g_loading_text_frame = Rd<uint32_t>(B, self + 0x1A0u);
-  g_loading_scroll_y = 0.0f;
-  g_loading_base_saved = false;
-  g_loading_max_scroll_y = 0.14f;
+  g_loading_full_text.clear();
+  g_loading_last_written.clear();
+  g_loading_wrapped_lines.clear();
+  g_loading_text_buf_cap = 0;
+  g_loading_scroll_line = 0;
+  g_loading_scroll_accum = 0.0f;
+  g_loading_scroll_dirty = false;
+  g_loading_init_done = false;
   if (g_loading_text_frame) {
-    // Frame top offset is stored at +0xFC / +0x208; read base position on first scroll.
     ::recomp::WarnF("loading_scroll: captured LoadingScreen=%08X LoadingText=%08X\n",
                     g_loading_screen_ptr, g_loading_text_frame);
+  }
+}
+
+void f_6F6116C0(::recomp::Ctx& c) {
+  const uint32_t tf = c.ecx;
+  f_6F6116C0_lifted(c);
+  // Immediately initialize Virtual Line Window when LoadingText's CGxString* ([tf+0x204]) is created.
+  if (g_loading_text_frame != 0u && tf == g_loading_text_frame) {
+    g_loading_init_done = false;
+    g_loading_scroll_dirty = true;
+    refrozen_apply_loading_window(c);
   }
 }
 
@@ -14493,43 +14660,100 @@ void f_6F7C7340(::recomp::Ctx& c) {
       Wr<float>(B, s + 0x6Cu, font_h * (spacing - 1.0f));
     }
   }
-  // Track layout refreshes for LoadingText scroll.
-  if (g_loading_text_frame != 0u && s != 0u &&
+  // Virtual Line Window for LoadingText so long text never clips the ending or overlaps the header.
+  if (!g_loading_in_apply && g_loading_text_frame != 0u && s != 0u &&
       Rd<uint32_t>(B, g_loading_text_frame + 0x204u) == s) {
-    ++g_loading_layout_counter;
-    g_loading_last_layout_frame = g_loading_layout_counter;
-    if (!g_loading_base_saved) {
-      g_loading_base_top_y = Rd<float>(B, g_loading_text_frame + 0x20Cu);
-      g_loading_base_saved = true;
-    }
-    const float font_h = Rd<float>(B, s + 0x1Cu);
-    const float gap = Rd<float>(B, s + 0x6Cu);
-    const float box_h = Rd<float>(B, s + 0x40u);
     const uint32_t text_ptr = Rd<uint32_t>(B, s + 0x5Cu);
-    if (text_ptr != 0u && font_h > 0.0f) {
-      // Count explicit line breaks + rough wrap estimate for safe max_scroll clamp.
-      int lines = 1;
-      int col = 0;
-      const char* p = reinterpret_cast<const char*>(B + text_ptr);
-      for (int i = 0; i < 4096 && p[i]; ++i) {
-        if (p[i] == '\n') {
-          ++lines;
-          col = 0;
-        } else if (static_cast<unsigned char>(p[i]) < 0x80u ||
-                   (static_cast<unsigned char>(p[i]) & 0xC0u) == 0xC0u) {
-          ++col;
-          if (col >= 42) {
-            ++lines;
-            col = 0;
-          }
+    if (text_ptr != 0u) {
+      const char* cur = reinterpret_cast<const char*>(B + text_ptr);
+      if (g_loading_last_written.empty() || g_loading_last_written != cur) {
+        g_loading_full_text = cur;
+        g_loading_text_buf_cap = static_cast<uint32_t>(std::strlen(cur)) + 1u;
+        g_loading_scroll_line = 0;
+        g_loading_scroll_accum = 0.0f;
+        WrapLoadingTextLines(g_loading_full_text, g_loading_wrapped_lines);
+      }
+      if (static_cast<int>(g_loading_wrapped_lines.size()) > kLoadingVisibleLines) {
+        std::string win = BuildLoadingWindowText();
+        if (win.size() + 1u <= g_loading_text_buf_cap) {
+          std::memcpy(B + text_ptr, win.c_str(), win.size() + 1u);
+          g_loading_last_written = win;
+        }
+        // Ensure box height fits all visible lines plus the bottom indicator line.
+        const float font_h = Rd<float>(B, s + 0x1Cu);
+        const float gap = Rd<float>(B, s + 0x6Cu);
+        const float min_h = static_cast<float>(kLoadingVisibleLines + 2) * (font_h + gap);
+        if (Rd<float>(B, s + 0x40u) < min_h) {
+          Wr<float>(B, s + 0x40u, min_h);
         }
       }
-      const float total_h = static_cast<float>(lines) * (font_h + gap);
-      const float avail_h = (box_h > 0.02f) ? box_h : 0.16f;
-      g_loading_max_scroll_y = (total_h > avail_h) ? (total_h - avail_h + 0.02f) : 0.08f;
     }
   }
   f_6F7C7340_lifted(c);
+}
+
+static void refrozen_apply_loading_window(::recomp::Ctx& c) {
+  if (!g_loading_scroll_dirty && g_loading_init_done) [[likely]] return;
+  if (!IsLoadingTextActive()) return;
+  uint8_t* B = ::recomp::g_guest_base;
+  const uint32_t gx = Rd<uint32_t>(B, g_loading_text_frame + 0x204u);
+  if (!gx) return;
+  const uint32_t text_ptr = Rd<uint32_t>(B, gx + 0x5Cu);
+  if (!text_ptr) return;
+
+  if (!g_loading_init_done) {
+    const char* cur = reinterpret_cast<const char*>(B + text_ptr);
+    if (!cur[0]) return;
+    g_loading_full_text = cur;
+    g_loading_text_buf_cap = static_cast<uint32_t>(std::strlen(cur)) + 1u;
+    g_loading_scroll_line = 0;
+    g_loading_scroll_accum = 0.0f;
+    WrapLoadingTextLines(g_loading_full_text, g_loading_wrapped_lines);
+    g_loading_init_done = true;
+    ::recomp::WarnF("loading_scroll: wrapped %d lines (visible=%d, buf_cap=%u)\n",
+                    static_cast<int>(g_loading_wrapped_lines.size()), kLoadingVisibleLines,
+                    g_loading_text_buf_cap);
+  }
+  g_loading_scroll_dirty = false;
+  if (static_cast<int>(g_loading_wrapped_lines.size()) <= kLoadingVisibleLines) return;
+
+  std::string win = BuildLoadingWindowText();
+  if (win.size() + 1u > g_loading_text_buf_cap) {
+    // Fallback without color tag if buffer is unusually tight.
+    const int total = static_cast<int>(g_loading_wrapped_lines.size());
+    const int max_off = total - kLoadingVisibleLines;
+    const int end_idx = g_loading_scroll_line + kLoadingVisibleLines;
+    win.clear();
+    for (int i = g_loading_scroll_line; i < end_idx; ++i) {
+      if (i > g_loading_scroll_line) win.push_back('\n');
+      win += g_loading_wrapped_lines[i];
+    }
+    char ind[32];
+    const char* arrows = (g_loading_scroll_line == 0)
+                             ? "[v]"
+                             : (g_loading_scroll_line >= max_off ? "[^]" : "[^/v]");
+    std::snprintf(ind, sizeof(ind), "\n%s %d/%d", arrows, end_idx, total);
+    win += ind;
+    if (win.size() + 1u > g_loading_text_buf_cap) return;
+  }
+  std::memcpy(B + text_ptr, win.c_str(), win.size() + 1u);
+  g_loading_last_written = win;
+
+  const float font_h = Rd<float>(B, gx + 0x1Cu);
+  const float gap = Rd<float>(B, gx + 0x6Cu);
+  const float min_h = static_cast<float>(kLoadingVisibleLines + 2) * (font_h + gap);
+  if (Rd<float>(B, gx + 0x40u) < min_h) {
+    Wr<float>(B, gx + 0x40u, min_h);
+  }
+
+  ::recomp::Ctx saved = c;
+  g_loading_in_apply = true;
+  c.ecx = gx;
+  c.esp -= 4u;
+  Wr<uint32_t>(B, c.esp, 0x6F7C7340u);
+  f_6F7C7340_lifted(c);
+  g_loading_in_apply = false;
+  c = saved;
 }
 
 }  // namespace recomp::gen
@@ -14539,29 +14763,25 @@ extern "C" int refrozen_loading_scroll_active(void) {
 }
 
 extern "C" void refrozen_loading_scroll_tick(float dy, float dt_sec) {
-  using namespace ::recomp::lift;
   if (!::recomp::gen::IsLoadingTextActive()) return;
+  const int total = static_cast<int>(::recomp::gen::g_loading_wrapped_lines.size());
+  if (total <= ::recomp::gen::kLoadingVisibleLines) return;
   if (std::fabs(dy) < 0.01f) return;
-  // dy > 0 scrolls down (moves text UP in WC3 bottom-up NDC coordinates).
-  constexpr float kScrollSpeed = 0.22f;  // WC3 screen units / sec (~176 px/s)
-  float prev = ::recomp::gen::g_loading_scroll_y;
-  float next = prev + dy * kScrollSpeed * dt_sec;
-  if (next < 0.0f) next = 0.0f;
-  if (next > ::recomp::gen::g_loading_max_scroll_y) {
-    next = ::recomp::gen::g_loading_max_scroll_y;
+  const int max_off = total - ::recomp::gen::kLoadingVisibleLines;
+  ::recomp::gen::g_loading_scroll_accum += dy * dt_sec * 5.0f;  // ~5 lines/sec
+  int step = 0;
+  if (::recomp::gen::g_loading_scroll_accum >= 1.0f) {
+    step = static_cast<int>(::recomp::gen::g_loading_scroll_accum);
+    ::recomp::gen::g_loading_scroll_accum -= static_cast<float>(step);
+  } else if (::recomp::gen::g_loading_scroll_accum <= -1.0f) {
+    step = static_cast<int>(::recomp::gen::g_loading_scroll_accum);
+    ::recomp::gen::g_loading_scroll_accum -= static_cast<float>(step);
   }
-  if (std::fabs(next - prev) < 0.0005f) return;
-  ::recomp::gen::g_loading_scroll_y = next;
-  uint8_t* B = ::recomp::g_guest_base;
-  const uint32_t tf = ::recomp::gen::g_loading_text_frame;
-  if (!::recomp::gen::g_loading_base_saved) {
-    ::recomp::gen::g_loading_base_top_y = Rd<float>(B, tf + 0x20Cu);
-    ::recomp::gen::g_loading_base_saved = true;
-  }
-  Wr<float>(B, tf + 0x20Cu, ::recomp::gen::g_loading_base_top_y + next);
-  const uint32_t gx = Rd<uint32_t>(B, tf + 0x204u);
-  if (gx != 0u) {
-    const float base_y = Rd<float>(B, gx + 0x2Cu);
-    Wr<float>(B, gx + 0x2Cu, base_y + (next - prev));
-  }
+  if (step == 0) return;
+  int next = ::recomp::gen::g_loading_scroll_line + step;
+  if (next < 0) next = 0;
+  if (next > max_off) next = max_off;
+  if (next == ::recomp::gen::g_loading_scroll_line) return;
+  ::recomp::gen::g_loading_scroll_line = next;
+  ::recomp::gen::g_loading_scroll_dirty = true;
 }
