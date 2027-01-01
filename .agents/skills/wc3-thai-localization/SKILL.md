@@ -17,6 +17,8 @@ description: >-
   - `CampaignStrings_patch.ini` & `CampaignStrings_exp_patch.ini`: Overrides applied onto 1.26a `UI\CampaignStrings.txt` (RoC) and `UI\CampaignStrings_exp.txt` (TFT).
   - `*.txt`: All 9 FMV cinematic captions (`UI\Captions\*.txt`).
 - **Font builder:** `scripts/build_thai_font.py` (run inside `refrozen-fonttools:latest` Docker image) -> `ports/lang/th/Fonts/FRIZQT__.ttf`.
+- **Docker font build mount:** `refrozen-fonttools:latest` lacks Noto fonts; always pass `-v /usr/share/fonts/truetype/noto:/usr/share/fonts/truetype/noto:ro`.
+- **UI FDF / `MiscUI.txt` overrides:** Place story-only overrides under `ports/lang/th/source/UI/` (`CinematicPanel.fdf`, `QuestDialog.fdf`, `MiscUI.txt`, `Glue/Loading.fdf`); `thai_pack.py` mirrors them to `override/UI/`. Leave `UpperButtonBar.fdf` and `ResourceBar.fdf` untouched so top HUD stays inside bounds.
 - **Override packer (pure Python 3 stdlib, runs on PC and R36H):** `scripts/thai_pack.py` -> generates git-ignored `ports/lang/th/override/` from read-only `war3.mpq` / `War3xlocal.mpq` / `War3Patch.mpq`.
 - **Gemini batch translator:** `scripts/wc3_translate.py` (config at git-ignored `scripts/wc3_translate_config.json`, work cache at `game/thai_work/`).
 - **R36H toggle:** `language=en|th` in `ports/refrozen.cfg`, managed in `ports/Refrozen_Config.sh`, applied via `Allow Local Files` (`01000000`/`00000000`) + `$GAME_VIEW` symlinks for `Fonts/`, `UI/`, `Maps/Campaign/`, and `Maps/FrozenThrone/Campaign/` in `ports/Refrozen.sh`.
@@ -34,6 +36,14 @@ description: >-
    - Tone marks & Thanthakhat (`่ ้ ๊ ๋ ์`) + Nikhahit (`ํ`): right-aligned to `xMax = 560` (aligns with right stem of `ี`), `low_tone_dy = -15`, `high_tone_dy = +244`.
    - Tall ascenders (`ป ฝ ฟ ฬ`): `left_dx = -135` (`U+F701..U+F717`).
    - Wide consonants (`ณ ญ ฒ ฌ`, adv ~920): dedicated PUA `U+F720..U+F729` shifted `+290` (`xMax ~ 850`) so Thanthakhat/tones sit at the right stem.
+4. **Uniform Scaling & Line Spacing (`build_thai_font.py`):**
+   - Apply `--scale 1.10` **after** PUA shifts and `add_zero_x_anchor()` so relative alignments stay exact; adjust vertical metrics to `ascent = 1360`, `descent = -380` (left-shifted tall-ascender marks stay `xMin <= 0`, e.g. `U+F701 xMin = -61`).
+   - **WC3 1.26a ignores `hhea.lineGap` / `OS/2.sTypoLineGap`** on `Frame "TEXT"` (pixel-verified). Real multi-line spacing comes from `CGxString::m_lineGap` (`[s+0x6C]`) via runtime hook `f_6F7C7340` gated by `REFROZEN_THAI_LINE_SPACING` (default `1.0` keeps PC/EN untouched; `ports/Refrozen.sh` exports `1.25` only for `language=th`).
+5. **Loading Screen Text & Indicator Invariants (`game.dll` 1.26a):**
+   - Never convert `LoadingText` in `UI\FrameDef\Glue\Loading.fdf` to `TEXTAREA` (immediate `SIGSEGV` at guest `0x00000000`; engine expects `CTextFrame`).
+   - `FRIZQT__.ttf` lacks `▲`/`▼` (`U+25B2`/`U+25BC`); use ASCII `[^]`, `[v]`, `[^/v]` for scroll indicators.
+   - Verified offsets: `CLoadingScreen` (`0x6F5A38F0`): `+0x198`=Title, `+0x19C`=Subtitle, `+0x1A0`=LoadingText; `CTextFrame`: `+0x1EC`=`m_text`, `+0x204`=`CGxString*`, `+0x208`=**X**, `+0x20C`=**Y**; `CGxString`: `+0x1C`=`fontH`, `+0x28`=**X**, `+0x2C`=**Y**, `+0x40`=`boxH`, `+0x5C`=`m_text`, `+0x6C`=`m_lineGap`, `+0x70`=`m_flags` (`0x02`=single-line).
+   - Hook `f_6F6116C0` (`CTextFrame::CreateGxString`) return for initial Virtual Line Window setup (since `[tf+0x204]` is still `0` during the first `f_6F7C7340` call), and hook `f_6F50B1A0` (2D+3D render batch loop, NOT `f_6F5336F0`/`f_6F5339C0` 3D-only) for live 2D loading-screen scroll updates.
 
 ## 3. Verified MPQ & `Allow Local Files` Invariants
 
@@ -43,6 +53,7 @@ description: >-
    - Both `UI\CampaignStrings.txt` (RoC) and `UI\CampaignStrings_exp.txt` (TFT) MUST come from `War3xlocal.mpq` (1.26a format with `[Index]` and `CampaignList=`), NEVER `war3.mpq`.
 3. **23-Byte First-Column Buffer Limit:** First-column header strings in `IntroCinematic`, `OpenCinematic`, `EndCinematic`, and `Mission*` entries of `CampaignStrings*.txt` truncate at **23 bytes** (~7 Thai UTF-8 chars; e.g., use `คัตซีน` 18B, `บทสรุป` 18B, `บทที่ 1` 17B — never 8-char words like `ภาพยนตร์` or `บทส่งท้าย` = 24B). Always validate `len(col0.encode('utf-8')) <= 23` before packing.
 4. **FMV Captions (`UI\Captions\*.txt`) MUST stay Standard UTF-8 Thai (NO PUA / NO prefix swap):** `src/cinematic_player.cpp` shapes standard Unicode Thai (`U+0E00-U+0E7F`) natively.
+5. **`.wts` Comment-Line Regex:** WC3 dialogue blocks frequently include `// Sound\Dialogue\...` between `STRING N` and `{`. Both `scripts/thai_pack.py` (`shape_wts`) and `scripts/wc3_translate.py` (`WTS_ENTRY_RE`) MUST allow optional comment lines (`(?:\n//[^\n]*)*`) so spoken dialogue lines are never skipped or wiped blank (showing speaker name only).
 
 ## 4. Translation Style & Glossary (`scripts/wc3_translate.py`)
 
@@ -60,10 +71,15 @@ description: >-
 - **Zero-dependency REST client (`scripts/wc3_translate.py`):** Both `AQ.*` and `AIza*` keys work directly against `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` via Python 3 stdlib `urllib.request` (no `google-genai` package required).
 - **Verified model order (`scripts/wc3_translate_config.json`, git-ignored):**
   - Do **not** use `gemini-2.5-flash` (returns `HTTP 404` on these keys).
-  - Lead with responsive models: `gemini-3-flash-preview` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`, followed by `gemini-3.8-flash` -> `gemini-3.7-flash` -> `gemini-3.6-flash` -> `gemini-3.5-flash` (which can hit `HTTP 503` during high demand).
+  - Lead with high-quota Free tier Flash Lite models (`500 RPD / 15 RPM / 250K TPM` per key): `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`, followed by lower-quota Flash models (`20 RPD / 5 RPM`): `gemini-3-flash-preview` -> `gemini-3.8-flash` -> `gemini-3.7-flash` -> `gemini-3.6-flash` -> `gemini-3.5-flash` (which can hit `HTTP 503` during high demand).
 - **Error handling & exit codes:**
   - `HTTP 402` (depleted credits) / `HTTP 403` (free tier unavailable): immediately mark key `day_limited` to avoid wasted retries.
+  - `HTTP 429` with `perday` / `per day` / `daily` in the error body: immediately mark key `day_limited` and rotate without wasting a 60s cooldown.
   - `HTTP 503` or `45s` read timeout `>= 2` consecutive times: immediately rotate to the next model (`exit 2` if all models are temporarily overloaded; `exit 3` if all keys/models hit daily quota).
+- **Checking credits & rate limits (no REST endpoint):**
+  - Gemini API has no programmatic balance endpoint (`wc3_translate.py status` shows translation progress only).
+  - For `HTTP 402` (`Prepay credits depleted`), inspect `aistudio.google.com/billing`, `/usage`, `/spend`, or `/projects` (the `Rate Limit` page can still show `0 / 1K`).
+  - For `HTTP 429`, check `aistudio.google.com/rate-limit` under the matching Google account/project to see per-model RPM/TPM/RPD usage.
 - **Unattended batch runner (`scripts/run_translate_all.sh`):**
   - Runs story order (`human undead orc nightelf tft_nightelf tft_human tft_undead tft_orc`, or pass specific campaigns; `--bg` runs detached).
   - Saves strictly to `game/thai_work/translation_cache.json` (manual `check-tags` -> `export-source` -> `thai_pack.py` afterward), logs to `game/thai_work/translate_run.log`, and retries `rc=2` up to 5 rounds (120s sleep).

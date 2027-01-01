@@ -601,6 +601,13 @@ def translate_batch(rotator: KeyRotator, model_name: str, batch: dict[str, str],
                     return {}, True
                 continue
             is_429 = (e.code == 429) or ("RESOURCE_EXHAUSTED" in err_body) or ("quota" in err_body.lower())
+            is_daily_429 = is_429 and any(
+                tok in err_body.lower() for tok in ("perday", "per day", "daily")
+            )
+            if is_daily_429:
+                rotator.mark_day_limit(kidx)
+                rotator.current_index = (kidx + 1) % len(rotator.keys)
+                continue
             rotator.mark_failed(kidx, is_rate_limit=is_429, cooldown_s=60 if is_429 else 15)
         except Exception as e:
             msg = str(e)
