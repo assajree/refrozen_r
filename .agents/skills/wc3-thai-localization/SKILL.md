@@ -83,3 +83,16 @@ description: >-
 - **Unattended batch runner (`scripts/run_translate_all.sh`):**
   - Runs story order (`human undead orc nightelf tft_nightelf tft_human tft_undead tft_orc`, or pass specific campaigns; `--bg` runs detached).
   - Saves strictly to `game/thai_work/translation_cache.json` (manual `check-tags` -> `export-source` -> `thai_pack.py` afterward), logs to `game/thai_work/translate_run.log`, and retries `rc=2` up to 5 rounds (120s sleep).
+
+## 6. Export, QA & R36H Deployment Workflow
+
+- **Export 8 main campaigns only (preserve hand-tuned `Prologue01.wts`, `TutorialIn.txt`, `TutorialOp.txt`):**
+  `for c in human undead orc nightelf tft_nightelf tft_human tft_undead tft_orc; do python3 scripts/wc3_translate.py export-source --campaign "$c"; done`
+- **Pre-pack QA checklist:** Verify `0` tag mismatches (`check-tags`), `0` empty translations, `0` code-fence (` ``` `) or replacement-char (`\ufffd`) artifacts, `CampaignStrings*.ini` first-column `<= 23` UTF-8 bytes, and inspect any `>35`-char entries without Thai characters (allow proper-name lists and chants only).
+- **Pack MPQ overrides:**
+  `python3 scripts/thai_pack.py --war3-mpq "/mnt/d/Game/Warcraft III/war3.mpq" --src ports/lang/th/source --font ports/lang/th/Fonts/FRIZQT__.ttf --out ports/lang/th/override`
+- **Deploy to R36H (no `sshpass` required; passwordless SSH key works):**
+  - Resolve live IP: `IP=$(avahi-resolve -n -4 playos.local | awk '{print $2}')`
+  - Stream `override/` cleanly onto exFAT/FAT32 (`/roms`):
+    `tar -C ports/lang/th -czf - override | ssh -o BatchMode=yes ark@"$IP" 'tar -C /roms/ports/refrozen/lang/th -xzf - --no-same-owner --no-same-permissions'`
+  - Verify map count (`77` `.w3m`/`.w3x`) and byte size match against local `ports/lang/th/override/`.
