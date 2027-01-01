@@ -1,0 +1,58 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 18076f6..9c1d90d 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -3163,6 +3163,35 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     }
+     return (mhp > 1.0f && hp > 0.0f);
+   };
++  auto moba_get_live_attack_target = [&](uint32_t& out_target, uint8_t& out_color) -> bool {
++    out_target = 0;
++    out_color = 0;
++    uint32_t actor = 0;
++    bool dummy_resel = false;
++    if (!resolve_moba_unit(actor, dummy_resel) || actor < 0x10000u) return false;
++    // Verified WC3 1.26a live DotA RAM + f_6F276A00 / f_6F0C63B0:
++    // [CUnit+0x1E8] = CAbilityAttack* (vt 0x6F8B252C); +0x6C/+0x70 = active attack target CAgent handle
++    // (automatically set for manual Attack/Deny & auto-acquire, cleared immediately on MoveOrder/Stop).
++    uint32_t atk = 0;
++    if (!safe_rd32(actor + 0x1E8u, atk) || atk < 0x10000u) return false;
++    uint32_t th0 = 0, th1 = 0;
++    if (!safe_rd32(atk + 0x6Cu, th0) || !safe_rd32(atk + 0x70u, th1)) return false;
++    if ((th0 & th1) == 0xFFFFFFFFu || th0 == 0) return false;
++    uint32_t obj = resolve_wc3_handle(th0, th1);
++    if (obj < 0x10000u) return false;
++    uint32_t sig = 0, u = 0;
++    if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) return false;
++    if (!safe_rd32(obj + 0x54u, u) || u < 0x10000u || u == actor) return false;
++    if (!is_moba_target_valid(u)) return false;
++
++    uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0, own = 0;
++    if (!get_local_game_info(local_slot, ally_mask, sel_unit)) return false;
++    if (!safe_rd32(u + 0x58u, own) || own >= 13u) return false;
++    const bool is_ally = ((ally_mask & (1u << own)) != 0);
++    out_target = u;
++    out_color = is_ally ? 2u : 0u;  // Cyan for Ally Deny, Red for Enemy Attack
++    return true;
++  };
+   auto moba_smart_attack = [&](ActKind kind) {
+     uint32_t actor = 0;
+     bool needs_reselect = false;
+@@ -4137,8 +4166,15 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   const bool moba_live_active = (in_game_now && !in_menu && moba_profile_active && ever_owned_hero);
+   if (!moba_live_active) {
+     flash_reticle_unit = 0;
+-  } else if (flash_reticle_unit != 0 && !is_moba_target_valid(flash_reticle_unit)) {
+-    flash_reticle_unit = 0;
++  } else {
++    uint32_t live_u = 0;
++    uint8_t live_col = 0;
++    if (moba_get_live_attack_target(live_u, live_col)) {
++      flash_reticle_unit = live_u;
++      flash_reticle_color = live_col;
++    } else {
++      flash_reticle_unit = 0;
++    }
+   }
+ 
+   // Update FPS OSD active mode tag (immediately refreshes top-left OSD on change).
