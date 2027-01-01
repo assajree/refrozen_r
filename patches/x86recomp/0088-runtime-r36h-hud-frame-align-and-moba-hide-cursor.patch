@@ -1,0 +1,148 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 1ddc214..02ae698 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6816,11 +6816,11 @@ void main() { o_col = u_color; }
+       // Draw HUD Key-Mapping Badges & Base-mode Group Frames (in-game only).
+       if (in_game) {
+         static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+-        static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++        static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.95417f};
+         static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
+         static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
+-        static constexpr float kHeroIconU = 0.03078f;
+-        static constexpr float kHeroIconV = 0.10500f;
++        static constexpr float kHeroIconU = 0.02813f;
++        static constexpr float kHeroIconV = 0.07500f;
+ 
+         auto slot_rect = [&](CtrlHudSlotKind sk, uint8_t p0, uint8_t p1,
+                              int& out_x, int& out_y, int& out_w, int& out_h) -> bool {
+@@ -6840,7 +6840,7 @@ void main() { o_col = u_color; }
+           if (sk == CtrlHudSlotKind::HeroPortrait) {
+             int cx = int(std::lround(kHeroIconU * float(W)));
+             int cy = int(std::lround(kHeroIconV * float(H)));
+-            out_w = 36; out_h = 36; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
++            out_w = 31; out_h = 31; out_x = cx - out_w / 2; out_y = cy - out_h / 2;
+             return true;
+           }
+           return false;
+@@ -6957,9 +6957,9 @@ void main() { o_col = u_color; }
+           const int th = bsize;
+           int tx = 0, ty = 0;
+           if (b.slot == CtrlHudSlotKind::HeroPortrait) {
+-            // Pin Hero Portrait badge to bottom-right inside slot so it does not cover the Hero's face.
+-            tx = sx + sw - tw - 2;
+-            ty = sy + sh - th - 2;
++            // Place Hero Portrait badge outside right edge of frame so it does not cover the Hero's face or HP/MP bars.
++            tx = sx + sw + 2;
++            ty = sy + (sh - th) / 2;
+           } else {
+             const bool use_center = (align == CtrlBadgeAlign::Center) ||
+                                     (align == CtrlBadgeAlign::Auto &&
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 663aede..988ebf6 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2262,6 +2262,8 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   };
+   static HudClickState hud_click{};
+   static bool hold_skill_hover_enabled = true;
++  static bool moba_hide_cursor_enabled = true;
++  static bool moba_cursor_hidden = false;
+   struct HudHoverState {
+     bool active = false;
+     int slot_idx = -1;
+@@ -2325,6 +2327,12 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       if (lv == "0" || lv == "false" || lv == "no") hold_skill_hover_enabled = false;
+       else if (lv == "1" || lv == "true" || lv == "yes") hold_skill_hover_enabled = true;
+     }
++    moba_hide_cursor_enabled = true;
++    if (const char* mhc = Env("MOBA_HIDE_CURSOR"); mhc && mhc[0]) {
++      std::string lv = LowerAscii(TrimAscii(mhc));
++      if (lv == "0" || lv == "false" || lv == "no") moba_hide_cursor_enabled = false;
++      else if (lv == "1" || lv == "true" || lv == "yes") moba_hide_cursor_enabled = true;
++    }
+ 
+     // Load external shareable controller profile (safe fallback to built-in RTS default).
+     std::filesystem::path ctrl_dir = "controllers";
+@@ -3469,8 +3477,8 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       moba_order_interrupted = true;
+       uint32_t game_ui = 0;
+       if (!safe_rd32(0x6FAB4F80u, game_ui) || game_ui == 0) return;
+-      static constexpr float kHeroIconU = 0.03078f;
+-      static constexpr float kHeroIconV = 0.10500f;
++      static constexpr float kHeroIconU = 0.02813f;
++      static constexpr float kHeroIconV = 0.07500f;
+       const int hx = int(std::lround(kHeroIconU * float(guest_w)));
+       const int hy = int(std::lround(kHeroIconV * float(guest_h)));
+       pending_aim_active = false;
+@@ -3517,7 +3525,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       moba_order_interrupted = true;
+       // Verified WC3 1.26a 4:3 HUD normalized center coordinates (measured at 640x480).
+       static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+-      static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++      static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.95417f};
+       static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
+       static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
+ 
+@@ -4200,6 +4208,51 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     }
+   }
+ 
++  // Native MOBA Cursor Visibility via WC3 1.26a CCursorFrame (vtable 0x6F97063C):
++  // Hide cursor during normal MOBA live gameplay (including Hold-to-Hover tooltip),
++  // and immediately restore it in Target Mode, Tavern phase, Quick RTS, menus, or cutscenes.
++  if (ctx != nullptr) {
++    const bool want_hide_cursor =
++        moba_hide_cursor_enabled && moba_live_active && !in_menu &&
++        !in_ingame_cutscene && !in_target_cursor_now;
++    auto find_cursor_frame = [&]() -> uint32_t {
++      uint32_t cf = 0, vt = 0;
++      if (cur_game_ui != 0 && safe_rd32(cur_game_ui + 0x16Cu, cf) && cf >= 0x10000u &&
++          safe_rd32(cf, vt) && vt == 0x6F97063Cu) {
++        return cf;
++      }
++      if (glue_mgr != 0 && safe_rd32(glue_mgr + 0x16Cu, cf) && cf >= 0x10000u &&
++          safe_rd32(cf, vt) && vt == 0x6F97063Cu) {
++        return cf;
++      }
++      return 0;
++    };
++    if (want_hide_cursor) {
++      uint32_t cf = find_cursor_frame();
++      uint32_t hf = 0;
++      if (cf != 0 && safe_rd32(cf + 0xB0u, hf) && ((hf & 1u) == 0)) {
++        MobaGuestScope sc(ctx, in_moba_guest_call);
++        if (sc.active) {
++          // Verified WC3 1.26a CCursorFrame::Hide (f_6F60EDA0, vtable+0xD0).
++          CallGuestThiscall(*ctx, 0x6F60EDA0u, cf, {});
++          in_moba_guest_call = false;
++          moba_cursor_hidden = true;
++        }
++      }
++    } else if (moba_cursor_hidden) {
++      uint32_t cf = find_cursor_frame();
++      if (cf != 0) {
++        MobaGuestScope sc(ctx, in_moba_guest_call);
++        if (sc.active) {
++          // Verified WC3 1.26a CCursorFrame::Show (f_6F60ED60, vtable+0xD4).
++          CallGuestThiscall(*ctx, 0x6F60ED60u, cf, {});
++          in_moba_guest_call = false;
++        }
++      }
++      moba_cursor_hidden = false;
++    }
++  }
++
+   // Update FPS OSD active mode tag (immediately refreshes top-left OSD on change).
+   {
+     std::string mtag;
+@@ -4693,7 +4746,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   };
+   auto compute_hud_slot_xy = [&](const CtrlAction& a, int& out_tx, int& out_ty) {
+     static constexpr float kCmdColU[4] = {0.79375f, 0.84844f, 0.90313f, 0.95781f};
+-    static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.94792f};
++    static constexpr float kCmdRowV[3] = {0.80625f, 0.87708f, 0.95417f};
+     static constexpr float kItemColU[2] = {0.66563f, 0.71328f};
+     static constexpr float kItemRowV[3] = {0.83750f, 0.90208f, 0.96667f};
+     float u = 0.0f, v = 0.0f;
