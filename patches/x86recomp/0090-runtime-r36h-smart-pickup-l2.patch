@@ -1,0 +1,354 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 94b95bc..91da880 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1389,7 +1389,8 @@ enum class ActKind : uint8_t {
+   SmartDeny,
+   NativeStop,
+   ToggleCameraFollow,
+-  QuickRtsToggle
++  QuickRtsToggle,
++  SmartPickup
+ };
+ struct CtrlAction {
+   ActKind kind = ActKind::None;
+@@ -1418,6 +1419,7 @@ struct CtrlProfile {
+   DpadMode dpad_mode = DpadMode::Items;
+   bool camera_follow = false;
+   bool auto_aim = true;
++  bool pickup_on_select_hero = true;
+   bool move_stop_on_release = true;
+   float camera_follow_smooth = 12.0f;
+   float camera_pan_speed = 1600.0f;
+@@ -1582,6 +1584,9 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "smart_deny" || lv == "deny") {
+     return {ActKind::SmartDeny, SDL_SCANCODE_UNKNOWN};
+   }
++  if (lv == "smart_pickup" || lv == "pickup_item" || lv == "pickup_rune" || lv == "pickup") {
++    return {ActKind::SmartPickup, SDL_SCANCODE_UNKNOWN};
++  }
+   if (lv == "stop" || lv == "native_stop" || lv == "moba_stop") {
+     return {ActKind::NativeStop, SDL_SCANCODE_UNKNOWN};
+   }
+@@ -1687,6 +1692,7 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::SmartAttackCreep: return "LastHt";
+     case ActKind::SmartAttackTower: return "Tower";
+     case ActKind::SmartDeny: return "Deny";
++    case ActKind::SmartPickup: return "Pickup";
+     case ActKind::NativeStop: return "Stop";
+     case ActKind::ToggleCameraFollow: return "CamLck";
+     case ActKind::QuickRtsToggle: return "RTSMap";
+@@ -1975,6 +1981,8 @@ bool LoadCtrlProfileFile(const std::filesystem::path& path, CtrlProfile& out) {
+       if (end != val.c_str() && std::isfinite(f)) p.camera_pan_speed = std::clamp(f, 400.0f, 4000.0f);
+     } else if (k == "auto_aim") {
+       p.auto_aim = (lval == "1" || lval == "true" || lval == "yes");
++    } else if (k == "pickup_on_select_hero") {
++      p.pickup_on_select_hero = (lval == "1" || lval == "true" || lval == "yes");
+     } else if (k == "move_radius") {
+       char* end = nullptr;
+       float f = std::strtof(val.c_str(), &end);
+@@ -2191,6 +2199,11 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static uint8_t osd_banner_color = 0;
+   static uint32_t flash_reticle_unit = 0;
+   static uint8_t flash_reticle_color = 0;
++  static uint32_t pickup_reticle_item = 0;
++  static Uint64 pickup_reticle_until_ns = 0;
++  static float pickup_reticle_wx = 0.0f;
++  static float pickup_reticle_wy = 0.0f;
++  static float pickup_reticle_wz = 0.0f;
+   static std::string last_fps_mode_tag;
+   static CtrlAction prev_slot_act[kSlotCount] = {};
+   static bool prev_slot_down[kSlotCount] = {};
+@@ -2629,6 +2642,9 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     }
+     return false;
+   };
++  auto get_item_world_pos = [&](uint32_t item, float& wx, float& wy, float& wz) -> bool {
++    return get_destructable_world_pos(item, wx, wy, wz);
++  };
+   auto get_unit_screen_pos = [&](uint32_t u, float& out_sx, float& out_sy) -> bool {
+     uint32_t vt = 0;
+     if (!safe_rd32(u, vt)) return false;
+@@ -2637,6 +2653,10 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       if (!get_destructable_world_pos(u, wx, wy, wz)) return false;
+       return gfx::ProjectWorldToScreen(wx, wy, wz + 50.0f, guest_w, guest_h, out_sx, out_sy);
+     }
++    if (vt == 0x6F9320B4u) {
++      if (!get_item_world_pos(u, wx, wy, wz)) return false;
++      return gfx::ProjectWorldToScreen(wx, wy, wz + 25.0f, guest_w, guest_h, out_sx, out_sy);
++    }
+     if (!safe_rdf32_early(u + 0x284u, wx) ||
+         !safe_rdf32_early(u + 0x288u, wy) ||
+         !safe_rdf32_early(u + 0x28Cu, wz)) return false;
+@@ -3439,6 +3459,153 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       moba_order_interrupted = true;
+       flash_reticle_unit = 0;
+     }
++    pickup_reticle_item = 0;
++  };
++  auto get_item_world_pos_safe = [&](uint32_t item, float& wx, float& wy, float& wz) -> bool {
++    if (get_item_world_pos(item, wx, wy, wz)) return true;
++    // Verified WC3 1.26a GetItemX/Y (f_6F3C4D90/f_6F3C4DD0) -> CItem vtable[+0xB8] (item+0x64)
++    // -> f_6F4743A0(__thiscall, vec3* out).
++    if (!moba_can_call() || item < 0x10000u) return false;
++    MobaGuestScope sc(ctx, in_moba_guest_call);
++    if (!sc.active) return false;
++    const uint32_t saved_esp = ctx->esp;
++    ctx->esp -= 32u;
++    const uint32_t buf_va = ctx->esp;
++    CallGuestThiscall(*ctx, 0x6F4743A0u, item + 0x64u, {buf_va});
++    bool ok = safe_rdf32_early(buf_va, wx) && safe_rdf32_early(buf_va + 4u, wy) &&
++              safe_rdf32_early(buf_va + 8u, wz);
++    ctx->esp = saved_esp;
++    in_moba_guest_call = false;
++    return ok && std::isfinite(wx) && std::isfinite(wy) && std::isfinite(wz);
++  };
++  auto is_unit_inventory_full = [&](uint32_t unit) -> bool {
++    // Verified WC3 1.26a f_6F26EC20 / f_6F26EC60 / f_6F0E4050 / f_6F0F0F00:
++    // CUnit+0x1F8 = CAbilityInventory*, +0x6C = max slots (clamped <= 6), +0x70 + slot*12 = handle pair.
++    uint32_t inv = 0, cap = 0;
++    if (!safe_rd32(unit + 0x1F8u, inv) || inv < 0x10000u) return true;
++    if (!safe_rd32(inv + 0x6Cu, cap) || cap == 0) return true;
++    if (cap > 6u) cap = 6u;
++    for (uint32_t slot = 0; slot < cap; slot++) {
++      uint32_t h0 = 0, h1 = 0;
++      if (!safe_rd32(inv + 0x70u + slot * 12u, h0) ||
++          !safe_rd32(inv + 0x74u + slot * 12u, h1)) {
++        return true;
++      }
++      if ((h0 & h1) == 0xFFFFFFFFu || resolve_wc3_handle(h0, h1) == 0) return false;
++    }
++    return true;
++  };
++  auto moba_smart_pickup = [&](uint32_t explicit_actor, bool hero_only, float max_dist,
++                               bool show_no_item_osd, bool ensure_selected) -> bool {
++    uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0;
++    if (!get_local_game_info(local_slot, ally_mask, sel_unit)) {
++      if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++      return false;
++    }
++    uint32_t actor = explicit_actor;
++    bool needs_reselect = ensure_selected;
++    if (actor == 0) {
++      if (hero_only) {
++        moba_refresh_hero_cache(local_slot);
++        if (!moba_is_valid_owned_hero(cached_primary_hero, local_slot, true)) {
++          if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++          return false;
++        }
++        actor = cached_primary_hero;
++        needs_reselect = ensure_selected || (sel_unit != actor);
++      } else if (!resolve_moba_unit(actor, needs_reselect)) {
++        if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++        return false;
++      }
++    }
++    float ax = 0.0f, ay = 0.0f;
++    if (!safe_rdf32_early(actor + 0x284u, ax) || !safe_rdf32_early(actor + 0x288u, ay)) {
++      if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++      return false;
++    }
++    uint32_t tbl = 0;
++    if (!safe_rd32(0x6FAB7788u, tbl) || tbl == 0) {
++      if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++      return false;
++    }
++    uint32_t gw = 0, fog = 0, fog_w = 0, fog_shift = 0, fog_h = 0, fog_grid = 0;
++    bool has_fog = false;
++    if (safe_rd32(0x6FAB65F4u, gw) && gw != 0 &&
++        safe_rd32(gw + 0x34u, fog) && fog != 0 &&
++        safe_rd32(fog + 0x60u, fog_w) && fog_w > 0 && fog_w <= 512u &&
++        safe_rd32(fog + 0x68u, fog_shift) && fog_shift <= 10u &&
++        safe_rd32(fog + 0x6Cu, fog_h) && fog_h > 0 && fog_h <= 512u &&
++        safe_rd32(fog + 0x30u, fog_grid) && fog_grid >= 0x10000u) {
++      has_fog = true;
++    }
++    const uint32_t local_bit = (1u << local_slot);
++    const bool inv_full = is_unit_inventory_full(actor);
++
++    uint32_t best_item = 0;
++    float best_wx = 0.0f, best_wy = 0.0f, best_wz = 0.0f;
++    float best_dist = max_dist + 1.0f;
++    for (int hi = 0; hi < 2; hi++) {
++      uint32_t limit = 0, arr = 0;
++      if (!safe_rd32(tbl + (hi ? 0x3Cu : 0x1Cu), limit) ||
++          !safe_rd32(tbl + (hi ? 0x2Cu : 0x0Cu), arr) || arr == 0) continue;
++      const uint32_t cap = std::min<uint32_t>(limit, 262144u);
++      for (uint32_t idx = 0; idx < cap; idx++) {
++        uint32_t sent = 0, obj = 0, sig = 0, item = 0, vt = 0;
++        if (!safe_rd32(arr + idx * 8u, sent) || sent != 0xFFFFFFFEu) continue;
++        if (!safe_rd32(arr + idx * 8u + 4u, obj) || obj < 0x10000u) continue;
++        if (!safe_rd32(obj + 0x0Cu, sig) || sig != 0x2B61676Cu) continue;
++        if (!safe_rd32(obj + 0x54u, item) || item < 0x10000u) continue;
++        if (!safe_rd32(item, vt) || vt != 0x6F9320B4u) continue;
++
++        uint32_t f20 = 0;
++        // Verified WC3 1.26a f_6F3C4F70 (IsItemVisible: (f20 & 1) == 0) and
++        // f_6F3C4FD0 (IsItemPowerup: ((f20 >> 11) & 1) != 0, Runes/Powerups bypass full inventory).
++        if (!safe_rd32(item + 0x20u, f20) || (f20 & 0x01u) != 0) continue;
++        const bool is_powerup = ((f20 & 0x0800u) != 0);
++        if (inv_full && !is_powerup) continue;
++
++        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
++        if (!get_item_world_pos_safe(item, wx, wy, wz)) continue;
++        const float dist = std::hypot(wx - ax, wy - ay);
++        if (dist > max_dist || dist >= best_dist) continue;
++
++        bool fog_vis = !has_fog;
++        if (has_fog) {
++          const int cx = std::clamp(int(std::floor(wx / 128.0f + float(fog_w - 1u) * 0.5f)),
++                                    0, int(fog_w) - 1);
++          const int cy = std::clamp(int(std::floor(wy / 128.0f + float(fog_h - 1u) * 0.5f)),
++                                    0, int(fog_h) - 1);
++          const uint32_t cell_va = fog_grid + (((uint32_t(cy) << fog_shift) + uint32_t(cx)) * 2u);
++          uint32_t word32 = 0;
++          if (safe_rd32(cell_va & ~3u, word32)) {
++            const uint16_t cell16 = uint16_t((cell_va & 2u) ? (word32 >> 16) : (word32 & 0xFFFFu));
++            if ((uint32_t(cell16) & local_bit) != 0) fog_vis = true;
++          }
++        }
++        if (!fog_vis) continue;
++
++        best_dist = dist;
++        best_item = item;
++        best_wx = wx;
++        best_wy = wy;
++        best_wz = wz;
++      }
++    }
++
++    if (best_item) {
++      if (needs_reselect) moba_select_single(actor);
++      // Native WC3 1.26a Smart Order (0xD0003) via f_6F339D50 (Net Opcode 0x12 target = CItem*).
++      moba_send_target(0xD0003u, best_item);
++      moba_order_interrupted = true;
++      pickup_reticle_item = best_item;
++      pickup_reticle_wx = best_wx;
++      pickup_reticle_wy = best_wy;
++      pickup_reticle_wz = best_wz;
++      pickup_reticle_until_ns = now + 1800000000ULL;
++      return true;
++    }
++    if (show_no_item_osd) show_mode_osd("NO ITEM", 3, 800000000ULL, true);
++    return false;
+   };
+   auto click_hud_and_restore = [&](int tx, int ty, bool also_click_saved) {
+     int saved_x = g_mouse_x - win_ox;
+@@ -3520,6 +3687,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+         post_key(SDL_SCANCODE_S, true);
+         post_key(SDL_SCANCODE_S, false);
+       }
++      pickup_reticle_item = 0;
+     } else if ((a.kind == ActKind::SmartAttack || a.kind == ActKind::SmartAttackCreep ||
+                 a.kind == ActKind::SmartAttackTower || a.kind == ActKind::SmartDeny) && down) {
+       if (ctx == nullptr) {
+@@ -3527,6 +3695,12 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       } else {
+         moba_smart_attack(a.kind);
+       }
++    } else if (a.kind == ActKind::SmartPickup && down) {
++      if (ctx == nullptr) {
++        pending_moba_act = ActKind::SmartPickup;
++      } else {
++        moba_smart_pickup(0, false, 650.0f, true, false);
++      }
+     } else if (a.kind == ActKind::CenterCursor && down) {
+       // Cancel pending WaitRestore so it does not snap back after centering.
+       if (hud_click.phase == HudClickState::WaitRestore) hud_click.phase = HudClickState::Idle;
+@@ -3539,8 +3713,9 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       g_pointer_inside = true;
+       Post(win_hwnd, WM_MOUSEMOVE, MouseKeys(), MkLparam(cx, cy));
+     } else if (a.kind == ActKind::HeroPortrait && down) {
+-      // Click Top-Left Hero Portrait Slot 1 (4:3 HUD: u=0.03078, v=0.10500) and restore cursor.
+-      // Outside Target Mode: selects Hero + snaps Follow Camera back. In Target Mode: Self-Cast!
++      // Click Top-Left Hero Portrait Slot 1 (4:3 HUD: u=0.02813, v=0.07500) and restore cursor.
++      // In Target Mode: Self-Cast! Outside Target Mode: Select Hero + snap camera back, and when
++      // pickup_on_select_hero=1 also Smart-Pickup the nearest visible Item/Rune within 480 units.
+       cam_temp_free = false;
+       moba_order_interrupted = true;
+       uint32_t game_ui = 0;
+@@ -3549,6 +3724,29 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       static constexpr float kHeroIconV = 0.07500f;
+       const int hx = int(std::lround(kHeroIconU * float(guest_w)));
+       const int hy = int(std::lround(kHeroIconV * float(guest_h)));
++      const bool target_now = is_target_cursor_mode();
++      if (!target_now && profile.pickup_on_select_hero) {
++        if (ctx == nullptr) {
++          pending_moba_act = ActKind::HeroPortrait;
++          return;
++        }
++        uint32_t local_slot = 0, ally_mask = 1u, sel_unit = 0;
++        if (get_local_game_info(local_slot, ally_mask, sel_unit)) {
++          moba_refresh_hero_cache(local_slot);
++          if (moba_is_valid_owned_hero(cached_primary_hero, local_slot, true)) {
++            const uint32_t hero = cached_primary_hero;
++            if (sel_unit != hero) moba_select_single(hero);
++            if (!cam_session_follow || profile.left_mode != LeftStickMode::MoveOrder) {
++              float hwx = 0.0f, hwy = 0.0f;
++              if (safe_rdf32_early(hero + 0x284u, hwx) && safe_rdf32_early(hero + 0x288u, hwy)) {
++                moba_set_cam_pos(hwx, hwy);
++              }
++            }
++            moba_smart_pickup(hero, true, 480.0f, false, false);
++            return;
++          }
++        }
++      }
+       pending_aim_active = false;
+       click_hud_and_restore(hx, hy, false);
+     } else if (a.kind == ActKind::BoxSelectAll && down) {
+@@ -4226,9 +4424,19 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     moba_stick_moving = false;
+     moba_order_interrupted = false;
+     last_cam_tick_ns = 0;
++    pickup_reticle_item = 0;
+     quick_rts_return_file.clear();
+   }
+   const bool in_menu = (menu_root != 0);
++  if (in_menu) pickup_reticle_item = 0;
++  if (pickup_reticle_item != 0) {
++    uint32_t pvt = 0, pf20 = 0;
++    if (now >= pickup_reticle_until_ns ||
++        !safe_rd32(pickup_reticle_item, pvt) || pvt != 0x6F9320B4u ||
++        !safe_rd32(pickup_reticle_item + 0x20u, pf20) || (pf20 & 0x01u) != 0) {
++      pickup_reticle_item = 0;
++    }
++  }
+   allow_select_all = (in_game_now && !in_menu && !in_ingame_cutscene);
+   const bool in_target_cursor_now = (!in_menu && in_game_now && is_target_cursor_mode());
+   const bool moba_profile_active = (profile.left_mode == LeftStickMode::MoveOrder);
+@@ -4482,6 +4690,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     const float mag = std::hypot(vx, vy);
+     if (mag > cursor_dz) {
+       cam_temp_free = false;  // Moving Hero automatically resumes Smooth Follow Camera!
++      pickup_reticle_item = 0;
+       const float ux = vx / mag;
+       const float uy = -vy / mag;  // stick-up (-Y) -> world north (+Y) at default yaw
+       const float yaw_off = moba_get_cam_yaw() - 1.57079632679f;
+@@ -5116,7 +5325,8 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     locked_is_portrait = false;
+     const bool has_mode_banner = (osd_banner_until_ns != 0 && now < osd_banner_until_ns);
+     const bool has_flash_ret = (flash_reticle_unit != 0);
+-    if (has_mode_banner || has_flash_ret) {
++    const bool has_pickup_ret = (pickup_reticle_item != 0);
++    if (has_mode_banner || has_flash_ret || has_pickup_ret) {
+       gfx::AimOverlayState aov{};
+       aov.active = true;
+       aov.guest_w = guest_w;
+@@ -5129,6 +5339,16 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+           aov.reticle_y = fy;
+           aov.reticle_color = flash_reticle_color;
+         }
++      } else if (has_pickup_ret) {
++        float px = 0.0f, py = 0.0f;
++        if (get_unit_screen_pos(pickup_reticle_item, px, py) ||
++            gfx::ProjectWorldToScreen(pickup_reticle_wx, pickup_reticle_wy, pickup_reticle_wz + 25.0f,
++                                      guest_w, guest_h, px, py)) {
++          aov.show_reticle = true;
++          aov.reticle_x = px;
++          aov.reticle_y = py;
++          aov.reticle_color = 3u;  // Gold/Yellow reticle for Item/Rune pickup
++        }
+       }
+       if (has_mode_banner) {
+         aov.show_notice = true;
