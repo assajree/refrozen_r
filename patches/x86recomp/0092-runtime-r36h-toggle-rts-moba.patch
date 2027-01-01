@@ -1,0 +1,202 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 91da880..f845926 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -1389,7 +1389,7 @@ enum class ActKind : uint8_t {
+   SmartDeny,
+   NativeStop,
+   ToggleCameraFollow,
+-  QuickRtsToggle,
++  ToggleRtsMoba,
+   SmartPickup
+ };
+ struct CtrlAction {
+@@ -1593,8 +1593,8 @@ CtrlAction ParseCtrlAction(const std::string& raw) {
+   if (lv == "toggle_camera_follow" || lv == "toggle_cam_follow" || lv == "cam_lock") {
+     return {ActKind::ToggleCameraFollow, SDL_SCANCODE_UNKNOWN};
+   }
+-  if (lv == "quick_rts_toggle" || lv == "toggle_rts" || lv == "rts_toggle") {
+-    return {ActKind::QuickRtsToggle, SDL_SCANCODE_UNKNOWN};
++  if (lv == "toggle_rts_moba") {
++    return {ActKind::ToggleRtsMoba, SDL_SCANCODE_UNKNOWN};
+   }
+   auto parse_skill_alias = [](const std::string& arg, bool quick) -> CtrlAction {
+     if (arg.size() != 1 || arg[0] < '1' || arg[0] > '6') return {};
+@@ -1695,7 +1695,7 @@ std::string FormatCtrlActionShort(const CtrlAction& act) {
+     case ActKind::SmartPickup: return "Pickup";
+     case ActKind::NativeStop: return "Stop";
+     case ActKind::ToggleCameraFollow: return "CamLck";
+-    case ActKind::QuickRtsToggle: return "RTSMap";
++    case ActKind::ToggleRtsMoba: return "Mode";
+     case ActKind::CmdSlot:
+       if (act.alias >= 1 && act.alias <= 6) return std::string("Sk") + char('0' + act.alias);
+       return std::string("Cmd ") + char('1' + act.param0) + ',' + char('1' + act.param1);
+@@ -2176,10 +2176,11 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static Uint64 active_mod_t0_ns = 0;
+   static bool base_overlay_held = false;
+   static bool hud_overlay_pinned = true;
+-  static std::string quick_rts_return_file;
+-  static bool r3_quick_down = false;
+-  static Uint64 r3_quick_t0_ns = 0;
+-  static bool r3_quick_held_ov = false;
++  static std::string mode_toggle_return_file;
++  static int mode_toggle_slot = -1;
++  static bool mode_toggle_down = false;
++  static Uint64 mode_toggle_t0_ns = 0;
++  static bool mode_toggle_held_ov = false;
+   static bool in_moba_guest_call = false;
+   static bool ever_owned_hero = false;
+   static uint32_t cached_primary_hero = 0;
+@@ -4195,7 +4196,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       if (LoadCtrlProfileFile(profile_list[next], np)) {
+         profile = std::move(np);
+         profile_idx = next;
+-        quick_rts_return_file.clear();
++        mode_toggle_return_file.clear();
+         warned_move_order = false;
+         moba_stick_moving = false;
+         cam_temp_free = false;
+@@ -4425,7 +4426,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+     moba_order_interrupted = false;
+     last_cam_tick_ns = 0;
+     pickup_reticle_item = 0;
+-    quick_rts_return_file.clear();
++    mode_toggle_return_file.clear();
+   }
+   const bool in_menu = (menu_root != 0);
+   if (in_menu) pickup_reticle_item = 0;
+@@ -4924,56 +4925,96 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   slot_down[kSlotR1] = r1_down && !back_down && !r1_combo_used;
+   slot_down[kSlotL2] = lt_down;
+   slot_down[kSlotR2] = rt_down;
+-  // R3 Quick RTS Toggle (moba.cfg R3=quick_rts_toggle, or temporary return from RTS):
++  slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
++  slot_down[kSlotR3] = r3_down && !back_down;
++
++  // Generic RTS <-> MOBA Mode Toggle (toggle_rts_moba on any bound base button):
+   //   - Hold >= 250 ms -> Base Map keymap overlay (release hides).
+-  //   - Tap  <  250 ms -> Instant switch MOBA <-> RTS Cursor Mode + Center-Screen Mode OSD.
+-  const bool r3_is_quick_toggle =
+-      !in_menu && active_mod == ActiveMod::None &&
+-      (profile.act_r3.kind == ActKind::QuickRtsToggle || !quick_rts_return_file.empty());
+-  if (r3_is_quick_toggle) {
+-    const bool r3_clean = r3_down && !back_down;
+-    if (r3_clean && !r3_quick_down) {
+-      r3_quick_down = true;
+-      r3_quick_t0_ns = now;
+-      r3_quick_held_ov = false;
+-    } else if (r3_clean && r3_quick_down) {
+-      if (!r3_quick_held_ov && (now - r3_quick_t0_ns) >= 250000000ULL) {
+-        r3_quick_held_ov = true;
++  //   - Tap  <  250 ms -> Instant bidirectional switch rts.cfg <-> moba.cfg + Center-Screen Mode OSD.
++  int bound_toggle_slot = -1;
++  if (!in_menu && active_mod == ActiveMod::None) {
++    auto slot_has_toggle = [&](int s) -> bool {
++      switch (s) {
++        case kSlotL3:      return profile.act_l3.kind == ActKind::ToggleRtsMoba;
++        case kSlotR3:      return profile.act_r3.kind == ActKind::ToggleRtsMoba;
++        case kSlotX:       return profile.act_x.kind == ActKind::ToggleRtsMoba;
++        case kSlotY:       return profile.act_y.kind == ActKind::ToggleRtsMoba;
++        case kSlotL1:      return profile.act_l1.kind == ActKind::ToggleRtsMoba;
++        case kSlotR1:      return profile.act_r1.kind == ActKind::ToggleRtsMoba;
++        case kSlotL2:      return profile.act_l2.kind == ActKind::ToggleRtsMoba;
++        case kSlotR2:      return profile.act_r2.kind == ActKind::ToggleRtsMoba;
++        case kSlotConfirm: return profile.act_b.kind == ActKind::ToggleRtsMoba;
++        case kSlotBack:    return profile.act_a.kind == ActKind::ToggleRtsMoba;
++        default:           return false;
++      }
++    };
++    const int kToggleCandidates[] = {
++      kSlotL3, kSlotR3, kSlotX, kSlotY,
++      kSlotL1, kSlotR1, kSlotL2, kSlotR2,
++      kSlotConfirm, kSlotBack
++    };
++    for (int s : kToggleCandidates) {
++      if (slot_has_toggle(s)) {
++        bound_toggle_slot = s;
++        break;
++      }
++    }
++  }
++  if (bound_toggle_slot >= 0) {
++    if (mode_toggle_down && mode_toggle_slot != bound_toggle_slot) {
++      mode_toggle_down = false;
++      if (mode_toggle_held_ov) {
++        base_overlay_held = false;
++        mode_toggle_held_ov = false;
++      }
++    }
++    const bool toggle_clean = slot_down[bound_toggle_slot] && !back_down;
++    if (toggle_clean && !mode_toggle_down) {
++      mode_toggle_down = true;
++      mode_toggle_slot = bound_toggle_slot;
++      mode_toggle_t0_ns = now;
++      mode_toggle_held_ov = false;
++    } else if (toggle_clean && mode_toggle_down) {
++      if (!mode_toggle_held_ov && (now - mode_toggle_t0_ns) >= 250000000ULL) {
++        mode_toggle_held_ov = true;
+         base_overlay_held = true;
+       }
+-    } else if (!r3_clean && r3_quick_down) {
+-      r3_quick_down = false;
+-      if (r3_quick_held_ov) {
++    } else if (!toggle_clean && mode_toggle_down) {
++      mode_toggle_down = false;
++      mode_toggle_slot = -1;
++      if (mode_toggle_held_ov) {
+         base_overlay_held = false;
+-        r3_quick_held_ov = false;
++        mode_toggle_held_ov = false;
++      } else if (!mode_toggle_return_file.empty()) {
++        std::string ret_file = mode_toggle_return_file;
++        if (switch_profile_by_filename(ret_file)) {
++          mode_toggle_return_file.clear();
++          cam_temp_free = false;
++          const bool ret_is_moba = (profile.left_mode == LeftStickMode::MoveOrder);
++          show_mode_osd(ret_is_moba ? "MOBA MODE" : "RTS MODE", ret_is_moba ? 1 : 2, 1100000000ULL, true);
++        }
+       } else {
+-        if (quick_rts_return_file.empty()) {
+-          std::string prev_file = profile.filename;
+-          if (switch_profile_by_filename("rts.cfg")) {
+-            quick_rts_return_file = prev_file;
+-            show_mode_osd("RTS MODE", 2, 1100000000ULL, true);
+-          }
+-        } else {
+-          std::string ret_file = quick_rts_return_file;
+-          if (switch_profile_by_filename(ret_file)) {
+-            quick_rts_return_file.clear();
+-            cam_temp_free = false;
+-            show_mode_osd("MOBA MODE", 1, 1100000000ULL, true);
+-          }
++        std::string prev_file = profile.filename;
++        const bool is_rts_now = (LowerAscii(prev_file) == "rts.cfg");
++        const char* target_file = is_rts_now ? "moba.cfg" : "rts.cfg";
++        if (switch_profile_by_filename(target_file)) {
++          mode_toggle_return_file = prev_file;
++          const bool target_is_moba = (profile.left_mode == LeftStickMode::MoveOrder);
++          if (target_is_moba) cam_temp_free = false;
++          show_mode_osd(target_is_moba ? "MOBA MODE" : "RTS MODE", target_is_moba ? 1 : 2, 1100000000ULL, true);
+         }
+       }
+     }
+-  } else if (r3_quick_down) {
+-    r3_quick_down = false;
+-    if (r3_quick_held_ov) {
++    slot_down[bound_toggle_slot] = false;
++  } else if (mode_toggle_down) {
++    mode_toggle_down = false;
++    mode_toggle_slot = -1;
++    if (mode_toggle_held_ov) {
+       base_overlay_held = false;
+-      r3_quick_held_ov = false;
++      mode_toggle_held_ov = false;
+     }
+   }
+ 
+-  slot_down[kSlotL3] = l3_down && !(toggle_select_l3 && back_down) && !l3_combo_used;
+-  slot_down[kSlotR3] = r3_down && !back_down && !r3_is_quick_toggle;
+-
+   if (!in_menu && (dpad_chord_active || profile.dpad_mode == DpadMode::Items)) {
+     slot_down[kSlotDpadUp] = dpad_down[0] && !aim_dpad_cycle_active;
+     slot_down[kSlotDpadDown] = dpad_down[1] && !aim_dpad_cycle_active;
