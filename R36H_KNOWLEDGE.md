@@ -578,3 +578,17 @@ Tested with the exact same `/mnt/d/Game/Warcraft III` (1.26a) on `playos.local` 
   * **Bottom-HUD OSD (`0091`):** Unified `GlesDevice::DrawAimOverlay()` notice placement at `by1 = gh * 0.68f` (`y ≈ 304..326` on `640×480`), `scale = base_scale` (`2 px` at `480p`), plain translucent black box (`pad_x=7, pad_y=4`), no accent bars.
   * **R36H Live Config Sync Check:** On `2027-01-01`, live `playos.local` resolved to `172.20.10.4` (after `192.168.1.47` timed out) and R36H `rts.cfg` carried 6 user-customized bindings absent from the PC copy; merging from R36H first prevented overwriting them (`moba.cfg` sha256 `1dfe1dcf...`, `rts.cfg` sha256 `0c064043...`).
 
+---
+
+## 15. Verified WC3 1.26a `CPopupMenu` / `CMenu` Dropdown Snap & Fast Deploy (2027-01-02)
+
+* **`CPopupMenu` (`0x6F96EB7Cu`) & `CMenu` (`0x6F96E85Cu`) Layout (`game.dll` 1.26a, `0x6F6136D0` / `0x6F610F50` / `0x6F6108E0`, `patch 0094`):**
+  * `CPopupMenu + 0x1E4` = title/button frame, `+0x1E8` = arrow frame, **`+0x1EC` = `CMenu*` (`0x6F96E85Cu`, size `0x210`)**, **`+0x1F0` = selected item index (`0xFFFFFFFF` initially)**.
+  * Dropdown open state: `is_frame_shown(menu)` (`*(menu + 0x108) == 1 && (*(menu + 0xB0) & 3) == 0`, matching `0x6F613410`).
+  * `CMenu + 0x1F0` = item count, `+0x1F4` = `CFrame*[]` array (items are `CFrame`-derived — **no** `CControl` `+0x1D4/+0x1D8` enabled flags), `+0x1FC` = item height (`0.02f`), `+0x200` = padding (`0.005f`).
+  * When a `CPopupMenu` is open, `user32_window.cpp` locks `btns` to visible items inside `[menu + 0xF8..0x100]`, suppresses Left/Right, keeps auto-snap on `[popup + 0x1F0]`, and skips auto-snap on close (`last_active_popup != 0 && !popup_open`) so the cursor stays on the dropdown button.
+* **R36H Docker Incremental Build & Fast `zstd` Staging:**
+  * Always mount the repo at its **exact absolute host path** so `build.ninja` resolves `/mnt/d/...`: `docker run --rm -u $(id -u):$(id -g) -v "$PWD:$PWD" -w "$PWD" refrozen-r36h-cross:latest ninja -C build/r36h-arm64 refrozen` (mounting at `/work` fails with `mkdir(/mnt/d): Permission denied`).
+  * Stage 122 MB updates safely in ~15s via `zstd -1 -T0 -c build/r36h-arm64/refrozen | ssh -o BatchMode=yes ark@<ip> "zstd -d -f -o /roms/ports/refrozen/refrozen.new && chmod +x /roms/ports/refrozen/refrozen.new"`; stop `refrozen`, back up to `.bak`, and `mv` into place only when ready.
+
+
