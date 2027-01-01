@@ -1,0 +1,35 @@
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 02ae698..feb0891 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6286,25 +6286,18 @@ void main() { o_col = u_color; }
+       const int kLen = std::min<int>(int(std::strlen(msg)), 47);
+       if (kLen > 0) {
+         const float base_scale = std::max(1.5f, std::round(gw / 320.0f));  // 2 px at 640x480
+-        const float scale = st.notice_center ? std::max(2.0f, base_scale * 1.5f) : base_scale;  // 3 px center at 480p
++        const float scale = base_scale;
+         const float char_w = 5.0f * scale;
+         const float step_x = 6.0f * scale;
+         const float text_w = float(kLen - 1) * step_x + char_w;
+         const float text_h = 7.0f * scale;
+-        const float pad_x = (st.notice_center ? 12.0f : 7.0f) * (base_scale * 0.5f);
+-        const float pad_y = (st.notice_center ? 7.0f : 4.0f) * (base_scale * 0.5f);
++        const float pad_x = 7.0f * (base_scale * 0.5f);
++        const float pad_y = 4.0f * (base_scale * 0.5f);
+         const float bx0 = (gw - text_w) * 0.5f - pad_x;
+-        const float by0 = st.notice_center
+-                              ? (gh * 0.40f - (text_h + pad_y * 2.0f) * 0.5f)
+-                              : (gh * 0.082f);  // ~39 px on 480p, cleanly below Top Bar
++        const float by1 = gh * 0.68f;  // cleanly above bottom Console HUD (y ~304..326 on 480p)
++        const float by0 = by1 - (text_h + pad_y * 2.0f);
+         const float bx1 = bx0 + text_w + pad_x * 2.0f;
+-        const float by1 = by0 + text_h + pad_y * 2.0f;
+         add_rect(bg_verts, bx0, by0, bx1, by1);
+-        if (st.notice_center) {
+-          // Subtle 2 px colored accent bar on left & bottom of center-screen Mode OSD
+-          add_rect(notice_verts, bx0, by0, bx0 + 3.0f, by1);
+-          add_rect(notice_verts, bx0, by1 - 2.0f, bx1, by1);
+-        }
+         notice_verts.reserve(size_t(kLen) * 140u);
+         const float tx0 = bx0 + pad_x;
+         const float ty0 = by0 + pad_y;
