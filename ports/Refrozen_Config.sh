@@ -60,46 +60,36 @@ if [ "$IS_SSH" -eq 0 ]; then
         killall -9 gptokeyb 2>/dev/null || true
         sleep 0.1
 
-        # Dynamic A/B resolution: playOS (playfe.cfg) first, then dArkOS/ArkOS/ES.
+        # Dynamic A/B resolution from playOS (playfe.cfg) swap_ab
         OK_BUTTON="b"
-        CANCEL_BUTTON="a"
+        BACK_BUTTON="a"
         PLAYFE_CFG="/home/ark/.config/playfe/playfe.cfg"
         if [ -f "$PLAYFE_CFG" ]; then
             SWAP_VAL=$(grep -i '^swap_ab=' "$PLAYFE_CFG" 2>/dev/null | cut -d'=' -f2 | tr -d ' "\r\n' | tr '[:upper:]' '[:lower:]')
             if [ "$SWAP_VAL" = "true" ] || [ "$SWAP_VAL" = "1" ] || [ "$SWAP_VAL" = "yes" ]; then
                 OK_BUTTON="a"
-                CANCEL_BUTTON="b"
+                BACK_BUTTON="b"
             fi
         elif [ -f "/var/cache/Switch_AB" ] || grep -q '<bool name="InvertButtons" value="true"' /home/ark/.emulationstation/es_settings.cfg 2>/dev/null; then
             OK_BUTTON="b"
-            CANCEL_BUTTON="a"
-        else
-            OK_BUTTON="a"
-            CANCEL_BUTTON="b"
+            BACK_BUTTON="a"
         fi
 
         cat > "$GPTK_CONF" << EOF
-guide = esc
-back = esc
-start = enter
 up = up
 down = down
 left = left
 right = right
-left_analog_up = up
-left_analog_down = down
-left_analog_left = left
-left_analog_right = right
 ${OK_BUTTON} = enter
-${CANCEL_BUTTON} = esc
-x = esc
-y = esc
+${BACK_BUTTON} = esc
+select = tab
+start = enter
 EOF
 
         TARGET_NAME="$SCRIPT_NAME"
-        if [ "$TARGET_NAME" = "bash" ] || [ "$TARGET_NAME" = "sh" ]; then
-            TARGET_NAME="Refrozen_Config.sh"
-        fi
+        case "$TARGET_NAME" in
+            bash|sh|dash|"") TARGET_NAME="Refrozen_Config.sh" ;;
+        esac
         "$GPTOKEYB_BIN" -1 "$TARGET_NAME" -c "$GPTK_CONF" >/dev/null 2>&1 &
         GPTOKEYB_PID=$!
         sleep 0.2
@@ -119,6 +109,8 @@ else
         export TERM=linux
     fi
 fi
+
+export ESCDELAY=10
 
 if ! command -v dialog >/dev/null 2>&1; then
     echo "[!] ERROR: 'dialog' package is not installed." >&2
@@ -174,7 +166,7 @@ cursor_deadzone=0.18
 cursor_poll_hz=60
 cursor_smoothing=0.35
 controller_profile=rts.cfg
-controller_profile_toggle=select_l3
+controller_profile_toggle=none
 controller_overlay=1
 show_ui_overlay=1
 hold_skill_hover=1
@@ -442,7 +434,7 @@ bind_l1=none
 bind_r1=none
 bind_l2=hero_portrait
 bind_r2=box_select_all
-bind_l3=center_cursor
+bind_l3=toggle_rts_moba
 bind_r3=base_overlay
 bind_select=none
 bind_start=key:F10
@@ -463,10 +455,15 @@ bind_r1_x=cmd:1,0
 bind_r1_b=cmd:2,0
 bind_r1_a=cmd:3,0
 bind_sel_x=key:Space
-bind_sel_y=key:Escape
+bind_sel_y=auto
 bind_sel_back=box_select_all
+bind_sel_b=toggle_hud_overlay
 bind_sel_l2=key:Tab
-bind_sel_r2=key:Space
+bind_sel_r2=key:F8
+bind_sel_dpad_up=group:1
+bind_sel_dpad_down=group:2
+bind_sel_dpad_left=key:Shift+Tab
+bind_sel_dpad_right=key:Tab
 bind_dpad_left=cmd:0,2
 bind_dpad_up=cmd:1,2
 bind_dpad_down=cmd:2,2
@@ -498,8 +495,8 @@ bind_l1=none
 bind_r1=none
 bind_l2=hero_portrait
 bind_r2=smart_deny
-bind_l3=toggle_camera_follow
-bind_r3=quick_rts_toggle
+bind_l3=toggle_rts_moba
+bind_r3=base_overlay
 bind_select=none
 bind_start=key:F10
 bind_l1_dpad_up=item:1
@@ -519,9 +516,15 @@ bind_r1_x=cmd:1,0
 bind_r1_b=cmd:2,0
 bind_r1_a=cmd:3,0
 bind_sel_x=key:Space
-bind_sel_y=key:Escape
+bind_sel_y=auto
+bind_sel_back=box_select_all
+bind_sel_b=toggle_hud_overlay
 bind_sel_l2=key:Tab
-bind_sel_r2=key:Space
+bind_sel_r2=key:F8
+bind_sel_dpad_up=group:1
+bind_sel_dpad_down=group:2
+bind_sel_dpad_left=key:Shift+Tab
+bind_sel_dpad_right=key:Tab
 bind_dpad_left=cmd:0,2
 bind_dpad_up=cmd:1,2
 bind_dpad_down=cmd:2,2
@@ -534,20 +537,28 @@ EOF
 [ -f "$CTRL_DIR/moba.cfg" ] || write_default_moba_cfg
 
 dlg_menu_sub() {
-    local title="$1" prompt="$2" default_item="$3"
+    local title="$1" prompt="$2" default_item="$3" rc sel
     shift 3
-    dialog --clear --backtitle "reFrozen Config (R36H)" \
+    dialog --clear \
         --title "$title" \
-        --ok-label "Select" --extra-button --extra-label "Back" --cancel-label "Exit" \
+        --no-tags \
+        --ok-label "OK" --cancel-label "Exit" \
         --default-item "$default_item" \
-        --menu "$prompt" 18 60 10 "$@" \
+        --menu "$prompt" 18 60 10 "$@" "__BACK__" "Back" \
         2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
-    return $?
+    rc=$?
+    sel=$(cat "$CHOICE_TMP" 2>/dev/null | tr -d '\r\n')
+    if [ "$rc" -eq 1 ]; then
+        exit 0
+    elif [ "$rc" -ne 0 ] || [ "$sel" = "__BACK__" ] || [ -z "$sel" ]; then
+        return 1
+    fi
+    return 0
 }
 
 dlg_msg() {
-    dialog --clear --backtitle "reFrozen Config (R36H)" \
-        --title "$1" --msgbox "$2" 8 52 \
+    dialog --clear \
+        --title "$1" --ok-label "OK" --msgbox "$2" 8 52 \
         < "$DIALOG_IN" > "$DIALOG_OUT"
 }
 
@@ -563,21 +574,22 @@ active_profile_path() {
 pick_action_from_list() {
     local pfile="$1" key="$2" title="$3" cur="$4" rc sel
     shift 4
-    dialog --clear --backtitle "reFrozen Config (R36H)" \
+    dialog --clear \
         --title "$title" \
-        --ok-label "Set" --extra-button --extra-label "Back" --cancel-label "Exit" \
+        --no-tags \
+        --ok-label "OK" --cancel-label "Exit" \
         --default-item "$cur" \
-        --menu "Current: $cur" 20 60 12 "$@" \
+        --menu "Current: $cur" 20 60 12 "$@" "__BACK__" "Back" \
         2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
     rc=$?
-    if [ "$rc" -eq 0 ]; then
-        sel=$(cat "$CHOICE_TMP")
+    sel=$(cat "$CHOICE_TMP" 2>/dev/null | tr -d '\r\n')
+    if [ "$rc" -eq 1 ]; then
+        exit 0
+    elif [ "$rc" -eq 0 ] && [ "$sel" != "__BACK__" ] && [ -n "$sel" ]; then
         cfg_set "$pfile" "$key" "$sel"
         return 0
-    elif [ "$rc" -eq 3 ]; then
-        return 1
     else
-        exit 0
+        return 1
     fi
 }
 
@@ -597,9 +609,10 @@ pick_action_for_key() {
     esac
 
     while true; do
-        dialog --clear --backtitle "reFrozen Config (R36H)" \
+        dialog --clear \
             --title "Bind: $label" \
-            --ok-label "Select" --extra-button --extra-label "Back" --cancel-label "Exit" \
+            --no-tags \
+            --ok-label "OK" --cancel-label "Exit" \
             --default-item "$cat_def" \
             --menu "Current: $cur" 20 60 11 \
             "skills_norm"  "Auto-Click Skills 1-6 (Normal Cast)" \
@@ -611,11 +624,12 @@ pick_action_for_key() {
             "mouse_keys"   "Mouse, Special & Keyboard Keys" \
             "auto"         "Set: Default Click (follows swap_ab)" \
             "none"         "Set: Unbound (none)" \
+            "__BACK__"     "Back" \
             2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return 0; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
-        cat=$(cat "$CHOICE_TMP")
+        cat=$(cat "$CHOICE_TMP" 2>/dev/null | tr -d '\r\n')
+        if [ "$rc" -eq 1 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ] || [ "$cat" = "__BACK__" ] || [ -z "$cat" ]; then return 0; fi
         cat_def="$cat"
         case "$cat" in
             auto|none)
@@ -696,7 +710,7 @@ pick_action_for_key() {
                     "smart_deny" "MOBA Smart Deny (Ally <50%/25%/10%)" \
                     "stop" "MOBA Native Stop (0xD0004)" \
                     "toggle_camera_follow" "MOBA Toggle Follow Camera" \
-                    "quick_rts_toggle" "MOBA Tap RTS / Hold Base Map" \
+                    "toggle_rts_moba" "Toggle RTS/MOBA (Hold: Base Map)" \
                     "box_select_all" "Select All Visible Units" \
                     "center_cursor" "Center Cursor (Playfield)" \
                     "base_overlay" "Show Base Key Mapping Overlay" \
@@ -720,6 +734,13 @@ pick_action_for_key() {
                     "key:F8" "Key F8 (Idle Worker)" \
                     "key:F10" "Key F10 (Pause Menu)" \
                     "key:Space" "Key Space (Last Event/Hero)" \
+                    "group:1" "Smart Group 1 (Tap Sel / Hold Save)" \
+                    "group:2" "Smart Group 2 (Tap Sel / Hold Save)" \
+                    "group:3" "Smart Group 3 (Tap Sel / Hold Save)" \
+                    "group:4" "Smart Group 4 (Tap Sel / Hold Save)" \
+                    "key:Ctrl+1" "Key Ctrl+1 (Assign Group 1)" \
+                    "key:Ctrl+2" "Key Ctrl+2 (Assign Group 2)" \
+                    "key:Shift+Tab" "Key Shift+Tab (Prev Subgroup)" \
                     "key:Tab" "Key Tab (Next Subgroup)" \
                     "key:Return" "Key Return / Enter" \
                     "key:Escape" "Key Escape / Cancel" \
@@ -768,8 +789,7 @@ menu_keymap_sticks() {
             "move_stop_on_release" "Stop on Stick Release: $(cfg_get "$pfile" move_stop_on_release 1)" \
             "auto_aim" "Smart Auto-Aim & D-Pad Target: $(cfg_get "$pfile" auto_aim 0)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -835,8 +855,7 @@ menu_keymap_base() {
             "bind_dpad_left" "D-Pad Left (items) = $(cfg_get "$pfile" bind_dpad_left none)" \
             "bind_dpad_right" "D-Pad Right (items) = $(cfg_get "$pfile" bind_dpad_right none)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         pick_action_for_key "$pfile" "$sel" "$sel"
@@ -845,7 +864,7 @@ menu_keymap_base() {
 
 menu_keymap_layer() {
     local pfile="$1" prefix="$2" title="$3" self_btn="$4"
-    local pname last="x" rc sel key kb ka items tg
+    local pname last="x" rc sel key kb ka items
     pname=$(basename "$pfile")
     while true; do
         kb=$(layer_bind_key "$pfile" "$prefix" "b")
@@ -874,20 +893,16 @@ menu_keymap_layer() {
         fi
         [ "$self_btn" != "l2" ] && items+=("l2" "L2 = $(cfg_get "$pfile" "${prefix}_l2" none)")
         [ "$self_btn" != "r2" ] && items+=("r2" "R2 = $(cfg_get "$pfile" "${prefix}_r2" none)")
-        if [ "$self_btn" = "sel" ]; then
-            tg=$(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)
-            if [ "$tg" = "none" ]; then
-                items+=("l3" "L3 = $(cfg_get "$pfile" "${prefix}_l3" none)")
-            fi
-        else
+        if [ "$self_btn" != "sel" ]; then
             items+=("l3" "L3 = $(cfg_get "$pfile" "${prefix}_l3" none)")
             items+=("r3" "R3 = $(cfg_get "$pfile" "${prefix}_r3" none)")
+        else
+            items+=("l3" "L3 = $(cfg_get "$pfile" "${prefix}_l3" none)")
         fi
 
         dlg_menu_sub "$title: $pname" "Hold modifier + button/stick (saved immediately):" "$last" "${items[@]}"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         key=$(layer_bind_key "$pfile" "$prefix" "$sel")
@@ -913,8 +928,7 @@ menu_keymap() {
             "r2" "R2 Modifier Layer (R2 + ...)" \
             "sel" "Select Modifier Layer (Select + ...)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -938,7 +952,6 @@ menu_profiles() {
         cur=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
         dlg_menu_sub "Controller Profiles" "Active: $cur" "$last" \
             "select" "Select Active Profile ($cur)" \
-            "toggle" "Hot-Toggle Chord: $(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)" \
             "overlay" "Controller Overlay (Hold): $(cfg_get "$CFG_FILE" controller_overlay 1)" \
             "show_ui_overlay" "Show UI Overlay (HUD Badges): $(cfg_get "$CFG_FILE" show_ui_overlay 1)" \
             "hold_skill_hover" "Hold Skill/Item to Hover Tooltip: $(cfg_get "$CFG_FILE" hold_skill_hover 1)" \
@@ -950,8 +963,7 @@ menu_profiles() {
             "reset_rts" "Reset rts.cfg to Default" \
             "reset_moba" "Reset moba.cfg to Default"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -970,15 +982,6 @@ menu_profiles() {
                     if [ $? -eq 0 ]; then
                         cfg_set "$CFG_FILE" controller_profile "$(cat "$CHOICE_TMP")"
                     fi
-                fi
-                ;;
-            toggle)
-                local tg
-                tg=$(cfg_get "$CFG_FILE" controller_profile_toggle select_l3)
-                if [ "$tg" = "none" ]; then
-                    cfg_set "$CFG_FILE" controller_profile_toggle "select_l3"
-                else
-                    cfg_set "$CFG_FILE" controller_profile_toggle "none"
                 fi
                 ;;
             overlay)
@@ -1086,8 +1089,7 @@ menu_cursor() {
             "poll" "Poll Rate: $(cfg_get "$CFG_FILE" cursor_poll_hz 60) Hz" \
             "smooth" "Smoothing: $(cfg_get "$CFG_FILE" cursor_smoothing 0.35)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -1132,8 +1134,7 @@ menu_autosnap() {
             "enabled" "Auto-Snap on New Menu: $(cfg_get "$CFG_FILE" auto_snap_menu 1)" \
             "target" "Confirm Dialog Target: $(cfg_get "$CFG_FILE" auto_snap_dialog_target first)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -1237,8 +1238,7 @@ menu_display() {
             "osd" "FPS OSD at Startup: $(cfg_get "$CFG_FILE" fps_osd 1)" \
             "intro" "Replay Intro Movie (TFT / RoC)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         last="$sel"
         case "$sel" in
@@ -1307,8 +1307,7 @@ menu_customkeys() {
             "qwer" "QWER (MOBA/DotA: Q/W/E/R + D/F, A/S/H/M/P)" \
             "grid" "Full Grid 4x3 (RTS: QWER / ASDF / ZXCV)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         if apply_wc3_customkeys "$sel"; then
             case "$sel" in
@@ -1331,8 +1330,7 @@ menu_language() {
             "en" "English (Original Game Text)" \
             "th" "Thai (Full RoC + TFT Campaigns)"
         rc=$?
-        if [ "$rc" -eq 3 ]; then return; fi
-        if [ "$rc" -ne 0 ]; then exit 0; fi
+        if [ "$rc" -ne 0 ]; then return; fi
         sel=$(cat "$CHOICE_TMP")
         cfg_set "$CFG_FILE" language "$sel"
         case "$sel" in
@@ -1350,9 +1348,10 @@ while true; do
     ACTIVE_PROF=$(cfg_get "$CFG_FILE" controller_profile "rts.cfg")
     ACTIVE_CK=$(cfg_get "$CFG_FILE" wc3_customkeys "off")
     ACTIVE_LANG=$(cfg_get "$CFG_FILE" language "en")
-    dialog --clear --backtitle "reFrozen Config (R36H)" \
+    dialog --clear \
         --title "reFrozen Settings" \
-        --ok-label "Select" --cancel-label "Exit" \
+        --no-tags \
+        --ok-label "OK" --cancel-label "Exit" \
         --default-item "$LAST_MAIN" \
         --menu "Profile: $ACTIVE_PROF | Keys: $ACTIVE_CK | Lang: $ACTIVE_LANG" 19 60 10 \
         "profiles" "Controller Profiles (rts / moba / custom)" \
@@ -1365,10 +1364,19 @@ while true; do
         "reset" "Reset All Settings to Defaults" \
         2> "$CHOICE_TMP" < "$DIALOG_IN" > "$DIALOG_OUT"
     RC=$?
-    if [ "$RC" -ne 0 ]; then
+    if [ "$RC" -eq 1 ]; then
         exit 0
+    elif [ "$RC" -eq 255 ]; then
+        dialog --clear --title "Confirm Exit" \
+            --defaultno --yesno "\nAre you sure you want to exit?" 7 44 \
+            < "$DIALOG_IN" > "$DIALOG_OUT" 2>/dev/null
+        [ $? -eq 0 ] && exit 0
+        continue
+    elif [ "$RC" -ne 0 ]; then
+        continue
     fi
-    CHOICE=$(cat "$CHOICE_TMP")
+    CHOICE=$(cat "$CHOICE_TMP" 2>/dev/null | tr -d '\r\n')
+    [ -z "$CHOICE" ] && continue
     LAST_MAIN="$CHOICE"
     case "$CHOICE" in
         profiles) menu_profiles ;;
@@ -1379,9 +1387,9 @@ while true; do
         display) menu_display ;;
         language) menu_language ;;
         reset)
-            dialog --clear --backtitle "reFrozen Config (R36H)" \
+            dialog --clear \
                 --title "Confirm Reset" \
-                --yesno "Reset refrozen.cfg, controllers, CustomKeys, and graphics to Story High?" 7 58 \
+                --defaultno --yesno "Reset refrozen.cfg, controllers, CustomKeys, and graphics to Story High?" 7 58 \
                 < "$DIALOG_IN" > "$DIALOG_OUT"
             if [ $? -eq 0 ]; then
                 write_default_refrozen_cfg
