@@ -1,0 +1,1052 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1adf07e..8ae8e73 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -228,6 +228,7 @@ if(RECOMP_GFX_GLES_ONLY)
+   add_library(recomp_gfx ${_rt_lib_type}
+     src/runtime/gfx/format.cpp
+     src/runtime/gfx/device.cpp
++    src/runtime/gfx/osk.cpp
+     src/runtime/gfx/gles_device.cpp)
+   target_include_directories(recomp_gfx PUBLIC src)
+   target_compile_features(recomp_gfx PUBLIC cxx_std_20)
+@@ -241,6 +242,7 @@ else()
+ add_library(recomp_gfx SHARED
+   src/runtime/gfx/format.cpp
+   src/runtime/gfx/device.cpp
++  src/runtime/gfx/osk.cpp
+   src/runtime/gfx/gpu_device.cpp
+   src/runtime/gfx/shader_compile.cpp)
+ target_include_directories(recomp_gfx PUBLIC src)
+diff --git a/src/runtime/gfx/gles_device.cpp b/src/runtime/gfx/gles_device.cpp
+index 32048d9..50acedd 100644
+--- a/src/runtime/gfx/gles_device.cpp
++++ b/src/runtime/gfx/gles_device.cpp
+@@ -6,6 +6,7 @@
+ // REFROZEN_GLES_TEX16=1.
+ 
+ #include "runtime/gfx/device.h"
++#include "runtime/gfx/osk.h"
+ 
+ #include <GLES3/gl32.h>
+ #include <SDL3/SDL.h>
+@@ -4706,6 +4707,7 @@ class GlesDevice final : public Device {
+     if (osd_prog_) { glDeleteProgram(osd_prog_); osd_prog_ = 0; }
+     if (osd_tex_) { glDeleteTextures(1, &osd_tex_); osd_tex_ = 0; }
+     if (ctrl_overlay_tex_) { glDeleteTextures(1, &ctrl_overlay_tex_); ctrl_overlay_tex_ = 0; }
++    if (osk_tex_) { glDeleteTextures(1, &osk_tex_); osk_tex_ = 0; }
+     if (aim_prog_) { glDeleteProgram(aim_prog_); aim_prog_ = 0; }
+     if (aim_vbo_) { glDeleteBuffers(1, &aim_vbo_); aim_vbo_ = 0; }
+     if (aim_vao_) { glDeleteVertexArrays(1, &aim_vao_); aim_vao_ = 0; }
+@@ -5921,9 +5923,10 @@ class GlesDevice final : public Device {
+     Rect r = {0, 0, win_w_, win_h_};
+     const bool draw_fps = IsFpsOsdEnabled();
+     const bool draw_ctrl = (GetCtrlOverlayMode() != CtrlOverlayMode::Hidden);
++    const bool draw_osk = IsOskVisible();
+     const AimOverlayState aim_st = GetAimOverlayState();
+     const bool draw_aim = aim_st.active && (aim_st.show_reticle || aim_st.show_ray || aim_st.show_notice);
+-    if (draw_aim || draw_fps || draw_ctrl) {
++    if (draw_aim || draw_fps || draw_ctrl || draw_osk) {
+       if (bound_vao_ != vao_) {
+         glBindVertexArray(vao_);
+         bound_vao_ = vao_;
+@@ -5936,6 +5939,7 @@ class GlesDevice final : public Device {
+       if (draw_aim) DrawAimOverlay(aim_st, r, win_w_, win_h_);
+       if (draw_fps) DrawFpsOsd(r, win_w_, win_h_);
+       if (draw_ctrl) DrawCtrlOverlay(r, win_w_, win_h_);
++      if (draw_osk) DrawOskOverlay(r, win_w_, win_h_);
+       InvalidateState();
+     }
+ 
+@@ -5994,6 +5998,7 @@ class GlesDevice final : public Device {
+     }
+     if (IsFpsOsdEnabled()) DrawFpsOsd(r, win_w_, win_h_);
+     if (GetCtrlOverlayMode() != CtrlOverlayMode::Hidden) DrawCtrlOverlay(r, win_w_, win_h_);
++    if (IsOskVisible()) DrawOskOverlay(r, win_w_, win_h_);
+ 
+     if (bb_fbo_ && pass_depth_) {
+       glBindFramebuffer(GL_FRAMEBUFFER, bb_fbo_);
+@@ -6954,6 +6959,67 @@ void main() { o_col = u_color; }
+     glDisable(GL_BLEND);
+   }
+ 
++  void DrawOskOverlay(const Rect& dst_rect, int win_w, int win_h) {
++    uint64_t prev_ver = osk_tex_ver_;
++    int ow_px = 0, oh_px = 0;
++    bool top_docked = false;
++    if (!GetOskOverlaySnapshot(osk_tex_ver_, ow_px, oh_px, top_docked, osk_rgba_)) return;
++    if (ow_px <= 0 || oh_px <= 0 || osk_rgba_.empty()) return;
++
++    if (!osd_prog_) {
++      GLuint vs = CompileShader(GL_VERTEX_SHADER, kPresentVs, "osd.vert");
++      GLuint fs = CompileShader(GL_FRAGMENT_SHADER, kOsdFs, "osd.frag");
++      if (vs && fs) osd_prog_ = LinkProgram(vs, fs, "osd");
++      if (vs) glDeleteShader(vs);
++      if (fs) glDeleteShader(fs);
++      if (!osd_prog_) return;
++      glUseProgram(osd_prog_);
++      GLint loc = glGetUniformLocation(osd_prog_, "u_tex");
++      if (loc >= 0) glUniform1i(loc, 0);
++      bound_prog_ = osd_prog_;
++    }
++    if (!osk_tex_) {
++      glGenTextures(1, &osk_tex_);
++      glBindTexture(GL_TEXTURE_2D, osk_tex_);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    }
++
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, osk_tex_);
++    glBindSampler(0, 0);
++    if (osk_tex_ver_ != prev_ver || osk_w_ != ow_px || osk_h_ != oh_px) {
++      glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ow_px, oh_px, 0, GL_RGBA, GL_UNSIGNED_BYTE,
++                   osk_rgba_.data());
++      osk_w_ = ow_px;
++      osk_h_ = oh_px;
++    }
++
++    // Virtual 640x480 layout (matching sims1 display.rs): x=20..620, bottom y=236..470 or top y=10..244.
++    const int rw = dst_rect.right - dst_rect.left;
++    const int rh = dst_rect.bottom - dst_rect.top;
++    const float sx = rw / 640.0f;
++    const float sy = rh / 480.0f;
++    const float vy0 = top_docked ? 10.0f : 236.0f;
++    const int ox = dst_rect.left + int(std::lround(20.0f * sx));
++    const int ow = std::max(1, int(std::lround(float(ow_px) * sx)));
++    const int oh = std::max(1, int(std::lround(float(oh_px) * sy)));
++    const int oy = win_h - (dst_rect.top + int(std::lround((vy0 + float(oh_px)) * sy)));
++
++    glEnable(GL_BLEND);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++    glViewport(ox, oy, ow, oh);
++    UseProgram(osd_prog_);
++    glActiveTexture(GL_TEXTURE0);
++    glBindTexture(GL_TEXTURE_2D, osk_tex_);
++    glBindSampler(0, 0);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    glDisable(GL_BLEND);
++  }
++
+   static void FlipRows(std::vector<uint32_t>& rgba, int w, int h) {
+     if (w <= 0 || h <= 1) return;
+     std::vector<uint32_t> tmp(static_cast<size_t>(w));
+@@ -8144,6 +8210,10 @@ void main() { o_col = u_color; }
+   CtrlBadgeAlign ctrl_overlay_badge_align_ = CtrlBadgeAlign::Auto;
+   uint64_t ctrl_overlay_rev_ = 0;
+   CtrlOverlayData ctrl_overlay_data_{};
++  GLuint osk_tex_ = 0;
++  int osk_w_ = 0, osk_h_ = 0;
++  uint64_t osk_tex_ver_ = 0;
++  std::vector<uint8_t> osk_rgba_;
+   bool frame_world_vp_captured_ = false;
+   GLuint aim_prog_ = 0, aim_vao_ = 0, aim_vbo_ = 0;
+   GLint aim_color_loc_ = -1;
+diff --git a/src/runtime/gfx/osk.cpp b/src/runtime/gfx/osk.cpp
+new file mode 100644
+index 0000000..a8c8ca0
+--- /dev/null
++++ b/src/runtime/gfx/osk.cpp
+@@ -0,0 +1,621 @@
++// On-Screen Virtual Keyboard (OSK) for R36H / R36S handheld text entry.
++#include "runtime/gfx/osk.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <limits>
++#include <mutex>
++
++namespace recomp::gfx {
++
++namespace {
++
++constexpr uint32_t kVkOemMinus = 0xBD;
++constexpr uint32_t kVkOemPeriod = 0xBE;
++constexpr uint32_t kVkOem7 = 0xDE;
++
++enum class OskSpecial : uint8_t {
++  Normal = 0,
++  Shift,
++  LangToggle,
++  Space,
++  Delete,
++  Enter,
++};
++
++struct OskKey {
++  uint32_t lower;
++  uint32_t upper;
++  uint32_t vk;
++  bool needs_shift;
++  uint8_t width;
++  OskSpecial special;
++};
++
++constexpr OskKey KeyN(uint32_t lo, uint32_t hi, uint32_t vk = 0, bool needs_shift = false) {
++  return OskKey{lo, hi, vk, needs_shift, 1, OskSpecial::Normal};
++}
++
++constexpr OskKey KeyS(uint32_t vk, uint8_t width, OskSpecial special) {
++  return OskKey{0, 0, vk, false, width, special};
++}
++
++// EN QWERTY (10 units per row).
++constexpr OskKey kEnRow0[] = {
++    KeyN('1', '1', 0x31), KeyN('2', '2', 0x32), KeyN('3', '3', 0x33), KeyN('4', '4', 0x34),
++    KeyN('5', '5', 0x35), KeyN('6', '6', 0x36), KeyN('7', '7', 0x37), KeyN('8', '8', 0x38),
++    KeyN('9', '9', 0x39), KeyN('0', '0', 0x30),
++};
++constexpr OskKey kEnRow1[] = {
++    KeyN('q', 'Q', 0x51), KeyN('w', 'W', 0x57), KeyN('e', 'E', 0x45), KeyN('r', 'R', 0x52),
++    KeyN('t', 'T', 0x54), KeyN('y', 'Y', 0x59), KeyN('u', 'U', 0x55), KeyN('i', 'I', 0x49),
++    KeyN('o', 'O', 0x4F), KeyN('p', 'P', 0x50),
++};
++constexpr OskKey kEnRow2[] = {
++    KeyN('a', 'A', 0x41), KeyN('s', 'S', 0x53), KeyN('d', 'D', 0x44), KeyN('f', 'F', 0x46),
++    KeyN('g', 'G', 0x47), KeyN('h', 'H', 0x48), KeyN('j', 'J', 0x4A), KeyN('k', 'K', 0x4B),
++    KeyN('l', 'L', 0x4C), KeyN('-', '-', kVkOemMinus),
++};
++constexpr OskKey kEnRow3[] = {
++    KeyN('z', 'Z', 0x5A), KeyN('x', 'X', 0x58), KeyN('c', 'C', 0x43), KeyN('v', 'V', 0x56),
++    KeyN('b', 'B', 0x42), KeyN('n', 'N', 0x4E), KeyN('m', 'M', 0x4D), KeyN('.', '.', kVkOemPeriod),
++    KeyN('_', '_', kVkOemMinus, true), KeyN('\'', '\'', kVkOem7),
++};
++constexpr OskKey kEnRow4[] = {
++    KeyS(kOskVkShift, 2, OskSpecial::Shift),
++    KeyS(0, 2, OskSpecial::LangToggle),
++    KeyS(kOskVkSpace, 2, OskSpecial::Space),
++    KeyS(kOskVkBack, 2, OskSpecial::Delete),
++    KeyS(kOskVkReturn, 2, OskSpecial::Enter),
++};
++constexpr OskKey kEnOnlyRow4[] = {
++    KeyS(kOskVkShift, 2, OskSpecial::Shift),
++    KeyS(kOskVkSpace, 4, OskSpecial::Space),
++    KeyS(kOskVkBack, 2, OskSpecial::Delete),
++    KeyS(kOskVkReturn, 2, OskSpecial::Enter),
++};
++
++// Thai Kedmanee (13 units per row, Unicode codepoints matching sims1 osk.rs).
++constexpr OskKey kThRow0[] = {
++    KeyN(0x0E45, '+'),    KeyN('/', 0x0E51),    KeyN('-', 0x0E52),    KeyN(0x0E20, 0x0E53),
++    KeyN(0x0E16, 0x0E54), KeyN(0x0E38, 0x0E39), KeyN(0x0E36, 0x0E3F), KeyN(0x0E04, 0x0E55),
++    KeyN(0x0E15, 0x0E56), KeyN(0x0E08, 0x0E57), KeyN(0x0E02, 0x0E58), KeyN(0x0E0A, 0x0E59),
++    KeyN(0x0E46, 0x0E50),
++};
++constexpr OskKey kThRow1[] = {
++    KeyN(0x0E44, '"'),    KeyN(0x0E33, 0x0E0E), KeyN(0x0E1E, 0x0E11), KeyN(0x0E30, 0x0E18),
++    KeyN(0x0E31, 0x0E4D), KeyN(0x0E35, 0x0E4A), KeyN(0x0E23, 0x0E13), KeyN(0x0E19, 0x0E2F),
++    KeyN(0x0E22, 0x0E0D), KeyN(0x0E1A, 0x0E10), KeyN(0x0E25, ','),    KeyN(0x0E03, 0x0E05),
++    KeyN('_', '('),
++};
++constexpr OskKey kThRow2[] = {
++    KeyN(0x0E1F, 0x0E24), KeyN(0x0E2B, 0x0E06), KeyN(0x0E01, 0x0E0F), KeyN(0x0E14, 0x0E42),
++    KeyN(0x0E40, 0x0E0C), KeyN(0x0E49, 0x0E47), KeyN(0x0E48, 0x0E4B), KeyN(0x0E32, 0x0E29),
++    KeyN(0x0E2A, 0x0E28), KeyN(0x0E27, 0x0E0B), KeyN(0x0E07, '.'),    KeyN(0x0E2E, ')'),
++    KeyN(0x0E41, 0x0E09),
++};
++constexpr OskKey kThRow3[] = {
++    KeyN(0x0E1C, 0x0E2E), KeyN(0x0E1B, 0x0E2F), KeyN(0x0E41, 0x0E09), KeyN(0x0E2D, 0x0E2E),
++    KeyN(0x0E34, 0x0E3A), KeyN(0x0E37, 0x0E4C), KeyN(0x0E17, '?'),    KeyN(0x0E21, 0x0E12),
++    KeyN(0x0E43, 0x0E2C), KeyN(0x0E1D, 0x0E26), KeyN('.', ','),       KeyN('-', '+'),
++    KeyN('+', '*'),
++};
++constexpr OskKey kThRow4[] = {
++    KeyS(kOskVkShift, 2, OskSpecial::Shift),
++    KeyS(0, 2, OskSpecial::LangToggle),
++    KeyS(kOskVkSpace, 5, OskSpecial::Space),
++    KeyS(kOskVkBack, 2, OskSpecial::Delete),
++    KeyS(kOskVkReturn, 2, OskSpecial::Enter),
++};
++
++struct RowView {
++  const OskKey* keys;
++  int count;
++};
++
++constexpr RowView kEnRows[] = {
++    {kEnRow0, int(sizeof(kEnRow0) / sizeof(kEnRow0[0]))},
++    {kEnRow1, int(sizeof(kEnRow1) / sizeof(kEnRow1[0]))},
++    {kEnRow2, int(sizeof(kEnRow2) / sizeof(kEnRow2[0]))},
++    {kEnRow3, int(sizeof(kEnRow3) / sizeof(kEnRow3[0]))},
++    {kEnRow4, int(sizeof(kEnRow4) / sizeof(kEnRow4[0]))},
++};
++
++constexpr RowView kEnOnlyRows[] = {
++    {kEnRow0, int(sizeof(kEnRow0) / sizeof(kEnRow0[0]))},
++    {kEnRow1, int(sizeof(kEnRow1) / sizeof(kEnRow1[0]))},
++    {kEnRow2, int(sizeof(kEnRow2) / sizeof(kEnRow2[0]))},
++    {kEnRow3, int(sizeof(kEnRow3) / sizeof(kEnRow3[0]))},
++    {kEnOnlyRow4, int(sizeof(kEnOnlyRow4) / sizeof(kEnOnlyRow4[0]))},
++};
++
++constexpr RowView kThRows[] = {
++    {kThRow0, int(sizeof(kThRow0) / sizeof(kThRow0[0]))},
++    {kThRow1, int(sizeof(kThRow1) / sizeof(kThRow1[0]))},
++    {kThRow2, int(sizeof(kThRow2) / sizeof(kThRow2[0]))},
++    {kThRow3, int(sizeof(kThRow3) / sizeof(kThRow3[0]))},
++    {kThRow4, int(sizeof(kThRow4) / sizeof(kThRow4[0]))},
++};
++
++constexpr int kRowCount = 5;
++
++const RowView* ActiveRows(OskLang lang, bool thai_enabled) {
++  if (!thai_enabled) return kEnOnlyRows;
++  return lang == OskLang::Th ? kThRows : kEnRows;
++}
++
++float KeyCenter(const RowView* rows, int row, int col) {
++  float x = 0.0f;
++  for (int i = 0; i < col; ++i) x += float(rows[row].keys[i].width);
++  return x + float(rows[row].keys[col].width) * 0.5f;
++}
++
++struct Color {
++  uint8_t r, g, b, a;
++};
++
++void FillRect(uint8_t* buf, int bw, int bh, int x, int y, int rw, int rh, Color c) {
++  const int x0 = std::max(0, x);
++  const int y0 = std::max(0, y);
++  const int x1 = std::min(bw, x + rw);
++  const int y1 = std::min(bh, y + rh);
++  for (int py = y0; py < y1; ++py) {
++    uint8_t* row = buf + size_t(py) * size_t(bw) * 4u;
++    for (int px = x0; px < x1; ++px) {
++      uint8_t* p = row + size_t(px) * 4u;
++      p[0] = c.r;
++      p[1] = c.g;
++      p[2] = c.b;
++      p[3] = c.a;
++    }
++  }
++}
++
++void StrokeRect(uint8_t* buf, int bw, int bh, int x, int y, int rw, int rh, Color c) {
++  if (rw <= 0 || rh <= 0) return;
++  FillRect(buf, bw, bh, x, y, rw, 1, c);
++  FillRect(buf, bw, bh, x, y + rh - 1, rw, 1, c);
++  FillRect(buf, bw, bh, x, y, 1, rh, c);
++  FillRect(buf, bw, bh, x + rw - 1, y, 1, rh, c);
++}
++
++void Glyph5x7(char ch, uint8_t out[7]) {
++  static const uint8_t kZero[7] = {0};
++  const uint8_t* g = kZero;
++  switch (ch) {
++    case '0': { static const uint8_t d[7] = {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}; g = d; break; }
++    case '1': { static const uint8_t d[7] = {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}; g = d; break; }
++    case '2': { static const uint8_t d[7] = {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}; g = d; break; }
++    case '3': { static const uint8_t d[7] = {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}; g = d; break; }
++    case '4': { static const uint8_t d[7] = {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}; g = d; break; }
++    case '5': { static const uint8_t d[7] = {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}; g = d; break; }
++    case '6': { static const uint8_t d[7] = {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}; g = d; break; }
++    case '7': { static const uint8_t d[7] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; g = d; break; }
++    case '8': { static const uint8_t d[7] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; g = d; break; }
++    case '9': { static const uint8_t d[7] = {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}; g = d; break; }
++    case 'A': { static const uint8_t d[7] = {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}; g = d; break; }
++    case 'B': { static const uint8_t d[7] = {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}; g = d; break; }
++    case 'C': { static const uint8_t d[7] = {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}; g = d; break; }
++    case 'D': { static const uint8_t d[7] = {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}; g = d; break; }
++    case 'E': { static const uint8_t d[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}; g = d; break; }
++    case 'F': { static const uint8_t d[7] = {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}; g = d; break; }
++    case 'G': { static const uint8_t d[7] = {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}; g = d; break; }
++    case 'H': { static const uint8_t d[7] = {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; g = d; break; }
++    case 'I': { static const uint8_t d[7] = {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}; g = d; break; }
++    case 'J': { static const uint8_t d[7] = {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}; g = d; break; }
++    case 'K': { static const uint8_t d[7] = {0x11,0x12,0x14,0x18,0x14,0x12,0x11}; g = d; break; }
++    case 'L': { static const uint8_t d[7] = {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}; g = d; break; }
++    case 'M': { static const uint8_t d[7] = {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}; g = d; break; }
++    case 'N': { static const uint8_t d[7] = {0x11,0x19,0x15,0x13,0x11,0x11,0x11}; g = d; break; }
++    case 'O': { static const uint8_t d[7] = {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; g = d; break; }
++    case 'P': { static const uint8_t d[7] = {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}; g = d; break; }
++    case 'Q': { static const uint8_t d[7] = {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}; g = d; break; }
++    case 'R': { static const uint8_t d[7] = {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}; g = d; break; }
++    case 'S': { static const uint8_t d[7] = {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; g = d; break; }
++    case 'T': { static const uint8_t d[7] = {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; g = d; break; }
++    case 'U': { static const uint8_t d[7] = {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}; g = d; break; }
++    case 'V': { static const uint8_t d[7] = {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}; g = d; break; }
++    case 'W': { static const uint8_t d[7] = {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}; g = d; break; }
++    case 'X': { static const uint8_t d[7] = {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}; g = d; break; }
++    case 'Y': { static const uint8_t d[7] = {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}; g = d; break; }
++    case 'Z': { static const uint8_t d[7] = {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}; g = d; break; }
++    case 'a': { static const uint8_t d[7] = {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}; g = d; break; }
++    case 'b': { static const uint8_t d[7] = {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}; g = d; break; }
++    case 'c': { static const uint8_t d[7] = {0x00,0x00,0x0E,0x11,0x10,0x11,0x0E}; g = d; break; }
++    case 'd': { static const uint8_t d[7] = {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}; g = d; break; }
++    case 'e': { static const uint8_t d[7] = {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}; g = d; break; }
++    case 'f': { static const uint8_t d[7] = {0x06,0x09,0x08,0x1C,0x08,0x08,0x08}; g = d; break; }
++    case 'g': { static const uint8_t d[7] = {0x00,0x0F,0x11,0x11,0x0F,0x01,0x0E}; g = d; break; }
++    case 'h': { static const uint8_t d[7] = {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}; g = d; break; }
++    case 'i': { static const uint8_t d[7] = {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}; g = d; break; }
++    case 'j': { static const uint8_t d[7] = {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}; g = d; break; }
++    case 'k': { static const uint8_t d[7] = {0x10,0x10,0x12,0x14,0x18,0x14,0x12}; g = d; break; }
++    case 'l': { static const uint8_t d[7] = {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}; g = d; break; }
++    case 'm': { static const uint8_t d[7] = {0x00,0x00,0x1A,0x15,0x15,0x11,0x11}; g = d; break; }
++    case 'n': { static const uint8_t d[7] = {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}; g = d; break; }
++    case 'o': { static const uint8_t d[7] = {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}; g = d; break; }
++    case 'p': { static const uint8_t d[7] = {0x00,0x1E,0x11,0x11,0x1E,0x10,0x10}; g = d; break; }
++    case 'q': { static const uint8_t d[7] = {0x00,0x0F,0x11,0x11,0x0F,0x01,0x01}; g = d; break; }
++    case 'r': { static const uint8_t d[7] = {0x00,0x00,0x16,0x19,0x10,0x10,0x10}; g = d; break; }
++    case 's': { static const uint8_t d[7] = {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}; g = d; break; }
++    case 't': { static const uint8_t d[7] = {0x08,0x08,0x1C,0x08,0x08,0x09,0x06}; g = d; break; }
++    case 'u': { static const uint8_t d[7] = {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}; g = d; break; }
++    case 'v': { static const uint8_t d[7] = {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}; g = d; break; }
++    case 'w': { static const uint8_t d[7] = {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}; g = d; break; }
++    case 'x': { static const uint8_t d[7] = {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}; g = d; break; }
++    case 'y': { static const uint8_t d[7] = {0x00,0x11,0x11,0x11,0x0F,0x01,0x0E}; g = d; break; }
++    case 'z': { static const uint8_t d[7] = {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}; g = d; break; }
++    case '-': { static const uint8_t d[7] = {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}; g = d; break; }
++    case '.': { static const uint8_t d[7] = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; g = d; break; }
++    case '_': { static const uint8_t d[7] = {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}; g = d; break; }
++    case '\'': { static const uint8_t d[7] = {0x04,0x04,0x04,0x00,0x00,0x00,0x00}; g = d; break; }
++    case ':': { static const uint8_t d[7] = {0x00,0x04,0x04,0x00,0x04,0x04,0x00}; g = d; break; }
++    case '/': { static const uint8_t d[7] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10}; g = d; break; }
++    case '+': { static const uint8_t d[7] = {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}; g = d; break; }
++    case '*': { static const uint8_t d[7] = {0x00,0x15,0x0E,0x1F,0x0E,0x15,0x00}; g = d; break; }
++    case ',': { static const uint8_t d[7] = {0x00,0x00,0x00,0x00,0x04,0x04,0x08}; g = d; break; }
++    case '(': { static const uint8_t d[7] = {0x02,0x04,0x08,0x08,0x08,0x04,0x02}; g = d; break; }
++    case ')': { static const uint8_t d[7] = {0x08,0x04,0x02,0x02,0x02,0x04,0x08}; g = d; break; }
++    case '"': { static const uint8_t d[7] = {0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00}; g = d; break; }
++    case '?': { static const uint8_t d[7] = {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}; g = d; break; }
++    default: g = kZero; break;
++  }
++  std::memcpy(out, g, 7);
++}
++
++int TextWidth(const char* text, int scale) {
++  int n = int(std::strlen(text));
++  return n == 0 ? 0 : (n * 6 - 1) * scale;
++}
++
++void DrawText(uint8_t* buf, int bw, int bh, int x, int y, const char* text, int scale, Color c) {
++  for (int i = 0; text[i] != '\0'; ++i) {
++    uint8_t rows[7];
++    Glyph5x7(text[i], rows);
++    const int ox = x + i * 6 * scale;
++    for (int ry = 0; ry < 7; ++ry) {
++      for (int rx = 0; rx < 5; ++rx) {
++        if ((rows[ry] & (1u << (4 - rx))) != 0) {
++          FillRect(buf, bw, bh, ox + rx * scale, y + ry * scale, scale, scale, c);
++        }
++      }
++    }
++  }
++}
++
++struct OskState {
++  std::mutex mu;
++  bool visible = false;
++  bool top_docked = false;
++  bool thai_enabled = false;
++  bool swap_ab = false;
++  OskLang lang = OskLang::En;
++  int row = 1;  // Start on 'q' / 'ไ'
++  int col = 0;
++  bool shift = false;
++  uint64_t version = 0;
++  bool dirty = true;
++  std::vector<uint8_t> rgba;
++  OskThaiGlyphFn thai_fn = nullptr;
++
++  void MarkDirty() {
++    dirty = true;
++    version = version + 1;
++    if (version == 0) version = 1;
++  }
++
++  void Render() {
++    const int w = kOskPanelW;
++    const int h = kOskPanelH;
++    rgba.assign(size_t(w) * size_t(h) * 4u, 0);
++
++    // Warcraft III Dark Blue + Gold theme
++    FillRect(rgba.data(), w, h, 0, 0, w, h, Color{10, 25, 54, 232});
++    StrokeRect(rgba.data(), w, h, 0, 0, w, h, Color{200, 160, 60, 255});
++    FillRect(rgba.data(), w, h, 0, 0, w, 2, Color{240, 200, 80, 255});
++
++    const char* hint = "";
++    if (thai_enabled) {
++      hint = swap_ab ? "A:TYPE B:DEL X:SHIFT Y:SPC SEL:TH/EN L1:POS ST:OK R3:CLOSE"
++                     : "B:TYPE A:DEL X:SHIFT Y:SPC SEL:TH/EN L1:POS ST:OK R3:CLOSE";
++    } else {
++      hint = swap_ab ? "A:TYPE B:DEL X:SHIFT Y:SPC L1:POS ST:OK R3:CLOSE"
++                     : "B:TYPE A:DEL X:SHIFT Y:SPC L1:POS ST:OK R3:CLOSE";
++    }
++    const int hint_scale = (TextWidth(hint, 2) <= w - 24) ? 2 : 1;
++    const int hint_w = TextWidth(hint, hint_scale);
++    const int hint_x = std::max(0, (w - hint_w) / 2);
++    const int hint_y = (hint_scale == 2) ? 10 : 13;
++    DrawText(rgba.data(), w, h, hint_x, hint_y, hint, hint_scale, Color{245, 230, 184, 255});
++
++    const RowView* rows = ActiveRows(lang, thai_enabled);
++    const int unit = (lang == OskLang::Th) ? 44 : 58;
++    const int gap = (lang == OskLang::Th) ? 3 : 4;
++    const int left = (lang == OskLang::Th) ? 14 : 12;
++    const int key_h = 35;
++    const int top = 32;
++
++    for (int r = 0; r < kRowCount; ++r) {
++      int x = left;
++      const int y = top + r * (key_h + gap);
++      for (int c = 0; c < rows[r].count; ++c) {
++        const OskKey& k = rows[r].keys[c];
++        const int kw = int(k.width) * unit - gap;
++        const bool selected = (r == row && c == col);
++        const bool active = (k.special == OskSpecial::Shift && shift) ||
++                            (k.special == OskSpecial::LangToggle && lang == OskLang::Th);
++
++        Color bg, border, fg;
++        if (selected) {
++          bg = Color{218, 170, 48, 255};
++          border = Color{255, 244, 196, 255};
++          fg = Color{16, 22, 36, 255};
++        } else if (active) {
++          bg = Color{42, 74, 128, 255};
++          border = Color{218, 178, 72, 255};
++          fg = Color{255, 238, 170, 255};
++        } else {
++          bg = Color{20, 43, 88, 255};
++          border = Color{96, 118, 152, 255};
++          fg = Color{240, 246, 255, 255};
++        }
++
++        FillRect(rgba.data(), w, h, x, y, kw, key_h, bg);
++        StrokeRect(rgba.data(), w, h, x, y, kw, key_h, border);
++
++        char single[2] = {0, 0};
++        const char* label = "";
++        switch (k.special) {
++          case OskSpecial::Shift:
++            label = (lang == OskLang::Th) ? "SHIFT" : (shift ? "ABC" : "abc");
++            break;
++          case OskSpecial::LangToggle:
++            label = (lang == OskLang::Th) ? "TH/EN" : "EN/TH";
++            break;
++          case OskSpecial::Space:
++            label = "SPACE";
++            break;
++          case OskSpecial::Delete:
++            label = "DEL";
++            break;
++          case OskSpecial::Enter:
++            label = "OK";
++            break;
++          case OskSpecial::Normal: {
++            const uint32_t cp = shift ? k.upper : k.lower;
++            if (cp < 128) {
++              single[0] = char(cp);
++              label = single;
++            }
++            break;
++          }
++        }
++
++        bool drew_thai = false;
++        if (k.special == OskSpecial::Normal) {
++          const uint32_t cp = shift ? k.upper : k.lower;
++          if (cp >= 128 && thai_fn != nullptr) {
++            drew_thai = thai_fn(cp, 20.0f, rgba.data(), w, h, x, y, kw, key_h,
++                                fg.r, fg.g, fg.b, fg.a);
++          }
++        }
++        if (!drew_thai && label[0] != '\0') {
++          const int len = int(std::strlen(label));
++          const int scale = (len > 3 && kw < 70) ? 1 : 2;
++          const int tw = TextWidth(label, scale);
++          const int th = 7 * scale;
++          const int tx = x + std::max(0, (kw - tw) / 2);
++          const int ty = y + std::max(0, (key_h - th) / 2);
++          DrawText(rgba.data(), w, h, tx, ty, label, scale, fg);
++        }
++
++        x += int(k.width) * unit;
++      }
++    }
++
++    dirty = false;
++    if (version == 0) version = 1;
++  }
++};
++
++OskState& State() {
++  static OskState s;
++  return s;
++}
++
++}  // namespace
++
++void SetOskThaiGlyphRasterizer(OskThaiGlyphFn fn) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  s.thai_fn = fn;
++  s.MarkDirty();
++}
++
++void SetOskThaiEnabled(bool enabled) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (s.thai_enabled != enabled) {
++    s.thai_enabled = enabled;
++    if (!enabled) s.lang = OskLang::En;
++    const RowView* rows = ActiveRows(s.lang, s.thai_enabled);
++    s.row = std::clamp(s.row, 0, kRowCount - 1);
++    s.col = std::clamp(s.col, 0, rows[s.row].count - 1);
++    s.MarkDirty();
++  }
++}
++
++void SetOskSwapAB(bool swap_ab) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (s.swap_ab != swap_ab) {
++    s.swap_ab = swap_ab;
++    s.MarkDirty();
++  }
++}
++
++bool IsOskVisible() {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  return s.visible;
++}
++
++void SetOskVisible(bool visible) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (s.visible != visible) {
++    s.visible = visible;
++    s.MarkDirty();
++    std::fprintf(stderr, "osk: %s\n", visible ? "opened" : "closed");
++    std::fflush(stderr);
++  }
++}
++
++bool ToggleOsk(bool top_docked) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  s.visible = !s.visible;
++  if (s.visible) {
++    s.top_docked = top_docked;
++  }
++  s.MarkDirty();
++  std::fprintf(stderr, "osk: %s (dock=%s)\n",
++               s.visible ? "opened" : "closed",
++               s.top_docked ? "top" : "bottom");
++  std::fflush(stderr);
++  return s.visible;
++}
++
++void SetOskTopDocked(bool top_docked) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (s.top_docked != top_docked) {
++    s.top_docked = top_docked;
++    s.MarkDirty();
++  }
++}
++
++void ToggleOskDockPosition() {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  s.top_docked = !s.top_docked;
++  s.MarkDirty();
++}
++
++void ToggleOskShift() {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  s.shift = !s.shift;
++  s.MarkDirty();
++}
++
++void ToggleOskLanguage() {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (!s.thai_enabled) return;
++  s.lang = (s.lang == OskLang::En) ? OskLang::Th : OskLang::En;
++  const RowView* rows = ActiveRows(s.lang, s.thai_enabled);
++  s.row = std::clamp(s.row, 0, kRowCount - 1);
++  s.col = std::clamp(s.col, 0, rows[s.row].count - 1);
++  s.shift = false;
++  s.MarkDirty();
++}
++
++void MoveOskCursor(int dx, int dy) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  const RowView* rows = ActiveRows(s.lang, s.thai_enabled);
++  int row = std::clamp(s.row, 0, kRowCount - 1);
++  int col = std::clamp(s.col, 0, rows[row].count - 1);
++
++  if (dy != 0) {
++    const float cx = KeyCenter(rows, row, col);
++    row = ((row + dy) % kRowCount + kRowCount) % kRowCount;
++    int best = 0;
++    float best_dist = std::numeric_limits<float>::max();
++    for (int i = 0; i < rows[row].count; ++i) {
++      const float d = std::fabs(KeyCenter(rows, row, i) - cx);
++      if (d < best_dist) {
++        best_dist = d;
++        best = i;
++      }
++    }
++    col = best;
++  }
++  if (dx != 0) {
++    const int n = rows[row].count;
++    col = ((col + dx) % n + n) % n;
++  }
++
++  if (row != s.row || col != s.col) {
++    s.row = row;
++    s.col = col;
++    s.MarkDirty();
++  }
++}
++
++OskPressAction PressOskSelected() {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  const RowView* rows = ActiveRows(s.lang, s.thai_enabled);
++  const int r = std::clamp(s.row, 0, kRowCount - 1);
++  const int c = std::clamp(s.col, 0, rows[r].count - 1);
++  const OskKey& k = rows[r].keys[c];
++
++  switch (k.special) {
++    case OskSpecial::Shift:
++      s.shift = !s.shift;
++      s.MarkDirty();
++      return OskPressAction{};
++    case OskSpecial::LangToggle: {
++      if (!s.thai_enabled) return OskPressAction{};
++      s.lang = (s.lang == OskLang::En) ? OskLang::Th : OskLang::En;
++      const RowView* nrows = ActiveRows(s.lang, s.thai_enabled);
++      s.row = std::clamp(s.row, 0, kRowCount - 1);
++      s.col = std::clamp(s.col, 0, nrows[s.row].count - 1);
++      s.shift = false;
++      s.MarkDirty();
++      return OskPressAction{};
++    }
++    case OskSpecial::Space:
++      return OskPressAction{OskPressKind::Tap, kOskVkSpace, false, 0};
++    case OskSpecial::Delete:
++      return OskPressAction{OskPressKind::Tap, kOskVkBack, false, 0};
++    case OskSpecial::Enter:
++      s.visible = false;
++      s.MarkDirty();
++      return OskPressAction{OskPressKind::TapAndClose, kOskVkReturn, false, 0};
++    case OskSpecial::Normal: {
++      if (s.lang == OskLang::Th || k.vk == 0) {
++        const uint32_t cp = s.shift ? k.upper : k.lower;
++        return OskPressAction{OskPressKind::Char, 0, false, cp};
++      }
++      const bool is_letter = (k.lower >= 'a' && k.lower <= 'z');
++      const bool with_shift = k.needs_shift || (is_letter && s.shift);
++      return OskPressAction{OskPressKind::Tap, k.vk, with_shift, 0};
++    }
++  }
++  return OskPressAction{};
++}
++
++bool GetOskOverlaySnapshot(uint64_t& in_out_version, int& out_w, int& out_h,
++                           bool& out_top_docked, std::vector<uint8_t>& out_rgba) {
++  OskState& s = State();
++  std::lock_guard<std::mutex> lk(s.mu);
++  if (!s.visible) return false;
++  if (s.dirty || s.rgba.empty()) {
++    s.Render();
++  }
++  out_w = kOskPanelW;
++  out_h = kOskPanelH;
++  out_top_docked = s.top_docked;
++  if (s.version != in_out_version || out_rgba.empty()) {
++    out_rgba = s.rgba;
++    in_out_version = s.version;
++  }
++  return true;
++}
++
++}  // namespace recomp::gfx
+diff --git a/src/runtime/gfx/osk.h b/src/runtime/gfx/osk.h
+new file mode 100644
+index 0000000..d15b2d6
+--- /dev/null
++++ b/src/runtime/gfx/osk.h
+@@ -0,0 +1,66 @@
++// On-Screen Virtual Keyboard (OSK) for R36H / R36S handheld text entry.
++// Ported from /mnt/d/r36h/sims1/crates/native-host/src/osk.rs:
++// - Dual-language EN QWERTY (10-col) + Thai Kedmanee (13-col) layouts
++// - Software-rasterized into a cached 600x234 RGBA8 buffer only on state changes
++// - Warcraft III dark-blue + gold theme with auto top/bottom docking
++#pragma once
++
++#include <cstdint>
++#include <vector>
++
++namespace recomp::gfx {
++
++constexpr int kOskPanelW = 600;
++constexpr int kOskPanelH = 234;
++
++constexpr uint32_t kOskVkBack = 0x08;
++constexpr uint32_t kOskVkReturn = 0x0D;
++constexpr uint32_t kOskVkShift = 0x10;
++constexpr uint32_t kOskVkSpace = 0x20;
++
++enum class OskLang : uint8_t {
++  En = 0,
++  Th = 1,
++};
++
++enum class OskPressKind : uint8_t {
++  None = 0,
++  Tap = 1,          // Timed Win32 VK tap (with optional VK_SHIFT wrapper)
++  Char = 2,         // Direct Unicode char -> UTF-8 WM_CHAR bytes (no EN VK_KEYDOWN)
++  TapAndClose = 3,  // Timed Win32 VK tap (VK_RETURN) and close OSK
++};
++
++struct OskPressAction {
++  OskPressKind kind = OskPressKind::None;
++  uint32_t vk = 0;
++  bool with_shift = false;
++  uint32_t codepoint = 0;
++};
++
++// Optional host-registered Thai TTF glyph rasterizer (e.g. stb_truetype + NotoLoopedThai).
++using OskThaiGlyphFn = bool (*)(uint32_t codepoint, float px_size,
++                                uint8_t* rgba, int buf_w, int buf_h,
++                                int box_x, int box_y, int box_w, int box_h,
++                                uint8_t r, uint8_t g, uint8_t b, uint8_t a);
++
++void SetOskThaiGlyphRasterizer(OskThaiGlyphFn fn);
++
++// Thread-safe global OSK state shared between user32_window.cpp and gles_device.cpp.
++void SetOskThaiEnabled(bool enabled);
++void SetOskSwapAB(bool swap_ab);
++bool IsOskVisible();
++void SetOskVisible(bool visible);
++bool ToggleOsk(bool top_docked);
++void SetOskTopDocked(bool top_docked);
++void ToggleOskDockPosition();
++void ToggleOskShift();
++void ToggleOskLanguage();
++void MoveOskCursor(int dx, int dy);
++OskPressAction PressOskSelected();
++
++// Returns true when OSK is visible. Copies RGBA8 bytes into out_rgba only if
++// in_out_version differs from the current rendered revision.
++bool GetOskOverlaySnapshot(uint64_t& in_out_version, int& out_w, int& out_h,
++                           bool& out_top_docked, std::vector<uint8_t>& out_rgba);
++
++}  // namespace recomp::gfx
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 574c77b..51af5b0 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -28,6 +28,7 @@
+ #include <vector>
+ 
+ #include "runtime/display.h"
++#include "runtime/gfx/osk.h"
+ #include "runtime/gfx/device.h"
+ #include "runtime/hle/gdi32.h"
+ #include "runtime/hle/hle.h"
+@@ -590,6 +591,12 @@ void HandleSdlEvent(const SDL_Event& e) {
+         }
+         break;
+       }
++      if (e.key.scancode == SDL_SCANCODE_SCROLLLOCK) {
++        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
++          gfx::ToggleOsk(false);
++        }
++        break;
++      }
+       bool down = e.type == SDL_EVENT_KEY_DOWN;
+       bool was_down = g_key_down[GenericVk(vk)];
+       SetKey(vk, down);
+@@ -2185,6 +2192,9 @@ void PumpGamepadBridge() {
+     enabled = (env && env[0] == '1');
+ #endif
+     if (const char* s = Env("SWAP_AB"); s && s[0] == '1') swap_ab = true;
++    gfx::SetOskSwapAB(swap_ab);
++    const char* osk_th = Env("OSK_THAI");
++    gfx::SetOskThaiEnabled(osk_th && osk_th[0] == '1');
+     if (const char* d = Env("MENU_SNAP_DEBUG"); d && d[0] == '1') snap_debug = true;
+     if (const char* sn = Env("AUTO_SNAP"); sn && sn[0] == '0') auto_snap_menu = false;
+     if (const char* st = Env("AUTO_SNAP_DIALOG_TARGET"); st && LowerAscii(st) == "last") {
+@@ -3126,6 +3136,170 @@ void PumpGamepadBridge() {
+   }
+   prev_osd_combo = osd_combo;
+ 
++  // Timed OSK Win32 key-tap queue (staggered VK_SHIFT down 0ms -> key down +15ms ->
++  // key up +95ms -> VK_SHIFT up +115ms so TranslateMessage reliably sees Shift).
++  struct OskPendingKey {
++    uint64_t at_ns;
++    uint8_t vk;
++    bool down;
++  };
++  static std::deque<OskPendingKey> osk_key_queue;
++  auto post_osk_vk = [&](uint8_t vk, bool down) {
++    SetKey(vk, down);
++    uint8_t gvk = GenericVk(vk);
++    SetKey(gvk, down);
++    bool ext = false;
++    uint8_t sc = ScanCodeForVk(vk, &ext);
++    uint32_t lp = 1u | (uint32_t(sc) << 16) | (ext ? (1u << 24) : 0u);
++    if (!down) lp |= 0xC0000000u;
++    Post(win_hwnd, down ? WM_KEYDOWN : WM_KEYUP, gvk, lp);
++  };
++  while (!osk_key_queue.empty() && now >= osk_key_queue.front().at_ns) {
++    OskPendingKey pk = osk_key_queue.front();
++    osk_key_queue.pop_front();
++    post_osk_vk(pk.vk, pk.down);
++  }
++  auto enqueue_osk_tap = [&](uint8_t vk, bool with_shift) {
++    constexpr uint64_t kMs = 1000000ULL;
++    if (with_shift) {
++      osk_key_queue.push_back({now, 0x10 /* VK_SHIFT */, true});
++      osk_key_queue.push_back({now + 15 * kMs, vk, true});
++      osk_key_queue.push_back({now + 95 * kMs, vk, false});
++      osk_key_queue.push_back({now + 115 * kMs, 0x10 /* VK_SHIFT */, false});
++    } else {
++      osk_key_queue.push_back({now, vk, true});
++      osk_key_queue.push_back({now + 60 * kMs, vk, false});
++    }
++  };
++  auto enqueue_osk_utf8_char = [&](uint32_t cp) {
++    // Emit UTF-8 bytes directly via WM_CHAR without EN WM_KEYDOWN so Thai typing
++    // never triggers Warcraft III hotkeys.
++    uint8_t u8[4];
++    int n = 0;
++    if (cp < 0x80u) {
++      u8[n++] = uint8_t(cp);
++    } else if (cp < 0x800u) {
++      u8[n++] = uint8_t(0xC0u | (cp >> 6));
++      u8[n++] = uint8_t(0x80u | (cp & 0x3Fu));
++    } else if (cp < 0x10000u) {
++      u8[n++] = uint8_t(0xE0u | (cp >> 12));
++      u8[n++] = uint8_t(0x80u | ((cp >> 6) & 0x3Fu));
++      u8[n++] = uint8_t(0x80u | (cp & 0x3Fu));
++    } else if (cp <= 0x10FFFFu) {
++      u8[n++] = uint8_t(0xF0u | (cp >> 18));
++      u8[n++] = uint8_t(0x80u | ((cp >> 12) & 0x3Fu));
++      u8[n++] = uint8_t(0x80u | ((cp >> 6) & 0x3Fu));
++      u8[n++] = uint8_t(0x80u | (cp & 0x3Fu));
++    }
++    for (int i = 0; i < n; ++i) {
++      Post(win_hwnd, WM_CHAR, u8[i], 1u);
++    }
++  };
++
++  // Standalone R3 (when Select is NOT held) toggles the On-Screen Keyboard (OSK).
++  static bool prev_osk_r3 = false;
++  static bool prev_osk_a = false, prev_osk_b = false, prev_osk_x = false, prev_osk_y = false;
++  static bool prev_osk_l1 = false, prev_osk_r1 = false, prev_osk_sel = false, prev_osk_start = false;
++  static int osk_last_dx = 0, osk_last_dy = 0;
++  static uint64_t osk_repeat_ns = 0;
++  const bool osk_r3_edge = (r3_down && !back_down) && !prev_osk_r3;
++  prev_osk_r3 = (r3_down && !back_down);
++  if (osk_r3_edge) {
++    const bool dock_top = (g_mouse_y >= float(guest_h) * 0.5f);
++    const bool opened = gfx::ToggleOsk(dock_top);
++    if (opened) {
++      release_all_slots();
++      const bool east = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);
++      const bool south = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);
++      prev_osk_a = swap_ab ? east : south;  // TYPE (matches in_menu: swap_ab=1->A/east, 0->B/south)
++      prev_osk_b = swap_ab ? south : east;  // DEL  (matches in_menu: swap_ab=1->B/south, 0->A/east)
++      prev_osk_x = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
++      prev_osk_y = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
++      prev_osk_l1 = l1_down;
++      prev_osk_r1 = r1_down;
++      prev_osk_sel = back_down;
++      prev_osk_start = start_down;
++      osk_last_dx = 0;
++      osk_last_dy = 0;
++      osk_repeat_ns = 0;
++      return;
++    }
++  }
++  if (gfx::IsOskVisible()) {
++    const bool east = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);
++    const bool south = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);
++    const bool cur_a = swap_ab ? east : south;  // TYPE (matches in_menu: swap_ab=1->A/east, 0->B/south)
++    const bool cur_b = swap_ab ? south : east;  // DEL  (matches in_menu: swap_ab=1->B/south, 0->A/east)
++    const bool cur_x = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
++    const bool cur_y = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
++
++    int dx = 0, dy = 0;
++    if (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) dx -= 1;
++    if (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) dx += 1;
++    if (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_UP)) dy -= 1;
++    if (SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) dy += 1;
++    const float lx = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
++    const float ly = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
++    if (dx == 0 && std::fabs(lx) > 0.55f) dx = (lx < 0.0f) ? -1 : 1;
++    if (dy == 0 && std::fabs(ly) > 0.55f) dy = (ly < 0.0f) ? -1 : 1;
++
++    if (dx != osk_last_dx || dy != osk_last_dy) {
++      if (dx != 0 || dy != 0) {
++        gfx::MoveOskCursor(dx, dy);
++        osk_repeat_ns = now + 260000000ULL;  // 260ms initial delay
++      }
++      osk_last_dx = dx;
++      osk_last_dy = dy;
++    } else if ((dx != 0 || dy != 0) && now >= osk_repeat_ns) {
++      gfx::MoveOskCursor(dx, dy);
++      osk_repeat_ns = now + 110000000ULL;  // 110ms repeat
++    }
++
++    if (cur_a && !prev_osk_a) {
++      gfx::OskPressAction act = gfx::PressOskSelected();
++      if (act.kind == gfx::OskPressKind::Tap || act.kind == gfx::OskPressKind::TapAndClose) {
++        enqueue_osk_tap(uint8_t(act.vk), act.with_shift);
++      } else if (act.kind == gfx::OskPressKind::Char) {
++        enqueue_osk_utf8_char(act.codepoint);
++      }
++    } else if (cur_b && !prev_osk_b) {
++      enqueue_osk_tap(uint8_t(gfx::kOskVkBack), false);
++    } else if (cur_x && !prev_osk_x) {
++      gfx::ToggleOskShift();
++    } else if (cur_y && !prev_osk_y) {
++      enqueue_osk_tap(uint8_t(gfx::kOskVkSpace), false);
++    } else if ((l1_down && !prev_osk_l1) || (r1_down && !prev_osk_r1)) {
++      gfx::ToggleOskDockPosition();
++    } else if (back_down && !prev_osk_sel) {
++      gfx::ToggleOskLanguage();
++    } else if (start_down && !prev_osk_start) {
++      gfx::SetOskVisible(false);
++      enqueue_osk_tap(uint8_t(gfx::kOskVkReturn), false);
++    }
++
++    prev_osk_a = cur_a;
++    prev_osk_b = cur_b;
++    prev_osk_x = cur_x;
++    prev_osk_y = cur_y;
++    prev_osk_l1 = l1_down;
++    prev_osk_r1 = r1_down;
++    prev_osk_sel = back_down;
++    prev_osk_start = start_down;
++    return;
++  }
++  {
++    const bool east = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_EAST);
++    const bool south = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_SOUTH);
++    prev_osk_a = swap_ab ? east : south;
++    prev_osk_b = swap_ab ? south : east;
++  }
++  prev_osk_x = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_WEST);
++  prev_osk_y = SDL_GetGamepadButton(gp, SDL_GAMEPAD_BUTTON_NORTH);
++  prev_osk_l1 = l1_down;
++  prev_osk_r1 = r1_down;
++  prev_osk_sel = back_down;
++  prev_osk_start = start_down;
++
+   bool toggle_combo = toggle_select_l3 && back_down && l3_down;
+   if (toggle_combo && !prev_toggle_combo) {
+     l3_combo_used = true;

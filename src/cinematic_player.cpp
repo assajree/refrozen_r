@@ -37,6 +37,7 @@ extern "C" {
 #include "third_party/stb_truetype.h"
 
 #include "runtime/gfx/device.h"
+#include "runtime/gfx/osk.h"
 #include "runtime/hle/present.h"
 #include "runtime/hle/user32_window.h"
 #include "runtime/log.h"
@@ -939,3 +940,70 @@ void PlayStartupIntro(recomp::Ctx& c) {
 }
 
 }  // namespace refrozen
+
+namespace {
+
+bool RasterizeOskThaiGlyph(uint32_t codepoint, float px_size,
+                           uint8_t* rgba, int buf_w, int buf_h,
+                           int box_x, int box_y, int box_w, int box_h,
+                           uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  static std::mutex s_mu;
+  static bool s_init = false;
+  static refrozen::FontFace s_thai;
+  std::lock_guard<std::mutex> lk(s_mu);
+  if (!s_init) {
+    s_init = true;
+    const char* candidates[] = {
+        "fonts/NotoLoopedThai-Regular.ttf",
+        "/roms/ports/refrozen/fonts/NotoLoopedThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+    };
+    for (const char* p : candidates) {
+      std::vector<uint8_t> tb;
+      if (refrozen::ReadHostFile(p, tb) && s_thai.Init(std::move(tb))) {
+        std::fprintf(stderr, "osk: loaded Thai font %s (%zu bytes)\n", p, s_thai.ttf.size());
+        std::fflush(stderr);
+        break;
+      }
+    }
+  }
+  if (!s_thai.loaded) return false;
+  const int gi = stbtt_FindGlyphIndex(&s_thai.info, int(codepoint));
+  if (gi == 0) return false;
+  const float scale = stbtt_ScaleForPixelHeight(&s_thai.info, px_size);
+  int gw = 0, gh = 0, gx0 = 0, gy0 = 0;
+  unsigned char* bm = stbtt_GetGlyphBitmap(&s_thai.info, scale, scale, gi, &gw, &gh, &gx0, &gy0);
+  if (!bm || gw <= 0 || gh <= 0) {
+    if (bm) stbtt_FreeBitmap(bm, nullptr);
+    return false;
+  }
+  const int dst_x = box_x + (box_w - gw) / 2;
+  const int dst_y = box_y + (box_h - gh) / 2;
+  for (int py = 0; py < gh; ++py) {
+    const int ty = dst_y + py;
+    if (ty < box_y || ty >= box_y + box_h || ty < 0 || ty >= buf_h) continue;
+    for (int px = 0; px < gw; ++px) {
+      const int tx = dst_x + px;
+      if (tx < box_x || tx >= box_x + box_w || tx < 0 || tx >= buf_w) continue;
+      const uint8_t cov = bm[py * gw + px];
+      if (cov == 0) continue;
+      const uint32_t sa = (uint32_t(cov) * uint32_t(a)) / 255u;
+      const uint32_t inv = 255u - sa;
+      uint8_t* dst = rgba + (size_t(ty) * size_t(buf_w) + size_t(tx)) * 4u;
+      dst[0] = uint8_t((uint32_t(r) * sa + uint32_t(dst[0]) * inv) / 255u);
+      dst[1] = uint8_t((uint32_t(g) * sa + uint32_t(dst[1]) * inv) / 255u);
+      dst[2] = uint8_t((uint32_t(b) * sa + uint32_t(dst[2]) * inv) / 255u);
+      dst[3] = uint8_t(std::min<uint32_t>(255u, uint32_t(dst[3]) + sa));
+    }
+  }
+  stbtt_FreeBitmap(bm, nullptr);
+  return true;
+}
+
+struct OskThaiFontRegistrar {
+  OskThaiFontRegistrar() { recomp::gfx::SetOskThaiGlyphRasterizer(&RasterizeOskThaiGlyph); }
+};
+const OskThaiFontRegistrar g_osk_thai_font_registrar;
+
+}  // namespace
