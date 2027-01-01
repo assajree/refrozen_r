@@ -1,0 +1,341 @@
+diff --git a/src/runtime/hle/user32_window.cpp b/src/runtime/hle/user32_window.cpp
+index 25c070f..ed4c5a5 100644
+--- a/src/runtime/hle/user32_window.cpp
++++ b/src/runtime/hle/user32_window.cpp
+@@ -2268,6 +2268,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   static Uint64 dpad_repeat_ns = 0;
+   static uint32_t last_menu_root = 0;
+   static uint64_t last_menu_sig = 0;
++  static uint32_t last_active_popup = 0;
+   static Uint64 last_scan_ns = 0;
+   static bool auto_snap_menu = true;
+   static bool auto_snap_last = false;
+@@ -5558,8 +5559,68 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+       const float ui_oy = (float(guest_h) - ui_h) * 0.5f;
+ 
+       std::vector<MenuBtn> btns;
++      std::vector<MenuBtn> popup_btns;
++      uint32_t active_popup_menu = 0;
++      int popup_selected_btn_idx = -1;
+       std::set<uint32_t> visited;
+ 
++      auto scan_popup_menu = [&](uint32_t popup_va, uint32_t menu_va) {
++        if (active_popup_menu != 0) return;
++        uint32_t mvt = 0, count = 0, arr = 0;
++        if (!safe_rd32(menu_va, mvt) || mvt != 0x6F96E85Cu) return;  // CMenu
++        if (!is_frame_shown(menu_va)) return;
++        if (!safe_rd32(menu_va + 0x1F0u, count) || count == 0 || count > 128u) return;
++        if (!safe_rd32(menu_va + 0x1F4u, arr) || arr < 0x100000u || (arr & 3u) != 0) return;
++        uint32_t sel_raw = 0xFFFFFFFFu;
++        safe_rd32(popup_va + 0x1F0u, sel_raw);
++        float mb_b = 0.0f, mb_t = 0.6f;
++        const bool has_bounds = safe_rdf32(menu_va + 0xF8u, mb_b) &&
++                                safe_rdf32(menu_va + 0x100u, mb_t) && (mb_t > mb_b);
++        std::vector<MenuBtn> items;
++        int sel_btn_idx = -1;
++        for (uint32_t i = 0; i < count; i++) {
++          uint32_t item = 0;
++          if (!safe_rd32(arr + i * 4u, item) || item < 0x100000u || (item & 3u) != 0) continue;
++          if (!is_frame_shown(item)) continue;
++          float b = 0, l = 0, t = 0, r = 0;
++          if (!safe_rdf32(item + 0xF8u, b) || !safe_rdf32(item + 0xFCu, l) ||
++              !safe_rdf32(item + 0x100u, t) || !safe_rdf32(item + 0x104u, r)) {
++            continue;
++          }
++          if (has_bounds) {
++            const float icy = (b + t) * 0.5f;
++            if (icy < mb_b - 0.005f || icy > mb_t + 0.005f) continue;
++          }
++          const float w = r - l;
++          const float h = t - b;
++          if (l < -0.01f || r > 0.81f || b < -0.01f || t > 0.61f) continue;
++          if (w <= 0.005f || h <= 0.005f || w >= 0.78f || h >= 0.58f) continue;
++          MenuBtn mb;
++          mb.va = item;
++          mb.x0 = ui_ox + (l / 0.8f) * ui_w;
++          mb.x1 = ui_ox + (r / 0.8f) * ui_w;
++          mb.y0 = ui_oy + (1.0f - (t / 0.6f)) * ui_h;
++          mb.y1 = ui_oy + (1.0f - (b / 0.6f)) * ui_h;
++          mb.cx = (mb.x0 + mb.x1) * 0.5f;
++          mb.cy = (mb.y0 + mb.y1) * 0.5f;
++          if (i == sel_raw) sel_btn_idx = int(items.size());
++          items.push_back(mb);
++        }
++        if (!items.empty()) {
++          active_popup_menu = menu_va;
++          popup_btns = std::move(items);
++          popup_selected_btn_idx = sel_btn_idx;
++        }
++      };
++
++      auto try_check_popup = [&](uint32_t va) {
++        uint32_t vt = 0;
++        if (!safe_rd32(va, vt) || vt != 0x6F96EB7Cu) return;  // CPopupMenu
++        uint32_t menu_va = 0;
++        if (!safe_rd32(va + 0x1ECu, menu_va) || menu_va < 0x100000u || (menu_va & 3u) != 0) return;
++        scan_popup_menu(va, menu_va);
++      };
++
+       auto try_add_button = [&](uint32_t va) {
+         uint32_t vt = 0, fl = 0, lk = 0;
+         if (!safe_rd32(va, vt)) return;
+@@ -5631,6 +5692,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+         uint32_t vt = 0;
+         if (!safe_rd32(frame, vt)) return;
+         if (is_button_vtable(vt)) {
++          try_check_popup(frame);
+           try_add_button(frame);
+           return;
+         }
+@@ -5662,7 +5724,10 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+           if (!safe_rd32(p, pvt)) continue;
+           if (pvt == 0x6F965FFCu) continue;  // CGlueMgr back-pointer
+           if (is_button_vtable(pvt)) {
+-            if (visited.insert(p).second) try_add_button(p);
++            if (visited.insert(p).second) {
++              try_check_popup(p);
++              try_add_button(p);
++            }
+           } else if (is_listbox_vtable(pvt)) {
+             if (visited.insert(p).second) scan_listbox(p);
+           } else if (depth < 3 && pvt >= 0x6F930000u && pvt < 0x6F980000u) {
+@@ -5675,8 +5740,15 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+ 
+       scan_frame(scan_frame, menu_root, 0);
+ 
+-      // Compute 64-bit FNV-1a signature of (menu_root, sorted button VAs) to detect new menus/dialogs.
++      const bool popup_open = (active_popup_menu != 0 && !popup_btns.empty());
++      const bool just_closed_popup = (last_active_popup != 0 && !popup_open);
++      if (popup_open) {
++        btns = std::move(popup_btns);
++      }
++
++      // Compute 64-bit FNV-1a signature of (menu_root, active_popup_menu, sorted button VAs) to detect new menus/dialogs.
+       uint64_t menu_sig = Fnv1a64Mix(14695981039346656037ULL, menu_root);
++      if (popup_open) menu_sig = Fnv1a64Mix(menu_sig, active_popup_menu);
+       if (!btns.empty()) {
+         std::vector<uint32_t> vas;
+         vas.reserve(btns.size());
+@@ -5687,17 +5759,19 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+ 
+       const bool menu_changed = !btns.empty() &&
+                                 (menu_root != last_menu_root || menu_sig != last_menu_sig);
+-      const bool want_auto_snap = auto_snap_menu && menu_changed;
++      const bool want_auto_snap = auto_snap_menu && menu_changed && !just_closed_popup;
+       if (!btns.empty()) {
+         last_menu_root = menu_root;
+         last_menu_sig = menu_sig;
++        last_active_popup = popup_open ? active_popup_menu : 0;
+       }
+ 
+       if (snap_debug && (do_step || menu_changed)) {
+-        std::fprintf(stderr, "menu-snap: screen=0x%X glue=%d root=0x%08X sig=0x%llX btns=%zu dir=%d auto=%d\n",
++        std::fprintf(stderr, "menu-snap: screen=0x%X glue=%d root=0x%08X popup=0x%08X sig=0x%llX btns=%zu dir=%d auto=%d sel=%d\n",
+                      glue_screen_id, in_glue_menu ? 1 : 0, menu_root,
++                     popup_open ? active_popup_menu : 0u,
+                      static_cast<unsigned long long>(menu_sig), btns.size(), active_dir,
+-                     want_auto_snap ? 1 : 0);
++                     want_auto_snap ? 1 : 0, popup_selected_btn_idx);
+         for (size_t i = 0; i < btns.size(); i++) {
+           std::fprintf(stderr, "  [%zu] 0x%08X center=(%.1f,%.1f) rect=(%.1f,%.1f)-(%.1f,%.1f)\n",
+                        i, btns[i].va, btns[i].cx, btns[i].cy,
+@@ -5712,8 +5786,11 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+         int target_idx = -1;
+ 
+         if (want_auto_snap && !do_step) {
+-          // 2-button horizontal confirmation dialog (e.g. Confirm Exit / Quit Mission).
+-          if (btns.size() == 2 && std::fabs(btns[0].cy - btns[1].cy) <= 12.0f) {
++          if (popup_open) {
++            // Stay on the currently selected dropdown item when opened.
++            target_idx = (popup_selected_btn_idx >= 0) ? popup_selected_btn_idx : 0;
++          } else if (btns.size() == 2 && std::fabs(btns[0].cy - btns[1].cy) <= 12.0f) {
++            // 2-button horizontal confirmation dialog (e.g. Confirm Exit / Quit Mission).
+             bool left_first = (btns[0].x0 <= btns[1].x0);
+             if (auto_snap_last) target_idx = left_first ? 1 : 0;
+             else target_idx = left_first ? 0 : 1;
+@@ -5729,62 +5806,126 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+             target_idx = best;
+           }
+         } else if (do_step) {
+-          int cur_idx = -1;
+-          for (size_t i = 0; i < btns.size(); i++) {
+-            if (real_x >= btns[i].x0 - 2.0f && real_x <= btns[i].x1 + 2.0f &&
+-                real_y >= btns[i].y0 - 2.0f && real_y <= btns[i].y1 + 2.0f) {
+-              cur_idx = int(i);
+-              break;
+-            }
+-          }
+-
+-          const float dx_dir[4] = {0.0f, 0.0f, -1.0f, 1.0f};
+-          const float dy_dir[4] = {-1.0f, 1.0f, 0.0f, 0.0f};
+-          const float ux = dx_dir[active_dir];
+-          const float uy = dy_dir[active_dir];
+-
+-          if (cur_idx < 0) {
+-            float best_dist = 1e30f;
++          if (popup_open && (active_dir == 2 || active_dir == 3)) {
++            // Lock Left/Right while a dropdown menu is open.
++            target_idx = -1;
++          } else {
++            int cur_idx = -1;
+             for (size_t i = 0; i < btns.size(); i++) {
+-              float dx = btns[i].cx - real_x;
+-              float dy = btns[i].cy - real_y;
+-              float d2 = dx * dx + dy * dy;
+-              if (d2 < best_dist) {
+-                best_dist = d2;
+-                target_idx = int(i);
++              if (real_x >= btns[i].x0 - 2.0f && real_x <= btns[i].x1 + 2.0f &&
++                  real_y >= btns[i].y0 - 2.0f && real_y <= btns[i].y1 + 2.0f) {
++                cur_idx = int(i);
++                break;
+               }
+             }
+-          } else {
+-            const MenuBtn& cur = btns[cur_idx];
+-            const bool vertical = (active_dir == 0 || active_dir == 1);
+-            float best_score = 1e30f;
+-            for (size_t i = 0; i < btns.size(); i++) {
+-              if (int(i) == cur_idx) continue;
+-              const MenuBtn& cand = btns[i];
+-              float vx = cand.cx - cur.cx;
+-              float vy = cand.cy - cur.cy;
+-              float primary = vx * ux + vy * uy;
+-              if (primary <= 2.0f) continue;
+-              float cross_gap = 0.0f;
+-              float score = 0.0f;
+-              if (vertical) {
+-                if (cand.x1 < cur.x0) cross_gap = cur.x0 - cand.x1;
+-                else if (cand.x0 > cur.x1) cross_gap = cand.x0 - cur.x1;
+-                if (cross_gap > primary * 1.5f + 16.0f) continue;
+-                float ov = std::min(cur.x1, cand.x1) - std::max(cur.x0, cand.x0);
+-                float cur_w = std::max(cur.x1 - cur.x0, 1.0f);
+-                float cand_w = std::max(cand.x1 - cand.x0, 1.0f);
+-                float ov_ratio = std::clamp(ov / cur_w, 0.0f, 1.0f);
+-                score = primary + 2.5f * cross_gap - 1.0f * ov_ratio - 0.05f * cand_w;
++
++            const float dx_dir[4] = {0.0f, 0.0f, -1.0f, 1.0f};
++            const float dy_dir[4] = {-1.0f, 1.0f, 0.0f, 0.0f};
++            const float ux = dx_dir[active_dir];
++            const float uy = dy_dir[active_dir];
++
++            if (cur_idx < 0) {
++              if (popup_open && popup_selected_btn_idx >= 0) {
++                target_idx = popup_selected_btn_idx;
+               } else {
+-                if (cand.y1 < cur.y0) cross_gap = cur.y0 - cand.y1;
+-                else if (cand.y0 > cur.y1) cross_gap = cand.y0 - cur.y1;
+-                if (cross_gap > 6.0f && cross_gap > primary * 0.35f) continue;
+-                score = primary + 2.5f * cross_gap;
++                float best_dist = 1e30f;
++                for (size_t i = 0; i < btns.size(); i++) {
++                  float dx = btns[i].cx - real_x;
++                  float dy = btns[i].cy - real_y;
++                  float d2 = dx * dx + dy * dy;
++                  if (d2 < best_dist) {
++                    best_dist = d2;
++                    target_idx = int(i);
++                  }
++                }
++              }
++            } else {
++              const MenuBtn& cur = btns[cur_idx];
++              const bool vertical = (active_dir == 0 || active_dir == 1);
++              float best_score = 1e30f;
++              for (size_t i = 0; i < btns.size(); i++) {
++                if (int(i) == cur_idx) continue;
++                const MenuBtn& cand = btns[i];
++                float vx = cand.cx - cur.cx;
++                float vy = cand.cy - cur.cy;
++                float primary = vx * ux + vy * uy;
++                if (primary <= 2.0f) continue;
++                float cross_gap = 0.0f;
++                float score = 0.0f;
++                if (vertical) {
++                  if (cand.x1 < cur.x0) cross_gap = cur.x0 - cand.x1;
++                  else if (cand.x0 > cur.x1) cross_gap = cand.x0 - cur.x1;
++                  if (cross_gap > primary * 1.5f + 16.0f) continue;
++                  float ov = std::min(cur.x1, cand.x1) - std::max(cur.x0, cand.x0);
++                  float cur_w = std::max(cur.x1 - cur.x0, 1.0f);
++                  float cand_w = std::max(cand.x1 - cand.x0, 1.0f);
++                  float ov_ratio = std::clamp(ov / cur_w, 0.0f, 1.0f);
++                  score = primary + 2.5f * cross_gap - 1.0f * ov_ratio - 0.05f * cand_w;
++                } else {
++                  if (cand.y1 < cur.y0) cross_gap = cur.y0 - cand.y1;
++                  else if (cand.y0 > cur.y1) cross_gap = cand.y0 - cur.y1;
++                  if (cross_gap > 6.0f && cross_gap > primary * 0.35f) continue;
++                  score = primary + 2.5f * cross_gap;
++                }
++                if (score < best_score) {
++                  best_score = score;
++                  target_idx = int(i);
++                }
+               }
+-              if (score < best_score) {
+-                best_score = score;
+-                target_idx = int(i);
++
++              // Wrap-around Pass 2: same column/row in the opposite direction (farthest item wins).
++              if (target_idx < 0 && btns.size() > 1) {
++                float best_wrap = -1e30f;
++                for (size_t i = 0; i < btns.size(); i++) {
++                  if (int(i) == cur_idx) continue;
++                  const MenuBtn& cand = btns[i];
++                  float vx = cand.cx - cur.cx;
++                  float vy = cand.cy - cur.cy;
++                  float back = -(vx * ux + vy * uy);
++                  if (back <= 2.0f) continue;
++                  float cross_gap = 0.0f;
++                  if (vertical) {
++                    if (cand.x1 < cur.x0) cross_gap = cur.x0 - cand.x1;
++                    else if (cand.x0 > cur.x1) cross_gap = cand.x0 - cur.x1;
++                    float ov = std::min(cur.x1, cand.x1) - std::max(cur.x0, cand.x0);
++                    if (ov <= 0.0f && cross_gap > 6.0f) continue;
++                  } else {
++                    if (cand.y1 < cur.y0) cross_gap = cur.y0 - cand.y1;
++                    else if (cand.y0 > cur.y1) cross_gap = cand.y0 - cur.y1;
++                    if (cross_gap > 6.0f) continue;
++                  }
++                  float score = back - 0.5f * cross_gap;
++                  if (score > best_wrap) {
++                    best_wrap = score;
++                    target_idx = int(i);
++                  }
++                }
++              }
++
++              // Wrap-around Pass 3: fallback to farthest item in the opposite direction across the menu.
++              if (target_idx < 0 && btns.size() > 1) {
++                float best_wrap = -1e30f;
++                for (size_t i = 0; i < btns.size(); i++) {
++                  if (int(i) == cur_idx) continue;
++                  const MenuBtn& cand = btns[i];
++                  float vx = cand.cx - cur.cx;
++                  float vy = cand.cy - cur.cy;
++                  float back = -(vx * ux + vy * uy);
++                  if (back <= 2.0f) continue;
++                  float cross_gap = 0.0f;
++                  if (vertical) {
++                    if (cand.x1 < cur.x0) cross_gap = cur.x0 - cand.x1;
++                    else if (cand.x0 > cur.x1) cross_gap = cand.x0 - cur.x1;
++                  } else {
++                    if (cand.y1 < cur.y0) cross_gap = cur.y0 - cand.y1;
++                    else if (cand.y0 > cur.y1) cross_gap = cand.y0 - cur.y1;
++                  }
++                  float score = back - 0.5f * cross_gap;
++                  if (score > best_wrap) {
++                    best_wrap = score;
++                    target_idx = int(i);
++                  }
++                }
+               }
+             }
+           }
+@@ -5810,6 +5951,7 @@ void PumpGamepadBridge(Ctx* ctx = nullptr) {
+   } else {
+     last_menu_root = 0;
+     last_menu_sig = 0;
++    last_active_popup = 0;
+     last_scan_ns = 0;
+     held_dpad_dir = -1;
+     dpad_repeat_ns = 0;
