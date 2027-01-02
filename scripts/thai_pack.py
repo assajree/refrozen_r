@@ -505,6 +505,24 @@ def build_pack(war3_mpq: str, src_dir: str, font_path: str, out_dir: str) -> Non
                 patched_camp = patch_campaign_strings(orig_camp, camp_patch)
                 with open(os.path.join(ui_out, out_name), "wb") as f:
                     f.write(patched_camp)
+                # War3Patch.mpq contains UI\CampaignStrings_exp.txt and takes precedence
+                # over loose local files in Storm.dll on Linux/reFrozen; write a patched
+                # override/War3Patch.mpq copy for language=th (leaving gamedata untouched).
+                if out_name == "CampaignStrings_exp.txt":
+                    wp_path = os.path.join(game_dir, "War3Patch.mpq")
+                    if os.path.isfile(wp_path):
+                        with open(wp_path, "rb") as wf:
+                            wp_bytes = wf.read()
+                        wp_reader = MpqReader(wp_bytes)
+                        has_exp = wp_reader.find_index(mpq_rel) is not None
+                        wp_reader.close()
+                        if has_exp:
+                            patched_wp = patch_mpq_file_in_archive(wp_bytes, mpq_rel, patched_camp)
+                            verify_wp = MpqReader(patched_wp).read(mpq_rel)
+                            assert verify_wp == patched_camp, "Patched War3Patch.mpq verification mismatch!"
+                            with open(os.path.join(out_dir, "War3Patch.mpq"), "wb") as wf:
+                                wf.write(patched_wp)
+                            print(f"Patched War3Patch.mpq OK ({len(patched_wp)} bytes, {mpq_rel}={len(patched_camp)} bytes)")
 
     # 3. UI/Captions/*.txt (Standard UTF-8 Thai — NO PUA! cinematic_player.cpp shapes natively)
     cap_out = os.path.join(ui_out, "Captions")

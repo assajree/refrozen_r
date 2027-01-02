@@ -176,6 +176,7 @@ if [ "$LANGUAGE" = "th" ] && [ -d "$PORT_DIR/lang/th" ]; then
     fi
     if [ -d "$TH_OVR" ]; then
         set_allow_local_files "01000000"
+        [ -f "$TH_OVR/War3Patch.mpq" ] && ln -sfn "$TH_OVR/War3Patch.mpq" "$GAME_VIEW/War3Patch.mpq"
         [ -d "$TH_OVR/Fonts" ] && ln -sfn "$TH_OVR/Fonts" "$GAME_VIEW/Fonts"
         [ -d "$TH_OVR/UI" ] && ln -sfn "$TH_OVR/UI" "$GAME_VIEW/UI"
         if [ -d "$TH_OVR/Maps/Campaign" ] || [ -d "$TH_OVR/Maps/FrozenThrone/Campaign" ]; then
