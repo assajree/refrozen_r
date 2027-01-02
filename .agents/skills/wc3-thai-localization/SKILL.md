@@ -50,7 +50,8 @@ description: >-
 1. **`Storm.dll` validates `(attributes)` CRC32 on `.w3m`/`.w3x` reads** (mismatch triggers fatal error `0x85100083` -> unimplemented `user32.dll!LoadStringA`):
    - Always pack replaced files using zlib-sector format (`0x80000200`) and update the `(attributes)` CRC32 table entry for the replaced block index.
 2. **MPQ Priority Order:** Always read base files in order `War3Patch.mpq` -> `War3xlocal.mpq` -> `War3x.mpq` -> `war3.mpq`.
-   - Both `UI\CampaignStrings.txt` (RoC) and `UI\CampaignStrings_exp.txt` (TFT) MUST come from `War3xlocal.mpq` (1.26a format with `[Index]` and `CampaignList=`), NEVER `war3.mpq`.
+   - Read `UI\CampaignStrings.txt` (RoC) from `War3xlocal.mpq` (NEVER `war3.mpq`) and `UI\CampaignStrings_exp.txt` (TFT) from `War3Patch.mpq` (which adds `[Orc]` `Mission1` with trailing `,1` and `Mission2`).
+   - **`War3Patch.mpq` shadows loose local files on Linux/reFrozen (`strace`-verified):** Even with `Allow Local Files = 1`, files present inside `War3Patch.mpq` (`UI\CampaignStrings_exp.txt`, `UI\war3skins.txt`) are never `stat`'d on disk. `scripts/thai_pack.py` therefore patches `UI\CampaignStrings_exp.txt` into a copy `ports/lang/th/override/War3Patch.mpq` (MPQ v1, no `(attributes)`/`(signature)`), and `ports/Refrozen.sh` symlinks `$GAME_VIEW/War3Patch.mpq` to it only when `language=th` (leaving `gamedata/War3Patch.mpq` untouched).
 3. **23-Byte First-Column Buffer Limit:** First-column header strings in `IntroCinematic`, `OpenCinematic`, `EndCinematic`, and `Mission*` entries of `CampaignStrings*.txt` truncate at **23 bytes** (~7 Thai UTF-8 chars; e.g., use `คัตซีน` 18B, `บทสรุป` 18B, `บทที่ 1` 17B — never 8-char words like `ภาพยนตร์` or `บทส่งท้าย` = 24B). Always validate `len(col0.encode('utf-8')) <= 23` before packing.
 4. **FMV Captions (`UI\Captions\*.txt`) MUST stay Standard UTF-8 Thai (NO PUA / NO prefix swap):** `src/cinematic_player.cpp` shapes standard Unicode Thai (`U+0E00-U+0E7F`) natively.
 5. **`.wts` Comment-Line Regex:** WC3 dialogue blocks frequently include `// Sound\Dialogue\...` between `STRING N` and `{`. Both `scripts/thai_pack.py` (`shape_wts`) and `scripts/wc3_translate.py` (`WTS_ENTRY_RE`) MUST allow optional comment lines (`(?:\n//[^\n]*)*`) so spoken dialogue lines are never skipped or wiped blank (showing speaker name only).
@@ -91,6 +92,7 @@ description: >-
 - **Pre-pack QA checklist:** Verify `0` tag mismatches (`check-tags`), `0` empty translations, `0` code-fence (` ``` `) or replacement-char (`\ufffd`) artifacts, `CampaignStrings*.ini` first-column `<= 23` UTF-8 bytes, and inspect any `>35`-char entries without Thai characters (allow proper-name lists and chants only).
 - **Pack MPQ overrides:**
   `python3 scripts/thai_pack.py --war3-mpq "/mnt/d/Game/Warcraft III/war3.mpq" --src ports/lang/th/source --font ports/lang/th/Fonts/FRIZQT__.ttf --out ports/lang/th/override`
+- **When modifying `scripts/thai_pack.py`:** also sync it to `/roms/ports/refrozen/lang/thai_pack.py` on R36H, and copy `override/War3Patch.mpq` + `ports/Refrozen.sh` whenever `CampaignStrings_exp` changes.
 - **Deploy to R36H (no `sshpass` required; passwordless SSH key works):**
   - Resolve live IP: `IP=$(avahi-resolve -n -4 playos.local | awk '{print $2}')`
   - Stream `override/` cleanly onto exFAT/FAT32 (`/roms`):
